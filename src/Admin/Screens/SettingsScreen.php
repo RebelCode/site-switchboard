@@ -92,7 +92,7 @@ final class SettingsScreen {
 	private static function approval_mail( array $s ): void {
 		echo '<h2>' . esc_html__( 'Approval emails', 'site-switchboard' ) . '</h2>';
 		echo '<p class="description">' . esc_html__( 'Email approvers when an agent asks for approval, with buttons to approve or reject. Requests that arrive within a few minutes of each other share one email.', 'site-switchboard' ) . '</p>';
-		echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'The buttons in these emails decide the request. Anyone or anything that can read an approver\'s mailbox can use them, including an AI assistant with access to that mail. Site approvers must also be signed in to WordPress as themselves; other approvers can only decide low-risk edits and other plugins\' non-destructive changes. Don\'t send approval emails to a mailbox the agent being approved can read.', 'site-switchboard' ) . '</p></div>';
+		echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'The buttons in these emails decide the request. Anyone or anything that can read an approver\'s mailbox can use them, including an AI assistant with access to that mail. Site approvers must also be signed in to WordPress as themselves; other approvers can only decide low-risk edits. Don\'t send approval emails to a mailbox the agent being approved can read.', 'site-switchboard' ) . '</p></div>';
 		Screens::form_open( Actions::SAVE_APPROVAL_MAIL );
 		echo '<table class="form-table" role="presentation"><tbody>';
 		self::checkbox_row( 'approval_email', __( 'Send approval emails', 'site-switchboard' ), __( 'Email approvers when a change waits for approval', 'site-switchboard' ), (bool) $s['approval_email'] );
@@ -113,7 +113,7 @@ final class SettingsScreen {
 
 		echo '<tr><th scope="row"><label for="site-switchboard-approval-external">' . esc_html__( 'Other approvers', 'site-switchboard' ) . '</label></th><td>';
 		echo '<textarea id="site-switchboard-approval-external" name="approval_email_external" rows="3" class="large-text code">' . esc_textarea( implode( "\n", (array) $s['approval_email_external'] ) ) . '</textarea>';
-		echo '<p class="description">' . esc_html__( 'One email address per line, such as a client\'s. They can approve or reject low-risk edits, which can be undone, from the email, so use inboxes only people read. Everything else, including other plugins\' changes, is decided by an administrator in WordPress.', 'site-switchboard' ) . '</p></td></tr>';
+		echo '<p class="description">' . esc_html__( 'One email address per line, such as a client\'s. They can approve or reject low-risk edits, which can be undone, from the email, so use inboxes only people read. Everything else is decided by an administrator in WordPress.', 'site-switchboard' ) . '</p></td></tr>';
 		echo '</tbody></table>';
 		echo '<p><button type="submit" class="button button-primary">' . esc_html__( 'Save approval email settings', 'site-switchboard' ) . '</button></p></form>';
 	}
