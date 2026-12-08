@@ -64,7 +64,7 @@ class Test_Tool_Gate extends TestCase {
 			if ( null !== $output ) {
 				$args['output_schema'] = $output;
 			}
-			wp_register_ability( $name, $args );
+			\RebelCode\SiteSwitchboard\Abilities\Support::claim( wp_register_ability( $name, $args ) );
 			$this->registered[] = $name;
 		} finally {
 			array_pop( $wp_current_filter );

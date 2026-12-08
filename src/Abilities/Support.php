@@ -11,6 +11,9 @@ final class Support {
 	/** @var array<string,callable> */
 	private static array $permissions = array();
 
+	/** @var array<string,true> Abilities this plugin registered itself. */
+	private static array $owned = array();
+
 	/**
 	 * Whether the current user passes the ability's permission check when no
 	 * input is given. Used to keep tools the connection can't run out of its list.
@@ -21,6 +24,14 @@ final class Support {
 
 	public static function is_registered( string $ability ): bool {
 		return isset( self::$permissions[ $ability ] );
+	}
+
+	/**
+	 * Whether this plugin registered the ability. A name under the plugin's
+	 * prefix that another plugin registered first doesn't count.
+	 */
+	public static function owns( string $ability ): bool {
+		return isset( self::$owned[ $ability ] );
 	}
 
 	/**
@@ -41,7 +52,7 @@ final class Support {
 			Write::track( Registry::PREFIX . $name, array_keys( $properties ) );
 			$exec = Write::wrap( Registry::PREFIX . $name, $exec );
 		}
-		wp_register_ability(
+		$registered = wp_register_ability(
 			Registry::PREFIX . $name,
 			array(
 				'label'               => $def['label'],
@@ -66,6 +77,18 @@ final class Support {
 				),
 			)
 		);
+		self::claim( $registered );
+	}
+
+	/**
+	 * Marks an ability this plugin just registered as its own.
+	 *
+	 * @param \WP_Ability|null $ability What wp_register_ability() returned.
+	 */
+	public static function claim( $ability ): void {
+		if ( $ability instanceof \WP_Ability ) {
+			self::$owned[ $ability->get_name() ] = true;
+		}
 	}
 
 	/**

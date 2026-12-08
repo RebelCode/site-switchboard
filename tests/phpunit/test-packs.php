@@ -679,7 +679,8 @@ class Test_Packs extends AbilitiesTestCase {
 		$this->registered[] = 'site-switchboard/testpack-shadow';
 		$this->register_abilities();
 
-		$this->assertSame( array( 'pack' => false ), wp_get_ability( 'site-switchboard/testpack-shadow' )->execute() );
+		$this->assertSame( 'Other plugin', wp_get_ability( 'site-switchboard/testpack-shadow' )->get_label() );
+		$this->assertNotContains( 'site-switchboard/testpack-shadow', \RebelCode\SiteSwitchboard\Server::candidate_tools(), 'another plugin\'s ability under this prefix is not served' );
 		$this->assertNull( Packs::for_ability( 'site-switchboard/testpack-shadow' ) );
 		$this->assertNull( Packs::ability( 'site-switchboard/testpack-shadow' ) );
 		$this->assertArrayNotHasKey( 'site-switchboard/testpack-shadow', Packs::tags() );

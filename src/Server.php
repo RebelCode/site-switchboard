@@ -268,7 +268,7 @@ final class Server {
 		$names = array();
 		foreach ( wp_get_abilities() as $ability ) {
 			$name = $ability->get_name();
-			if ( 0 === strpos( $name, Registry::PREFIX ) ) {
+			if ( 0 === strpos( $name, Registry::PREFIX ) && Support::owns( $name ) ) {
 				$names[] = $name;
 			}
 		}

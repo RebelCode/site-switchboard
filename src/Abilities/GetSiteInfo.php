@@ -14,7 +14,7 @@ final class GetSiteInfo {
 	public const NAME = 'site-switchboard/get-site-info';
 
 	public static function register(): void {
-		wp_register_ability(
+		$registered = wp_register_ability(
 			self::NAME,
 			array(
 				'label'               => __( 'Get site info', 'site-switchboard' ),
@@ -66,6 +66,7 @@ final class GetSiteInfo {
 				),
 			)
 		);
+		Support::claim( $registered );
 	}
 
 	/**

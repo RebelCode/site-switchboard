@@ -96,6 +96,15 @@ class Test_Own_Abilities_Only extends TestCase {
 		$this->assertContains( 'site-switchboard/get-site-info', $names );
 	}
 
+	public function test_an_ability_another_plugin_registers_under_this_prefix_is_not_offered(): void {
+		$this->register_public_ability( 'site-switchboard/squatter', false );
+
+		$this->assertTrue( wp_has_ability( 'site-switchboard/squatter' ) );
+		$this->assertNotContains( 'site-switchboard/squatter', Server::candidate_tools() );
+		$this->assertNotContains( 'site-switchboard/squatter', Server::tools() );
+		$this->assertContains( 'site-switchboard/get-site-info', Server::candidate_tools() );
+	}
+
 	public function test_the_server_tools_filter_can_still_narrow_the_list(): void {
 		add_filter(
 			'site_switchboard_server_tools',
