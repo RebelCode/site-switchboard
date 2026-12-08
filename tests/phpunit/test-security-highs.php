@@ -473,22 +473,10 @@ class Test_Security_Highs extends TestCase {
 			array_pop( $wp_current_filter );
 			array_pop( $wp_current_filter );
 		}
-		Settings::update( array( 'bridge_public_abilities' => true ) );
 		$this->trust_third_party_abilities();
 	}
 
-	public function test_h6_control_a_bridged_unannotated_write_waits_for_approval_on_the_lowercase_route(): void {
-		$ran = false;
-		$this->register_unannotated_write( 'sec-highs/wipe-lower', $ran );
-		$server  = $this->fresh_rest_server();
-		$session = $this->session( $server, '/site-switchboard/mcp' );
-		$this->rpc( $server, '/site-switchboard/mcp', 'tools/call', array( 'name' => 'sec-highs-wipe-lower', 'arguments' => new \stdClass() ), $session );
-		Context::set( null );
-		$this->assertFalse( $ran );
-		$this->assertSame( 1, $this->count_rows( 'approvals', "ability = 'sec-highs/wipe-lower'" ) );
-	}
-
-	public function test_h6_a_bridged_unannotated_write_waits_for_approval_on_an_uppercased_route(): void {
+	public function test_h6_another_plugins_unannotated_write_never_runs_on_an_uppercased_route(): void {
 		$ran = false;
 		$this->register_unannotated_write( 'sec-highs/wipe-upper', $ran );
 		$server  = $this->fresh_rest_server();
@@ -496,7 +484,7 @@ class Test_Security_Highs extends TestCase {
 		$this->assertNotSame( '', $session, 'precondition: WordPress serves the MCP route under the uppercased path' );
 		$call = $this->rpc( $server, '/SITE-SWITCHBOARD/mcp', 'tools/call', array( 'name' => 'sec-highs-wipe-upper', 'arguments' => new \stdClass() ), $session );
 		Context::set( null );
-		$this->assertFalse( $ran, 'the bridged write ran with no Guard: ' . wp_json_encode( $call['data'] ) );
+		$this->assertFalse( $ran, 'a write from another plugin ran: ' . wp_json_encode( $call['data'] ) );
 	}
 
 	public function test_h6_a_plugin_issued_password_on_an_uppercased_route_is_refused(): void {

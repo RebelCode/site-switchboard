@@ -283,7 +283,6 @@ class Test_Safety_Ui extends TestCase {
 		$this->assertSame( 30, $s['audit_retention_days'] );
 		$this->assertSame( 2 * HOUR_IN_SECONDS, $s['approval_ttl'] );
 		$this->assertTrue( $s['destructive_requires_approval'], 'the saved form cannot switch approvals off' );
-		$this->assertFalse( $s['bridge_public_abilities'] );
 		$this->assertFalse( $s['ceiling_unfiltered_html'] );
 
 		$this->run_action( Actions::SAVE_SETTINGS, array( 'role_ceiling_default' => 'not-a-role', 'destructive_requires_approval' => '1' ) );
@@ -297,9 +296,8 @@ class Test_Safety_Ui extends TestCase {
 		$html = (string) ob_get_clean();
 		$this->assertMatchesRegularExpression( '/<input type="checkbox" name="ceiling_unfiltered_html" value="1">/', $html );
 
-		$this->run_action( Actions::SAVE_SETTINGS, array( 'ceiling_unfiltered_html' => '1', 'bridge_public_abilities' => '1' ) );
+		$this->run_action( Actions::SAVE_SETTINGS, array( 'ceiling_unfiltered_html' => '1' ) );
 		$this->assertTrue( Settings::get( 'ceiling_unfiltered_html' ) );
-		$this->assertTrue( Settings::get( 'bridge_public_abilities' ) );
 
 		ob_start();
 		SettingsScreen::render();
@@ -473,23 +471,6 @@ class Test_Safety_Ui extends TestCase {
 			array_pop( $wp_current_filter );
 			array_pop( $wp_current_filter );
 		}
-	}
-
-	public function test_bridged_abilities_are_listed_on_tools_screen_and_can_be_toggled(): void {
-		Settings::update( array( 'bridge_public_abilities' => true ) );
-		$this->register_bridged();
-		$this->assertContains( 'other-plugin/wipe-cache', Server::candidate_tools() );
-
-		ob_start();
-		ToolsScreen::render();
-		$html = (string) ob_get_clean();
-		$this->assertStringContainsString( 'other-plugin/wipe-cache', $html );
-		$this->assertStringContainsString( 'Destructive', $html );
-		$this->assertStringContainsString( 'Read-only', $html );
-		$this->assertStringContainsString( 'From other-plugin', $html );
-
-		Settings::update( array( 'bridge_public_abilities' => false ) );
-		$this->assertNotContains( 'other-plugin/wipe-cache', Server::candidate_tools() );
 	}
 
 	public function test_activity_screen_groups_sessions_shows_diff_and_undone_state(): void {

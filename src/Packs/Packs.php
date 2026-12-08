@@ -60,13 +60,6 @@ final class Packs {
 		self::$bundled = true;
 		Bundled::register();
 		self::$bundled = false;
-
-		/**
-		 * Register ability packs here, with site_switchboard_register_pack(). Fires once,
-		 * on init at priority 5 or when abilities are first registered,
-		 * whichever comes first.
-		 */
-		do_action( 'site_switchboard_packs_init' );
 	}
 
 	/**
@@ -74,9 +67,20 @@ final class Packs {
 	 * @return true|\WP_Error
 	 */
 	public static function register( string $id, array $args ) {
+		if ( ! self::$bundled ) {
+			return new \WP_Error( 'site_switchboard_pack_closed', __( 'Only the packs that ship with the plugin can be registered.', 'site-switchboard' ) );
+		}
+		return self::add( $id, $args );
+	}
+
+	/**
+	 * @param array<string,mixed> $args
+	 * @return true|\WP_Error
+	 */
+	private static function add( string $id, array $args ) {
 		$pack = self::build( $id, $args );
 		if ( is_wp_error( $pack ) ) {
-			_doing_it_wrong( 'site_switchboard_register_pack', esc_html( $pack->get_error_message() ), esc_html( SITE_SWITCHBOARD_VERSION ) );
+			_doing_it_wrong( 'Packs::register', esc_html( $pack->get_error_message() ), esc_html( SITE_SWITCHBOARD_VERSION ) );
 			return $pack;
 		}
 

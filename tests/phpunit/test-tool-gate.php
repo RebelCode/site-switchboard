@@ -22,7 +22,6 @@ class Test_Tool_Gate extends TestCase {
 		parent::set_up();
 		add_filter( 'mcp_adapter_create_default_server', '__return_false' );
 		remove_action( 'deprecated_function_run', array( $this, 'deprecated_function_run' ) );
-		Settings::update( array( 'bridge_public_abilities' => true ) );
 		delete_option( Gate::CONNECTIONS_OPTION );
 		delete_option( Gate::LOGGED_OPTION );
 		Gate::reset();
@@ -39,7 +38,7 @@ class Test_Tool_Gate extends TestCase {
 		parent::tear_down();
 	}
 
-	private function register_third_party( string $name, array $input = array( 'type' => 'object' ), ?array $output = null ): void {
+	private function register_stub_ability( string $name, array $input = array( 'type' => 'object' ), ?array $output = null ): void {
 		if ( wp_has_ability( $name ) ) {
 			return;
 		}
@@ -131,30 +130,30 @@ class Test_Tool_Gate extends TestCase {
 	}
 
 	public function test_a_malformed_third_party_ability_is_set_aside_and_the_rest_still_list(): void {
-		$this->register_third_party( 'gate-bad/broken', array( 'type' => 'object', 'properties' => array( 'a' => array( 'type' => 'strng' ) ) ) );
-		$this->register_third_party( 'gate-bad/fine', array( 'type' => 'object', 'properties' => array( 'q' => array( 'type' => 'string' ) ) ) );
+		$this->register_stub_ability( 'site-switchboard/gate-bad-broken', array( 'type' => 'object', 'properties' => array( 'a' => array( 'type' => 'strng' ) ) ) );
+		$this->register_stub_ability( 'site-switchboard/gate-bad-fine', array( 'type' => 'object', 'properties' => array( 'q' => array( 'type' => 'string' ) ) ) );
 		$this->baseline();
 
 		$tools = Server::tools();
-		$this->assertNotContains( 'gate-bad/broken', $tools );
-		$this->assertContains( 'gate-bad/fine', $tools );
+		$this->assertNotContains( 'site-switchboard/gate-bad-broken', $tools );
+		$this->assertContains( 'site-switchboard/gate-bad-fine', $tools );
 		$this->assertContains( 'site-switchboard/get-site-info', $tools );
 
 		$set_aside = Gate::evaluate( Server::candidate_tools() )['quarantined'];
-		$this->assertArrayHasKey( 'gate-bad/broken', $set_aside );
-		$this->assertStringContainsString( 'type', $set_aside['gate-bad/broken'] );
+		$this->assertArrayHasKey( 'site-switchboard/gate-bad-broken', $set_aside );
+		$this->assertStringContainsString( 'type', $set_aside['site-switchboard/gate-bad-broken'] );
 	}
 
 	public function test_a_malformed_output_schema_also_sets_the_tool_aside(): void {
-		$this->register_third_party( 'gate-out/broken', array( 'type' => 'object' ), array( 'type' => 'object', 'properties' => array( 'a' => array( 'enum' => 'x' ) ) ) );
+		$this->register_stub_ability( 'site-switchboard/gate-out-broken', array( 'type' => 'object' ), array( 'type' => 'object', 'properties' => array( 'a' => array( 'enum' => 'x' ) ) ) );
 		$this->baseline();
 
-		$this->assertNotContains( 'gate-out/broken', Server::tools() );
-		$this->assertStringContainsString( 'Output schema', Gate::evaluate( array( 'gate-out/broken' ) )['quarantined']['gate-out/broken'] );
+		$this->assertNotContains( 'site-switchboard/gate-out-broken', Server::tools() );
+		$this->assertStringContainsString( 'Output schema', Gate::evaluate( array( 'site-switchboard/gate-out-broken' ) )['quarantined']['site-switchboard/gate-out-broken'] );
 	}
 
 	public function test_set_aside_is_audited_once_per_reason(): void {
-		$this->register_third_party( 'gate-audit/broken', array( 'type' => 'object', 'properties' => array( 'a' => array( 'type' => 'strng' ) ) ) );
+		$this->register_stub_ability( 'site-switchboard/gate-audit-broken', array( 'type' => 'object', 'properties' => array( 'a' => array( 'type' => 'strng' ) ) ) );
 		$this->baseline();
 
 		$set_aside = Gate::evaluate( Server::candidate_tools() )['quarantined'];
@@ -165,7 +164,7 @@ class Test_Tool_Gate extends TestCase {
 	}
 
 	public function test_set_aside_tools_show_on_the_tools_screen_with_a_reason(): void {
-		$this->register_third_party( 'gate-ui/broken', array( 'type' => 'object', 'properties' => array( 'a' => array( 'type' => 'strng' ) ) ) );
+		$this->register_stub_ability( 'site-switchboard/gate-ui-broken', array( 'type' => 'object', 'properties' => array( 'a' => array( 'type' => 'strng' ) ) ) );
 		$this->baseline();
 
 		ob_start();
@@ -173,46 +172,9 @@ class Test_Tool_Gate extends TestCase {
 		$html = (string) ob_get_clean();
 
 		$this->assertStringContainsString( 'Set aside', $html );
-		$this->assertStringContainsString( 'gate-ui/broken', $html );
+		$this->assertStringContainsString( 'site-switchboard/gate-ui-broken', $html );
 		$this->assertStringContainsString( 'not a valid JSON Schema type', $html );
-		$this->assertStringNotContainsString( 'value="gate-ui/broken"', $html );
-	}
-
-	public function test_read_only_abilities_present_at_first_run_are_not_held(): void {
-		$this->register_third_party( 'gate-old/existing' );
-		Server::tools();
-		Gate::reset();
-
-		$this->assertContains( 'gate-old/existing', Server::tools() );
-		$this->assertNotContains( 'gate-old/existing', Gate::held() );
-		foreach ( Gate::held() as $name ) {
-			$this->assertFalse( \RebelCode\SiteSwitchboard\Abilities\Catalog::is_readonly( $name ), $name . ' is held only because it is not read-only' );
-		}
-	}
-
-	public function test_a_new_third_party_ability_is_held_until_enabled(): void {
-		$this->baseline();
-		$this->register_third_party( 'gate-new/arrival' );
-
-		$this->assertNotContains( 'gate-new/arrival', Server::tools() );
-		$this->assertContains( 'gate-new/arrival', Gate::held() );
-		$this->assertContains( 'gate-new/arrival', Server::candidate_tools() );
-
-		$_POST['enabled']      = array_merge( Server::tools(), array( 'gate-new/arrival' ) );
-		$_POST['_wpnonce']     = wp_create_nonce( Actions::SAVE_TOOLS );
-		$_REQUEST['_wpnonce']  = $_POST['_wpnonce'];
-		add_filter( 'wp_redirect', static function () {
-			throw new \RuntimeException( 'redirected' );
-		} );
-		try {
-			Actions::handle_save_tools();
-		} catch ( \RuntimeException $e ) {
-			$this->assertSame( 'redirected', $e->getMessage() );
-		}
-
-		Gate::reset();
-		$this->assertNotContains( 'gate-new/arrival', Gate::held() );
-		$this->assertContains( 'gate-new/arrival', Server::tools() );
+		$this->assertStringNotContainsString( 'value="site-switchboard/gate-ui-broken"', $html );
 	}
 
 	public function test_our_own_abilities_are_never_held(): void {
@@ -235,13 +197,13 @@ class Test_Tool_Gate extends TestCase {
 	}
 
 	public function test_fingerprint_changes_when_a_tool_toggles(): void {
-		$this->register_third_party( 'gate-fp/one' );
+		$this->register_stub_ability( 'site-switchboard/gate-fp-one' );
 		$this->baseline();
 
 		$before = Gate::current_fingerprint();
 		$this->assertSame( $before, Gate::current_fingerprint() );
 
-		Settings::update( array( 'disabled_abilities' => array( 'gate-fp/one' ) ) );
+		Settings::update( array( 'disabled_abilities' => array( 'site-switchboard/gate-fp-one' ) ) );
 		Gate::reset();
 		$off = Gate::current_fingerprint();
 		$this->assertNotSame( $before, $off );
@@ -265,11 +227,11 @@ class Test_Tool_Gate extends TestCase {
 	}
 
 	public function test_tools_list_records_the_fingerprint_each_connection_received(): void {
-		$this->register_third_party( 'gate-list/one' );
+		$this->register_stub_ability( 'site-switchboard/gate-list-one' );
 		$this->baseline();
 
 		list( $session, $names ) = $this->connect_and_list();
-		$this->assertContains( 'gate-list-one', $names );
+		$this->assertContains( 'site-switchboard-gate-list-one', $names );
 		$this->assertContains( 'site-switchboard-get-site-info', $names );
 
 		$connections = Gate::connections();
@@ -277,7 +239,7 @@ class Test_Tool_Gate extends TestCase {
 		$this->assertSame( Gate::current_fingerprint(), $connections[ $session ]['fingerprint'] );
 		$this->assertSame( array(), Gate::stale_connections() );
 
-		Settings::update( array( 'disabled_abilities' => array( 'gate-list/one' ) ) );
+		Settings::update( array( 'disabled_abilities' => array( 'site-switchboard/gate-list-one' ) ) );
 		Gate::reset();
 
 		$this->assertArrayHasKey( $session, Gate::stale_connections() );
@@ -288,12 +250,12 @@ class Test_Tool_Gate extends TestCase {
 		$this->assertStringContainsString( 'refresh its tool list', $info['tool_list_notice'] );
 
 		list( , $names ) = $this->connect_and_list( $session );
-		$this->assertNotContains( 'gate-list-one', $names );
+		$this->assertNotContains( 'site-switchboard-gate-list-one', $names );
 		$this->assertArrayNotHasKey( $session, Gate::stale_connections() );
 	}
 
 	public function test_a_connection_on_a_narrower_profile_is_not_reported_as_stale(): void {
-		$this->register_third_party( 'gate-profile/one' );
+		$this->register_stub_ability( 'site-switchboard/gate-profile-one' );
 		$this->baseline();
 		$profile = Repository::get( Repository::create( array( 'preset' => 'read-only', 'name' => 'Reader' ) ) );
 		Profiles::activate( $profile );
@@ -310,10 +272,10 @@ class Test_Tool_Gate extends TestCase {
 	}
 
 	public function test_stale_notice_shows_on_the_tools_screen(): void {
-		$this->register_third_party( 'gate-notice/one' );
+		$this->register_stub_ability( 'site-switchboard/gate-notice-one' );
 		$this->baseline();
 		$this->connect_and_list();
-		Settings::update( array( 'disabled_abilities' => array( 'gate-notice/one' ) ) );
+		Settings::update( array( 'disabled_abilities' => array( 'site-switchboard/gate-notice-one' ) ) );
 		Gate::reset();
 
 		ob_start();
@@ -322,20 +284,20 @@ class Test_Tool_Gate extends TestCase {
 	}
 
 	public function test_tools_list_drops_a_tool_that_became_held_after_registration(): void {
-		$this->register_third_party( 'gate-held/late' );
+		$this->register_stub_ability( 'site-switchboard/gate-held-late' );
 		$this->baseline();
 		$server  = $this->fresh_rest_server();
 		$session = $this->mcp_session( $server );
 
-		$this->assertContains( 'gate-held-late', array_column( $this->mcp_rpc( $server, 'tools/list', array(), $session )['data']['result']['tools'], 'name' ) );
+		$this->assertContains( 'site-switchboard-gate-held-late', array_column( $this->mcp_rpc( $server, 'tools/list', array(), $session )['data']['result']['tools'], 'name' ) );
 
 		// The server registered its tools earlier in the request; holding the
 		// ability now must still keep it out of the answer.
-		Settings::update( array( 'held_abilities' => array( 'gate-held/late' ) ) );
+		Settings::update( array( 'held_abilities' => array( 'site-switchboard/gate-held-late' ) ) );
 		Gate::reset();
 		$names = array_column( $this->mcp_rpc( $server, 'tools/list', array(), $session )['data']['result']['tools'], 'name' );
 
-		$this->assertNotContains( 'gate-held-late', $names );
+		$this->assertNotContains( 'site-switchboard-gate-held-late', $names );
 		$this->assertContains( 'site-switchboard-get-site-info', $names );
 	}
 
@@ -387,11 +349,11 @@ class Test_Tool_Gate extends TestCase {
 		Settings::update( array( 'tool_token_budget' => 0 ) );
 		$this->assertSame( 'good', SiteHealth::test()['status'] );
 
-		$this->register_third_party( 'gate-health/broken', array( 'type' => 'object', 'properties' => array( 'a' => array( 'type' => 'strng' ) ) ) );
+		$this->register_stub_ability( 'site-switchboard/gate-health-broken', array( 'type' => 'object', 'properties' => array( 'a' => array( 'type' => 'strng' ) ) ) );
 		$result = SiteHealth::test();
 
 		$this->assertSame( 'recommended', $result['status'] );
-		$this->assertStringContainsString( 'gate-health/broken', $result['description'] );
+		$this->assertStringContainsString( 'site-switchboard/gate-health-broken', $result['description'] );
 
 		$tests = apply_filters( 'site_status_tests', array( 'direct' => array() ) );
 		$this->assertArrayHasKey( 'site_switchboard_tool_list', $tests['direct'] );

@@ -189,7 +189,6 @@ class Test_Migration_Cowboy_Mcp extends Legacy_Source_TestCase {
 		$report = $this->source->run( $plan );
 		$this->assertSame( 1, $report->sections['settings']['imported'] );
 		$this->assertSame( 120, Settings::get( 'calls_per_minute' ) );
-		$this->assertFalse( Settings::get( 'bridge_public_abilities' ), 'abilities from other plugins are not used in Cowboy MCP' );
 		$this->assertTrue( Settings::get( 'destructive_requires_approval' ) );
 	}
 

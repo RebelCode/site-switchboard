@@ -32,7 +32,6 @@ final class SiteHealth {
 	public static function test(): array {
 		$candidates = Server::candidate_tools();
 		$set_aside  = Gate::evaluate( $candidates )['quarantined'];
-		$held       = array_values( array_intersect( Gate::held(), $candidates ) );
 		$budget     = Gate::exposed_budget();
 
 		$result = array(
@@ -42,7 +41,7 @@ final class SiteHealth {
 				'label' => __( 'Site Switchboard', 'site-switchboard' ),
 				'color' => 'blue',
 			),
-			'description' => '<p>' . esc_html__( 'Every tool passes schema validation, nothing is waiting for approval, and the list fits the size budget.', 'site-switchboard' ) . '</p>',
+			'description' => '<p>' . esc_html__( 'Every tool passes schema validation, and the list fits the size budget.', 'site-switchboard' ) . '</p>',
 			'actions'     => '',
 			'test'        => 'site_switchboard_tool_list',
 		);
@@ -51,10 +50,6 @@ final class SiteHealth {
 		if ( $set_aside ) {
 			/* translators: %s: comma-separated tool names */
 			$problems[] = sprintf( __( 'Set aside because their schema is invalid: %s.', 'site-switchboard' ), implode( ', ', array_keys( $set_aside ) ) );
-		}
-		if ( $held ) {
-			/* translators: %s: comma-separated tool names */
-			$problems[] = sprintf( __( 'New tools from other plugins waiting to be enabled: %s.', 'site-switchboard' ), implode( ', ', $held ) );
 		}
 		if ( $budget['over'] ) {
 			/* translators: 1: estimated tokens, 2: budget */

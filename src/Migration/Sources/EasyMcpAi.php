@@ -8,7 +8,6 @@ use RebelCode\SiteSwitchboard\Abilities\Registry as Abilities;
 use RebelCode\SiteSwitchboard\Abilities\SiteSettings;
 use RebelCode\SiteSwitchboard\Migration\Importer;
 use RebelCode\SiteSwitchboard\Migration\Plan;
-use RebelCode\SiteSwitchboard\Migration\Release;
 use RebelCode\SiteSwitchboard\Migration\Report;
 use RebelCode\SiteSwitchboard\Migration\Scrub;
 use RebelCode\SiteSwitchboard\Migration\Source;
@@ -111,9 +110,6 @@ final class EasyMcpAi implements Source {
 			'settings'    => $settings['values'],
 			'holds_edits' => $settings['edits'],
 			'disable'     => $tools['disable'],
-			'bridge'      => $tools['bridge'],
-			'allow'       => $tools['allow'],
-			'release'     => $tools['release'],
 			'retention'   => $settings['values']['audit_retention_days'] ?? (int) Settings::get( 'audit_retention_days' ),
 		);
 		if ( ! $settings['edits'] ) {
@@ -126,17 +122,7 @@ final class EasyMcpAi implements Source {
 		$history = $this->plan_history( (int) $plan->data['retention'] );
 		$plan->add_section( Plan::SECTION_HISTORY, __( 'History', 'site-switchboard' ), $history['counts'], array(), $history['notes'] );
 
-		$carried         = array();
-		$plan->unmapped  = $this->unmapped_tools( $tools['unmapped_off'], $carried );
-		if ( $carried ) {
-			$plan->data['carried'] = $carried;
-			$plan->sections[ Plan::SECTION_TOOLS ]['counts']['carried_over'] = count( $carried );
-			$plan->sections[ Plan::SECTION_TOOLS ]['notes'][]               = sprintf(
-				/* translators: %s: comma-separated ability names */
-				__( 'Carried over as bridged abilities from other plugins: %s.', 'site-switchboard' ),
-				implode( ', ', array_values( array_unique( $carried ) ) )
-			);
-		}
+		$plan->unmapped  = $this->unmapped_tools( $tools['unmapped_off'] );
 		$plan->reconnect = array(
 			'clients' => $this->reconnect_clients(),
 			'keys'    => $this->reconnect_keys(),
@@ -292,10 +278,9 @@ final class EasyMcpAi implements Source {
 	}
 
 	/**
-	 * Which of this plugin's abilities to switch off, and what to do about
-	 * bridged abilities.
+	 * Which of this plugin's abilities to switch off.
 	 *
-	 * @return array{disable:array<int,string>,bridge:?bool,allow:array<int,string>,release:array<int,string>,counts:array<string,int>,items:array<int,array<string,string>>,notes:array<int,string>,unmapped_off:array<int,string>}
+	 * @return array{disable:array<int,string>,counts:array<string,int>,items:array<int,array<string,string>>,notes:array<int,string>,unmapped_off:array<int,string>}
 	 */
 	private function plan_tools(): array {
 		$map = self::tool_map();
@@ -364,32 +349,9 @@ final class EasyMcpAi implements Source {
 			);
 		}
 
-		$notes  = array();
-		$bridge = null;
-		$allowed = array();
-		$allow  = $this->option( 'enabled_abilities' );
-		if ( null !== $allow ) {
-			$allowed     = self::string_list( $allow );
-			$bridge_plan = $this->plan_bridge( self::string_list( $allow ) );
-			$bridge      = $bridge_plan['bridge'];
-			foreach ( $bridge_plan['disable'] as $name ) {
-				$disable[] = $name;
-				$was_off   = in_array( $name, $current_off, true );
-				$already  += $was_off ? 1 : 0;
-				$items[]   = array(
-					'label' => $name,
-					'from'  => $was_off ? __( 'off', 'site-switchboard' ) : __( 'on', 'site-switchboard' ),
-					'to'    => __( 'off', 'site-switchboard' ),
-					'state' => $was_off ? 'same' : 'change',
-				);
-			}
-			$notes = array_merge( $notes, $bridge_plan['notes'] );
-			$items[] = array(
-				'label' => __( 'Abilities from other plugins', 'site-switchboard' ),
-				'from'  => Settings::get( 'bridge_public_abilities' ) ? __( 'on', 'site-switchboard' ) : __( 'off', 'site-switchboard' ),
-				'to'    => $bridge ? __( 'on, allowed ones only', 'site-switchboard' ) : __( 'off', 'site-switchboard' ),
-				'state' => (bool) Settings::get( 'bridge_public_abilities' ) === $bridge ? 'same' : 'change',
-			);
+		$notes = array();
+		if ( self::string_list( $this->option( 'enabled_abilities' ) ) ) {
+			$notes[] = __( 'Easy MCP AI also exposed abilities from other plugins. This plugin only serves its own abilities, so those are not carried over.', 'site-switchboard' );
 		}
 
 		$unmapped_off = array();
@@ -406,11 +368,6 @@ final class EasyMcpAi implements Source {
 		}
 		$unmapped_off = array_values( array_unique( $unmapped_off ) );
 
-		$release = Release::held( $allowed );
-		$lines   = Release::plan_lines( $release );
-		$items   = array_merge( $items, $lines['items'] );
-		$notes   = array_merge( $notes, $lines['notes'] );
-
 		if ( $unmapped_off ) {
 			$notes[] = sprintf(
 				/* translators: %d: number of tools */
@@ -421,9 +378,6 @@ final class EasyMcpAi implements Source {
 
 		return array(
 			'disable'      => array_values( array_unique( $disable ) ),
-			'bridge'       => $bridge,
-			'allow'        => $allowed,
-			'release'      => $release,
 			'counts'       => array(
 				'to_switch_off' => count( $disable ) - $already,
 				'already_off'   => $already,
@@ -432,58 +386,6 @@ final class EasyMcpAi implements Source {
 			'items'        => $items,
 			'notes'        => $notes,
 			'unmapped_off' => $unmapped_off,
-		);
-	}
-
-	/**
-	 * @param array<int,string> $allowed Ability names Easy MCP AI exposes from the Abilities API.
-	 * @return array{bridge:bool,disable:array<int,string>,notes:array<int,string>}
-	 */
-	private function plan_bridge( array $allowed ): array {
-		$notes   = array();
-		$disable = array();
-
-		if ( ! $allowed ) {
-			return array(
-				'bridge'  => false,
-				'disable' => array(),
-				'notes'   => array( __( 'Easy MCP AI exposed no abilities from other plugins, so bridging them is switched off here.', 'site-switchboard' ) ),
-			);
-		}
-
-		$seen      = array();
-		$unbridged = array();
-		if ( function_exists( 'wp_get_abilities' ) ) {
-			foreach ( wp_get_abilities() as $ability ) {
-				$name = $ability->get_name();
-				if ( 0 === strpos( $name, Abilities::PREFIX ) ) {
-					continue;
-				}
-				if ( in_array( $name, $allowed, true ) ) {
-					$seen[ $name ] = true;
-					if ( ! Server::is_bridgeable( $ability ) ) {
-						$unbridged[] = $name;
-					}
-				} elseif ( Server::is_bridgeable( $ability ) ) {
-					$disable[] = $name;
-				}
-			}
-		}
-		$missing = array_values( array_diff( $allowed, array_keys( $seen ) ) );
-
-		if ( $missing ) {
-			/* translators: %d: number of abilities */
-			$notes[] = sprintf( _n( '%d allowed ability is not registered right now. Abilities other plugins add later are bridged unless you switch them off under Tools.', '%d allowed abilities are not registered right now. Abilities other plugins add later are bridged unless you switch them off under Tools.', count( $missing ), 'site-switchboard' ), count( $missing ) );
-		}
-		if ( $unbridged ) {
-			/* translators: %s: comma-separated ability names */
-			$notes[] = sprintf( __( 'Not offered to MCP clients by their own plugin, so they stay unavailable: %s.', 'site-switchboard' ), implode( ', ', $unbridged ) );
-		}
-
-		return array(
-			'bridge'  => true,
-			'disable' => $disable,
-			'notes'   => $notes,
 		);
 	}
 
@@ -581,12 +483,10 @@ final class EasyMcpAi implements Source {
 	 * ability here, with how often the history called each.
 	 *
 	 * @param array<int,string>    $extra   Tool names to list even with no calls.
-	 * @param array<string,string> $carried Filled with Easy tool name => ability for tools that are a bridged ability here.
 	 * @return array<string,int>
 	 */
-	private function unmapped_tools( array $extra, ?array &$carried = null ): array {
+	private function unmapped_tools( array $extra ): array {
 		global $wpdb;
-		$carried = array();
 		$map  = self::tool_map();
 		$seen = array();
 		if ( $this->table_exists( 'audit_log' ) ) {
@@ -597,11 +497,6 @@ final class EasyMcpAi implements Source {
 				if ( '' === $tool || isset( $map[ $tool ] ) ) {
 					continue;
 				}
-				$bridged = $this->bridged_ability( $tool );
-				if ( null !== $bridged ) {
-					$carried[ $tool ] = $bridged;
-					continue;
-				}
 				$seen[ $tool ] = ( $seen[ $tool ] ?? 0 ) + (int) $row['calls'];
 			}
 		}
@@ -610,25 +505,6 @@ final class EasyMcpAi implements Source {
 		}
 		arsort( $seen );
 		return $seen;
-	}
-
-	/**
-	 * Easy MCP AI names a tool for another plugin's ability `ability_<namespace>_<name>`,
-	 * with dashes and the slash turned into underscores. Matches it to a registered
-	 * ability from another plugin that this plugin bridges.
-	 */
-	private function bridged_ability( string $tool ): ?string {
-		if ( 0 !== strpos( $tool, 'ability_' ) || ! function_exists( 'wp_get_abilities' ) ) {
-			return null;
-		}
-		$wanted = substr( $tool, 8 );
-		foreach ( wp_get_abilities() as $ability ) {
-			$name = $ability->get_name();
-			if ( 0 !== strpos( $name, Abilities::PREFIX ) && str_replace( array( '/', '-' ), '_', strtolower( $name ) ) === $wanted && Server::is_bridgeable( $ability ) ) {
-				return $name;
-			}
-		}
-		return null;
 	}
 
 	/**
@@ -717,36 +593,17 @@ final class EasyMcpAi implements Source {
 
 	private function run_tools( Plan $plan, Report $report ): void {
 		$disable = (array) $plan->data['disable'];
-		$bridge  = $plan->data['bridge'];
 		$current = (array) Settings::get( 'disabled_abilities' );
 		$added   = array_values( array_diff( $disable, $current ) );
 
-		$changed = $added ? count( $added ) : 0;
-		if ( null !== $bridge && (bool) Settings::get( 'bridge_public_abilities' ) !== $bridge ) {
-			++$changed;
+		$changed = count( $added );
+
+		if ( ! $report->dry_run && $added ) {
+			Settings::update( array( 'disabled_abilities' => array_merge( $current, $added ) ) );
+			Upgrade::migrated( $this->id(), $this->label(), array( 'deny' => $added ) );
 		}
 
-		if ( ! $report->dry_run && ( $added || null !== $bridge ) ) {
-			$values = array( 'disabled_abilities' => array_merge( $current, $added ) );
-			if ( null !== $bridge ) {
-				$values['bridge_public_abilities'] = $bridge;
-			}
-			Settings::update( $values );
-			if ( $added ) {
-				Upgrade::migrated( $this->id(), $this->label(), array( 'deny' => $added ) );
-			}
-		}
-
-		$notes = array();
-		if ( ! $report->dry_run && ! empty( $plan->data['allow'] ) ) {
-			$released = Release::allowed( (array) $plan->data['allow'] );
-			if ( $released ) {
-				$changed += count( $released );
-				/* translators: %s: comma-separated ability names */
-				$notes[] = sprintf( __( 'Released from the Schema Gate hold because they were on the source\'s allowlist: %s.', 'site-switchboard' ), implode( ', ', $released ) );
-			}
-		}
-		$report->set_section( Plan::SECTION_TOOLS, __( 'Tool switches', 'site-switchboard' ), $changed, count( $disable ) - count( $added ), true, $notes );
+		$report->set_section( Plan::SECTION_TOOLS, __( 'Tool switches', 'site-switchboard' ), $changed, count( $disable ) - count( $added ), true );
 	}
 
 	/**

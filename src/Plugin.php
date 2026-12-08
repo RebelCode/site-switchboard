@@ -70,7 +70,7 @@ final class Plugin {
 	}
 
 	/**
-	 * Log every ability executed during an MCP request, ours or bridged.
+	 * Log every ability executed during an MCP request, ours or not.
 	 */
 	public static function audit_tool_call( string $ability ): void {
 		if ( null !== Context::current() ) {

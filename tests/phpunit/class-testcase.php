@@ -136,6 +136,18 @@ abstract class TestCase extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * Registers a pack the way the plugin's own registration does, without the bundled-only restriction, so the pack validation can be tested.
+	 *
+	 * @param array<string,mixed> $args
+	 * @return true|\WP_Error
+	 */
+	protected function register_test_pack( string $id, array $args ) {
+		$method = new \ReflectionMethod( \RebelCode\SiteSwitchboard\Packs\Packs::class, 'add' );
+		$method->setAccessible( true );
+		return $method->invoke( null, $id, $args );
+	}
+
+	/**
 	 * Treat every third-party ability registered right now as already allowed
 	 * by the owner, so a test of what a tool does is not stopped by the Schema
 	 * Gate hold that write abilities start with.

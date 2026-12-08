@@ -22,7 +22,6 @@ final class Settings {
 			'calls_per_minute'              => 60,
 			'writes_per_session'            => 200,
 			'approval_ttl'                  => DAY_IN_SECONDS,
-			'bridge_public_abilities'       => false,
 			'disabled_abilities'            => array(),
 			'abilities_baselined'           => false,
 			'known_abilities'               => array(),

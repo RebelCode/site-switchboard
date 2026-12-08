@@ -77,19 +77,6 @@ abstract class LegacySource implements Source {
 	abstract protected function reconnect_keys(): array;
 
 	/**
-	 * Abilities from other plugins to switch off on top of the mapped ones.
-	 *
-	 * @return array<int,string>
-	 */
-	protected function extra_disable(): array {
-		return array();
-	}
-
-	protected function bridge_setting(): ?bool {
-		return null;
-	}
-
-	/**
 	 * @return array<int,string>
 	 */
 	protected function tool_notes(): array {
@@ -164,7 +151,6 @@ abstract class LegacySource implements Source {
 		$plan->data = array(
 			'settings'  => $settings['values'],
 			'disable'   => $tools['disable'],
-			'bridge'    => $tools['bridge'],
 			'retention' => $settings['values']['audit_retention_days'] ?? (int) Settings::get( 'audit_retention_days' ),
 		);
 
@@ -336,7 +322,7 @@ abstract class LegacySource implements Source {
 	}
 
 	/**
-	 * @return array{disable:array<int,string>,bridge:?bool,counts:array<string,int>,items:array<int,array<string,string>>,notes:array<int,string>}
+	 * @return array{disable:array<int,string>,counts:array<string,int>,items:array<int,array<string,string>>,notes:array<int,string>}
 	 */
 	private function plan_tools(): array {
 		$map    = static::tool_map();
@@ -358,9 +344,6 @@ abstract class LegacySource implements Source {
 			$disable[]                = $ability;
 			$provisional[ $ability ] = $info['provisional'];
 		}
-		foreach ( $this->extra_disable() as $name ) {
-			$disable[] = $name;
-		}
 		$disable = array_values( array_unique( $disable ) );
 
 		$items   = array();
@@ -376,19 +359,8 @@ abstract class LegacySource implements Source {
 			);
 		}
 
-		$bridge = $this->bridge_setting();
-		if ( null !== $bridge ) {
-			$items[] = array(
-				'label' => __( 'Abilities from other plugins', 'site-switchboard' ),
-				'from'  => self::onoff( Settings::get( 'bridge_public_abilities' ) ),
-				'to'    => self::onoff( $bridge ),
-				'state' => (bool) Settings::get( 'bridge_public_abilities' ) === $bridge ? 'same' : 'change',
-			);
-		}
-
 		return array(
 			'disable' => $disable,
-			'bridge'  => $bridge,
 			'counts'  => array(
 				'to_switch_off' => count( $disable ) - $already,
 				'already_off'   => $already,
@@ -517,21 +489,12 @@ abstract class LegacySource implements Source {
 
 	private function run_tools( Plan $plan, Report $report ): void {
 		$disable = (array) $plan->data['disable'];
-		$bridge  = $plan->data['bridge'];
 		$current = (array) Settings::get( 'disabled_abilities' );
 		$added   = array_values( array_diff( $disable, $current ) );
 
 		$changed = count( $added );
-		if ( null !== $bridge && (bool) Settings::get( 'bridge_public_abilities' ) !== $bridge ) {
-			++$changed;
-		}
-
-		if ( ! $report->dry_run && ( $added || null !== $bridge ) ) {
-			$values = array( 'disabled_abilities' => array_merge( $current, $added ) );
-			if ( null !== $bridge ) {
-				$values['bridge_public_abilities'] = $bridge;
-			}
-			Settings::update( $values );
+		if ( ! $report->dry_run && $added ) {
+			Settings::update( array( 'disabled_abilities' => array_merge( $current, $added ) ) );
 		}
 		$report->set_section( Plan::SECTION_TOOLS, __( 'Tool switches', 'site-switchboard' ), $changed, count( $disable ) - count( $added ), true );
 	}

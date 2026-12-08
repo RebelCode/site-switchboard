@@ -235,7 +235,6 @@ final class MigrateScreen {
 			'to_switch_off'      => __( 'tools to switch off', 'site-switchboard' ),
 			'already_off'        => __( 'already off', 'site-switchboard' ),
 			'no_equivalent'      => __( 'with no equivalent here', 'site-switchboard' ),
-			'carried_over'       => __( 'carried over as bridged abilities', 'site-switchboard' ),
 			'activity_to_import' => __( 'audit entries to import', 'site-switchboard' ),
 			'activity_too_old'   => __( 'audit entries older than your retention setting, skipped', 'site-switchboard' ),
 			'changes_to_import'  => __( 'changes to import as history', 'site-switchboard' ),

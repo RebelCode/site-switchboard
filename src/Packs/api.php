@@ -7,19 +7,6 @@ use RebelCode\SiteSwitchboard\Packs\Packs;
 
 defined( 'ABSPATH' ) || exit;
 
-if ( ! function_exists( 'site_switchboard_register_pack' ) ) {
-	/**
-	 * Registers an ability pack. Call it from the `site_switchboard_packs_init` action.
-	 *
-	 * @param string              $id   Lowercase letters, numbers and hyphens.
-	 * @param array<string,mixed> $args See docs/packs.md.
-	 * @return true|WP_Error
-	 */
-	function site_switchboard_register_pack( string $id, array $args ) {
-		return Packs::register( $id, $args );
-	}
-}
-
 if ( ! function_exists( 'site_switchboard_get_pack_tags' ) ) {
 	/**
 	 * Tags of pack abilities, keyed by full ability name.

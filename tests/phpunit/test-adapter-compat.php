@@ -21,7 +21,6 @@ class Test_Adapter_Compat extends TestCase {
 		parent::set_up();
 		add_filter( 'mcp_adapter_create_default_server', '__return_false' );
 		remove_action( 'deprecated_function_run', array( $this, 'deprecated_function_run' ) );
-		Settings::update( array( 'bridge_public_abilities' => true ) );
 		delete_option( Gate::CONNECTIONS_OPTION );
 		Gate::reset();
 	}
@@ -154,27 +153,6 @@ class Test_Adapter_Compat extends TestCase {
 		Gate::reset();
 	}
 
-	public function test_first_run_holds_third_party_abilities_that_are_not_read_only(): void {
-		$this->register_third_party( 'compat-first/reader', array( 'type' => 'object' ), true );
-		$this->register_third_party( 'compat-first/deleter', array( 'type' => 'object' ), false );
-		$this->register_third_party( 'compat-first/writer', array( 'type' => 'object' ), false );
-		$this->first_run();
-
-		$tools = Server::tools();
-		$this->assertContains( 'compat-first/reader', $tools, 'read-only starts enabled' );
-		$this->assertNotContains( 'compat-first/deleter', $tools );
-		$this->assertNotContains( 'compat-first/writer', $tools );
-		$held = Gate::held();
-		$this->assertContains( 'compat-first/deleter', $held );
-		$this->assertContains( 'compat-first/writer', $held );
-		$this->assertNotContains( 'compat-first/reader', $held );
-		$this->assertTrue( Settings::get( 'abilities_baselined' ) );
-
-		Gate::reset();
-		Server::tools();
-		$this->assertContains( 'compat-first/deleter', Gate::held(), 'a second sync keeps them held' );
-	}
-
 	public function test_legacy_and_unbound_credentials_never_see_or_run_held_tools(): void {
 		$ran = false;
 		$this->register_third_party( 'compat-first/deleter', array( 'type' => 'object' ), false, static function () use ( &$ran ) {
@@ -198,74 +176,6 @@ class Test_Adapter_Compat extends TestCase {
 			$this->assertTrue( $this->refused( $response ), $label . ' ' . wp_json_encode( $response ) );
 			$this->assertFalse( $ran, $label . ': the held ability did not run' );
 		}
-	}
-
-	public function test_a_migration_allowlist_releases_what_the_source_had_enabled_at_first_run(): void {
-		$this->register_third_party( 'compat-first/deleter', array( 'type' => 'object' ), false );
-		$this->register_third_party( 'compat-first/other', array( 'type' => 'object' ), false );
-		$this->first_run();
-		update_option( 'easy_mcp_ai_enabled_abilities', array( 'compat-first/deleter' ) );
-
-		$source = new \RebelCode\SiteSwitchboard\Migration\Sources\EasyMcpAi();
-		$source->run( $source->plan() );
-		Gate::reset();
-
-		$tools = Server::tools();
-		$this->assertContains( 'compat-first/deleter', $tools );
-		$this->assertNotContains( 'compat-first/other', $tools );
-		$this->assertContains( 'compat-first/other', Gate::held() );
-		delete_option( 'easy_mcp_ai_enabled_abilities' );
-	}
-
-	public function test_core_abilities_are_offered_and_callable(): void {
-		$this->register_core_variant( 'core/get-site-info', array( 'public' => true, 'show_in_rest' => true ) );
-		$this->register_core_variant( 'core/get-environment-info', array( 'public' => true, 'show_in_rest' => true ) );
-		list( $server, $session ) = $this->connect();
-		$names                    = array_column( $this->listed( $server, $session ), 'name' );
-		$this->assertContains( 'core-get-site-info', $names );
-		$this->assertContains( 'core-get-environment-info', $names );
-
-		$response = $this->call( $server, $session, 'core-get-site-info' );
-		$this->assertFalse( $this->refused( $response ), wp_json_encode( $response ) );
-	}
-
-	public function test_core_abilities_follow_profiles_and_the_gate(): void {
-		$this->register_core_variant( 'core/get-site-info', array( 'public' => true, 'show_in_rest' => true ) );
-		$this->register_core_variant( 'core/get-environment-info', array( 'public' => true, 'show_in_rest' => true ) );
-		list( $server, $session ) = $this->connect();
-		$this->assertContains( 'core-get-site-info', array_column( $this->listed( $server, $session ), 'name' ), 'control: both are listed' );
-
-		Settings::update( array( 'disabled_abilities' => array( 'core/get-site-info' ) ) );
-		list( $server, $session ) = $this->connect();
-		$names                    = array_column( $this->listed( $server, $session ), 'name' );
-		$this->assertNotContains( 'core-get-site-info', $names, 'the Tools switch applies' );
-		$this->assertContains( 'core-get-environment-info', $names );
-
-		Settings::update( array( 'disabled_abilities' => array(), 'held_abilities' => array( 'core/get-environment-info' ) ) );
-		list( $server, $session ) = $this->connect();
-		$names                    = array_column( $this->listed( $server, $session ), 'name' );
-		$this->assertNotContains( 'core-get-environment-info', $names, 'the Schema Gate hold applies' );
-		$this->assertContains( 'core-get-site-info', $names );
-	}
-
-	public function test_core_abilities_without_a_public_flag_are_offered_when_core_exposes_them_over_rest(): void {
-		$cases = array(
-			'core/rest-only'  => array( array( 'show_in_rest' => true ), true ),
-			'core/private'    => array( array( 'show_in_rest' => false ), false ),
-			'core/opted-out'  => array( array( 'show_in_rest' => true, 'mcp' => array( 'public' => false ) ), false ),
-			'core/not-public' => array( array( 'show_in_rest' => true, 'public' => false ), false ),
-			'core/not-a-tool' => array( array( 'show_in_rest' => true, 'mcp' => array( 'type' => 'resource' ) ), false ),
-			'other/rest-only' => array( array( 'show_in_rest' => true ), false ),
-		);
-		foreach ( $cases as $name => $case ) {
-			$ability = new Meta_Stub_Ability( $name, $case[0] );
-			$this->assertSame( $case[1], Server::is_bridgeable( $ability ), $name );
-		}
-	}
-
-	public function test_a_top_level_public_flag_counts_whichever_adapter_copy_is_loaded(): void {
-		$this->register_core_variant( 'other/probe-public-flag', array( 'public' => true ) );
-		$this->assertContains( 'other/probe-public-flag', Server::candidate_tools() );
 	}
 
 	/**
@@ -296,44 +206,6 @@ class Test_Adapter_Compat extends TestCase {
 			array_pop( $wp_current_filter );
 			array_pop( $wp_current_filter );
 		}
-	}
-
-	public function test_gate_normalises_schemas_and_sets_aside_in_the_list(): void {
-		$this->register_third_party( 'compat-gate/normalised', array( 'type' => 'object', 'properties' => array( 'title' => array( 'type' => 'string', 'required' => true ) ) ), true );
-		$this->register_third_party( 'compat-gate/broken', array( 'type' => 'object', 'properties' => array( 'a' => array( 'type' => 'strng' ) ) ), true );
-		list( $server, $session ) = $this->connect();
-
-		$tools = $this->listed( $server, $session );
-		$names = array_column( $tools, 'name' );
-		$this->assertNotContains( 'compat-gate-broken', $names );
-		$this->assertContains( 'site-switchboard-get-site-info', $names );
-		$this->assertContains( 'compat-gate-normalised', $names );
-
-		$schema = $tools[ array_search( 'compat-gate-normalised', $names, true ) ]['inputSchema'];
-		$this->assertSame( array( 'title' ), $schema['required'] );
-		$this->assertArrayNotHasKey( 'required', $schema['properties']['title'] );
-	}
-
-	public function test_a_held_tool_is_absent_from_the_list(): void {
-		Server::tools();
-		$this->register_third_party( 'compat-gate/late', array( 'type' => 'object' ), true );
-		Gate::reset();
-		list( $server, $session ) = $this->connect();
-
-		$this->assertContains( 'compat-gate/late', Gate::held() );
-		$this->assertNotContains( 'compat-gate-late', array_column( $this->listed( $server, $session ), 'name' ) );
-	}
-
-	public function test_an_enabled_tool_is_in_the_list(): void {
-		Server::tools();
-		$this->register_third_party( 'compat-gate/late', array( 'type' => 'object' ), true );
-		Gate::reset();
-		Server::tools();
-		Settings::update( array( 'held_abilities' => array() ) );
-		Gate::reset();
-		list( $server, $session ) = $this->connect();
-
-		$this->assertContains( 'compat-gate-late', array_column( $this->listed( $server, $session ), 'name' ) );
 	}
 
 	public function test_fingerprint_is_recorded_for_the_connection_that_listed(): void {
@@ -368,26 +240,6 @@ class Test_Adapter_Compat extends TestCase {
 		$third = $this->call( $server, $session, 'site-switchboard-get-site-info' );
 		$this->assertTrue( $this->refused( $third ), wp_json_encode( $third ) );
 		$this->assertStringContainsString( 'Too many calls', $this->refusal_text( $third ) );
-	}
-
-	public function test_a_third_party_write_waits_for_approval_instead_of_running(): void {
-		$ran = false;
-		$this->register_third_party(
-			'compat-gate/wipe',
-			array( 'type' => 'object' ),
-			false,
-			static function () use ( &$ran ) {
-				$ran = true;
-				return array( 'ok' => true );
-			}
-		);
-		list( $server, $session ) = $this->connect();
-
-		$response = $this->call( $server, $session, 'compat-gate-wipe' );
-		$this->assertTrue( $this->refused( $response ), wp_json_encode( $response ) );
-		$this->assertFalse( $ran, 'the bridged write did not run' );
-		$this->assertSame( 1, $this->count_rows( 'approvals', "ability = 'compat-gate/wipe'" ) );
-		Context::set( null );
 	}
 
 	/**
@@ -515,36 +367,6 @@ class Test_Adapter_Compat extends TestCase {
 		}
 	}
 
-	public function test_the_forbidden_write_does_run_when_nothing_forbids_it(): void {
-		$this->register_third_party(
-			'compat-gate/shape-wipe',
-			array( 'type' => 'object' ),
-			false,
-			function () {
-				$this->wipe_ran = true;
-				return array( 'ok' => true );
-			}
-		);
-		$this->trust_all();
-		// Both calls come over the same connection, as an MCP client's would: an approval binds to the credential.
-		$expires                     = time() + HOUR_IN_SECONDS;
-		$_COOKIE[ LOGGED_IN_COOKIE ] = wp_generate_auth_cookie( $this->admin_id, $expires, 'logged_in', \WP_Session_Tokens::get_instance( $this->admin_id )->create( $expires ) );
-		try {
-			list( $server, $session ) = $this->connect();
-			$this->raw_post( $server, $session, $this->write_call() );
-			$this->assertFalse( $this->wipe_ran, 'a destructive bridged write asks even in a trusted run' );
-
-			global $wpdb;
-			$approval = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE ability = %s AND status = %s', \RebelCode\SiteSwitchboard\Schema::table( 'approvals' ), 'compat-gate/shape-wipe', 'pending' ) );
-			$this->assertTrue( \RebelCode\SiteSwitchboard\Safety\Guard::decide( $approval, 'approved', $this->admin_id ) );
-			$response = $this->raw_post( $server, $session, $this->write_call() );
-		} finally {
-			unset( $_COOKIE[ LOGGED_IN_COOKIE ] );
-		}
-
-		$this->assertTrue( $this->wipe_ran, wp_json_encode( $response ) . ' control: the same call succeeds without a profile once approved' );
-	}
-
 	public function test_a_disabled_ability_is_refused_on_the_abilities_api_path(): void {
 		Server::tools();
 		Settings::update( array( 'disabled_abilities' => array( 'site-switchboard/get-site-info' ) ) );
@@ -553,22 +375,6 @@ class Test_Adapter_Compat extends TestCase {
 		$result = wp_get_ability( 'site-switchboard/get-site-info' )->execute( array() );
 		$this->assertWPError( $result );
 		$this->assertSame( 'site_switchboard_forbidden', $result->get_error_code() );
-	}
-
-	public function test_a_held_ability_is_refused_on_the_abilities_api_path(): void {
-		Server::tools();
-		$ran = false;
-		$this->register_third_party( 'compat-gate/held', array( 'type' => 'object' ), true, static function () use ( &$ran ) {
-			$ran = true;
-			return array( 'ok' => true );
-		} );
-		Gate::reset();
-		Server::tools();
-		$this->assertContains( 'compat-gate/held', Gate::held() );
-
-		$result = wp_get_ability( 'compat-gate/held' )->execute( array() );
-		$this->assertWPError( $result );
-		$this->assertFalse( $ran );
 	}
 
 	public function test_a_set_aside_ability_is_refused_on_the_abilities_api_path(): void {

@@ -232,41 +232,6 @@ class Test_Migration_Agent_Abilities extends Migration_Source_Testcase {
 		$this->assertNotEmpty( $plan->sections['tools']['notes'] );
 	}
 
-	public function test_no_allowed_bridged_abilities_turns_bridging_off(): void {
-		update_option( 'aafm_enabled_bridged_abilities', array() );
-		$plan = $this->source->plan();
-		$this->assertFalse( $plan->data['bridge'] );
-
-		$this->source->run( $plan );
-		$this->assertFalse( Settings::get( 'bridge_public_abilities' ) );
-	}
-
-	public function test_allowlisted_bridged_abilities_are_released_from_the_schema_gate(): void {
-		Settings::update( array( 'abilities_baselined' => true, 'known_abilities' => array(), 'held_abilities' => array() ) );
-		\RebelCode\SiteSwitchboard\ToolGate\Gate::reset();
-		$this->register_other_plugin_abilities( array( 'other-plugin/allowed-one', 'other-plugin/not-allowed' ) );
-		\RebelCode\SiteSwitchboard\Server::tools();
-		$this->assertContains( 'other-plugin/allowed-one', \RebelCode\SiteSwitchboard\ToolGate\Gate::held() );
-
-		update_option( 'aafm_enabled_bridged_abilities', array( 'other-plugin/allowed-one' ) );
-		$plan = $this->source->plan();
-		$this->assertSame( array( 'other-plugin/allowed-one' ), $plan->data['release'] );
-		$this->assertSame( 'released', array_column( $plan->sections['tools']['items'], 'to', 'label' )['other-plugin/allowed-one'] ?? null );
-		$this->assertStringContainsString( 'Released from hold: other-plugin/allowed-one.', implode( ' ', $plan->sections['tools']['notes'] ) );
-		$this->source->run( $plan );
-
-		$held = \RebelCode\SiteSwitchboard\ToolGate\Gate::held();
-		$this->assertNotContains( 'other-plugin/allowed-one', $held );
-		$this->assertContains( 'other-plugin/not-allowed', $held );
-	}
-
-	public function test_bridging_is_untouched_when_the_plugin_stored_nothing_about_it(): void {
-		Settings::update( array( 'bridge_public_abilities' => true ) );
-		$this->assertNull( $this->source->plan()->data['bridge'] );
-		$this->source->run( $this->source->plan() );
-		$this->assertTrue( Settings::get( 'bridge_public_abilities' ) );
-	}
-
 	public function test_only_ability_calls_are_imported_and_fields_are_mapped(): void {
 		$this->log_row(
 			array(
@@ -314,5 +279,14 @@ class Test_Migration_Agent_Abilities extends Migration_Source_Testcase {
 		global $wpdb;
 		$wpdb->update( $this->tbl( 'aafm_oauth_access_tokens' ), array( 'is_active' => 0 ), array( 'client_id' => self::HASH ) );
 		$this->assertSame( array(), $this->source->plan()->reconnect['clients'] );
+	}
+
+	public function test_abilities_from_other_plugins_are_reported_as_not_carried_over(): void {
+		update_option( 'aafm_enabled_bridged_abilities', array( 'other-plugin/allowed-one' ) );
+		$plan  = $this->source->plan();
+		$notes = implode( ' ', $plan->sections['tools']['notes'] );
+		$this->assertStringContainsString( 'not carried over', $notes );
+		$this->source->run( $plan );
+		$this->assertNotContains( 'other-plugin/allowed-one', \RebelCode\SiteSwitchboard\Server::candidate_tools() );
 	}
 }

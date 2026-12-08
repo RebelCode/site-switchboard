@@ -41,7 +41,6 @@ final class SettingsScreen {
 		self::number_row( 'writes_per_session', __( 'Changes per session', 'site-switchboard' ), (int) $s['writes_per_session'], 0, __( 'Stops a runaway agent. The same limit applies to each connection per hour, so a new session doesn\'t reset it. 0 means no limit.', 'site-switchboard' ) );
 		self::number_row( 'media_upload_max_mb', __( 'Media upload size cap (MB)', 'site-switchboard' ), (int) $s['media_upload_max_mb'], 1, '' );
 		self::number_row( 'audit_retention_days', __( 'Keep activity records for (days)', 'site-switchboard' ), (int) $s['audit_retention_days'], 0, __( 'Audit log entries, change history and settled approvals older than this are deleted once a day, and their changes can no longer be undone. 0 keeps everything.', 'site-switchboard' ) );
-		self::checkbox_row( 'bridge_public_abilities', __( 'Other plugins', 'site-switchboard' ), __( 'Offer other plugins\' abilities to agents too', 'site-switchboard' ), (bool) $s['bridge_public_abilities'] );
 		self::checkbox_row( 'share_customer_contact', __( 'Customer data', 'site-switchboard' ), __( 'Share customer contact details with AI', 'site-switchboard' ), (bool) $s['share_customer_contact'] );
 		echo '<tr><th scope="row"></th><td><p class="description">' . esc_html__( 'When this is off, agents see emails, phone numbers, street addresses, postcodes, IP addresses and payment details masked, and names as an initial and last name. Order numbers, totals and statuses are always shown.', 'site-switchboard' ) . '</p></td></tr>';
 
