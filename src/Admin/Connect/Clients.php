@@ -40,10 +40,9 @@ final class Clients {
 				'steps'    => $claude_connector_steps,
 				'notes'    => array(
 					__( 'On Team and Enterprise plans an Owner adds it under Organization settings, then Connectors: Add, hover Custom, choose Web.', 'site-switchboard' ),
-					__( 'With an Application Password: leave sign-in off ("No sign in") and under Request headers add Authorization with the value below.', 'site-switchboard' ),
 				),
 				'snippet'  => '',
-				'basic'    => 'Authorization: ' . $basic,
+				'basic'    => '',
 				'source'   => 'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp',
 			),
 			array(
@@ -54,7 +53,7 @@ final class Clients {
 					__( 'Claude Desktop uses the same connectors as Claude.ai, tied to your account. claude_desktop_config.json is for local servers only; do not add this URL there.', 'site-switchboard' ),
 				),
 				'snippet'  => '',
-				'basic'    => 'Authorization: ' . $basic,
+				'basic'    => '',
 				'source'   => 'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp',
 			),
 			array(
