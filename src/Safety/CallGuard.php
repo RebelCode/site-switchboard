@@ -13,9 +13,9 @@ defined( 'ABSPATH' ) || exit;
 final class CallGuard {
 
 	/**
-	 * Every tool call counts toward the per-minute limit, and abilities
-	 * that change things pass through Guard. One without annotations counts
-	 * as a destructive write.
+	 * Every tool call counts toward the per-minute limit, and bridged
+	 * abilities that change things pass through Guard like our own. One
+	 * without annotations counts as a destructive write.
 	 *
 	 * @param mixed  $args
 	 * @param string $tool_name

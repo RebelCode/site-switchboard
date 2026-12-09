@@ -477,6 +477,46 @@ class Test_Migration_Easy_Mcp_Ai extends TestCase {
 		}
 	}
 
+	public function test_bridged_ability_allowlist_becomes_bridge_settings(): void {
+		$this->register_bridged();
+		update_option( 'easy_mcp_ai_enabled_abilities', array( 'other-plugin/allowed-one', 'gone/not-registered' ) );
+
+		$plan = $this->source->plan();
+		$this->assertContains( 'other-plugin/not-allowed', $plan->data['disable'] );
+		$this->source->run( $plan );
+
+		$this->assertTrue( Settings::get( 'bridge_public_abilities' ) );
+		$this->assertContains( 'other-plugin/not-allowed', Settings::get( 'disabled_abilities' ) );
+		$this->assertNotContains( 'other-plugin/allowed-one', Settings::get( 'disabled_abilities' ) );
+		$this->assertContains( 'other-plugin/allowed-one', \RebelCode\SiteSwitchboard\Server::candidate_tools() );
+		$this->assertNotContains( 'other-plugin/not-allowed', array_diff( \RebelCode\SiteSwitchboard\Server::candidate_tools(), Settings::get( 'disabled_abilities' ) ) );
+	}
+
+	public function test_allowlisted_abilities_are_released_from_the_schema_gate(): void {
+		Settings::update( array( 'abilities_baselined' => true, 'known_abilities' => array(), 'held_abilities' => array() ) );
+		\RebelCode\SiteSwitchboard\ToolGate\Gate::reset();
+		$this->register_bridged();
+		\RebelCode\SiteSwitchboard\Server::tools();
+		$this->assertContains( 'other-plugin/allowed-one', \RebelCode\SiteSwitchboard\ToolGate\Gate::held(), 'arrived after the baseline, so held' );
+
+		update_option( 'easy_mcp_ai_enabled_abilities', array( 'other-plugin/allowed-one' ) );
+		$report = $this->source->run( $this->source->plan() );
+
+		$held = \RebelCode\SiteSwitchboard\ToolGate\Gate::held();
+		$this->assertNotContains( 'other-plugin/allowed-one', $held );
+		$this->assertContains( 'other-plugin/not-allowed', $held, 'not on the allowlist, stays held' );
+		\RebelCode\SiteSwitchboard\Server::tools();
+		$this->assertNotContains( 'other-plugin/allowed-one', \RebelCode\SiteSwitchboard\ToolGate\Gate::held(), 'a later sync does not hold it again' );
+		$notes = $report->sections[ Plan::SECTION_TOOLS ]['notes'];
+		$this->assertStringContainsString( 'other-plugin/allowed-one', implode( ' ', $notes ) );
+	}
+
+	public function test_an_empty_allowlist_turns_bridging_off(): void {
+		update_option( 'easy_mcp_ai_enabled_abilities', array() );
+		$this->source->run( $this->source->plan() );
+		$this->assertFalse( Settings::get( 'bridge_public_abilities' ) );
+	}
+
 	public function test_activity_history_is_imported_with_original_time_and_no_ip(): void {
 		$id = $this->audit( array( 'created_at' => gmdate( 'Y-m-d H:i:s', time() - 86400 ), 'tool_name' => 'wp_replace_in_post', 'result_status' => 'error', 'error_message' => 'Not found' ) );
 
@@ -706,6 +746,21 @@ class Test_Migration_Easy_Mcp_Ai extends TestCase {
 		$this->assertSame( array( 'get_revision' => 2 ), $plan->unmapped );
 	}
 
+	public function test_history_tools_for_registered_bridged_abilities_are_carried_over_not_unmapped(): void {
+		$this->register_bridged();
+		$this->audit( array( 'tool_name' => 'ability_other_plugin_allowed_one' ) );
+		$this->audit( array( 'tool_name' => 'ability_other_plugin_allowed_one' ) );
+		$this->audit( array( 'tool_name' => 'ability_other_plugin_never_registered' ) );
+		$this->audit( array( 'tool_name' => 'get_revision' ) );
+		$plan = $this->source->plan();
+
+		$this->assertSame( array( 'ability_other_plugin_never_registered' => 1, 'get_revision' => 1 ), $plan->unmapped );
+		$this->assertSame( array( 'ability_other_plugin_allowed_one' => 'other-plugin/allowed-one' ), $plan->data['carried'] );
+		$tools = $plan->sections[ Plan::SECTION_TOOLS ];
+		$this->assertSame( 1, $tools['counts']['carried_over'] );
+		$this->assertStringContainsString( 'other-plugin/allowed-one', implode( ' ', $tools['notes'] ) );
+	}
+
 	public function test_the_name_map_only_points_at_our_abilities_or_provisional_ones(): void {
 		foreach ( EasyMcpAi::tool_map() as $tool => $entry ) {
 			$this->assertStringStartsWith( 'site-switchboard/', $entry['ability'] );
@@ -827,6 +882,37 @@ class Test_Migration_Easy_Mcp_Ai extends TestCase {
 		}
 	}
 
+	public function test_the_plan_names_each_ability_it_releases_from_the_hold(): void {
+		Settings::update( array( 'abilities_baselined' => true, 'known_abilities' => array(), 'held_abilities' => array() ) );
+		\RebelCode\SiteSwitchboard\ToolGate\Gate::reset();
+		$this->register_bridged();
+		\RebelCode\SiteSwitchboard\Server::tools();
+		update_option( 'easy_mcp_ai_enabled_abilities', array( 'other-plugin/allowed-one' ) );
+
+		$plan  = $this->source->plan();
+		$items = array_column( $plan->sections[ Plan::SECTION_TOOLS ]['items'], null, 'label' );
+
+		$this->assertSame( array( 'other-plugin/allowed-one' ), $plan->data['release'] );
+		$this->assertSame( 'released', $items['other-plugin/allowed-one']['to'] ?? null );
+		$this->assertSame( 'held for review', $items['other-plugin/allowed-one']['from'] );
+		$this->assertStringContainsString( 'Released from hold: other-plugin/allowed-one.', implode( ' ', $plan->sections[ Plan::SECTION_TOOLS ]['notes'] ) );
+		$this->assertContains( 'other-plugin/allowed-one', \RebelCode\SiteSwitchboard\ToolGate\Gate::held(), 'planning releases nothing' );
+
+		Screens::boot();
+		ob_start();
+		MigrateScreen::render();
+		$this->assertStringContainsString( 'Released from hold: other-plugin/allowed-one.', (string) ob_get_clean() );
+	}
+
+	public function test_nothing_held_means_nothing_listed_as_released(): void {
+		$this->register_bridged();
+		Settings::update( array( 'abilities_baselined' => true, 'known_abilities' => array( 'other-plugin/allowed-one', 'other-plugin/not-allowed' ), 'held_abilities' => array() ) );
+		update_option( 'easy_mcp_ai_enabled_abilities', array( 'other-plugin/allowed-one' ) );
+		$plan = $this->source->plan();
+		$this->assertSame( array(), $plan->data['release'] );
+		$this->assertStringNotContainsString( 'Released from hold', implode( ' ', $plan->sections[ Plan::SECTION_TOOLS ]['notes'] ) );
+	}
+
 	public function test_the_run_is_refused_when_the_plan_changed_after_review(): void {
 		Screens::boot();
 		update_option( 'easy_mcp_ai_rate_limit_per_minute', 120 );
@@ -851,6 +937,17 @@ class Test_Migration_Easy_Mcp_Ai extends TestCase {
 		$this->assertSame( 900, Settings::get( 'calls_per_minute' ) );
 	}
 
+	public function test_a_newly_held_ability_changes_the_plan(): void {
+		$this->register_bridged();
+		Settings::update( array( 'abilities_baselined' => true, 'known_abilities' => array( 'other-plugin/allowed-one', 'other-plugin/not-allowed' ), 'held_abilities' => array() ) );
+		update_option( 'easy_mcp_ai_enabled_abilities', array( 'other-plugin/allowed-one' ) );
+		$reviewed = $this->source->plan()->digest();
+		$this->assertSame( $reviewed, $this->source->plan()->digest(), 'the same state plans the same' );
+
+		Settings::update( array( 'held_abilities' => array( 'other-plugin/allowed-one' ) ) );
+		$this->assertNotSame( $reviewed, $this->source->plan()->digest(), 'releasing an ability the owner was not shown needs a new review' );
+	}
+
 	public function test_turning_published_edit_approvals_off_is_a_warning_on_the_form(): void {
 		update_option( 'easy_mcp_ai_rate_limit_per_minute', 120 );
 		$plan = $this->source->plan();
@@ -866,31 +963,5 @@ class Test_Migration_Easy_Mcp_Ai extends TestCase {
 
 		update_option( 'easy_mcp_ai_approval_required', true );
 		$this->assertSame( array(), $this->source->plan()->warnings, 'no warning when the source held edits' );
-	}
-
-	public function test_abilities_from_other_plugins_are_not_carried_over_and_nothing_is_enabled(): void {
-		$this->register_bridged();
-		update_option( 'easy_mcp_ai_enabled_abilities', array( 'other-plugin/allowed-one', 'gone/not-registered' ) );
-
-		$plan  = $this->source->plan();
-		$notes = implode( ' ', $plan->sections[ Plan::SECTION_TOOLS ]['notes'] );
-		$this->assertStringContainsString( 'not carried over', $notes );
-		foreach ( $plan->data['disable'] as $name ) {
-			$this->assertSame( 0, strpos( $name, 'site-switchboard/' ), $name );
-		}
-
-		$this->source->run( $plan );
-		$this->assertNotContains( 'other-plugin/allowed-one', \RebelCode\SiteSwitchboard\Server::candidate_tools() );
-		$this->assertNotContains( 'other-plugin/not-allowed', \RebelCode\SiteSwitchboard\Server::candidate_tools() );
-	}
-
-	public function test_history_tools_named_after_other_plugins_abilities_are_listed_as_unmapped(): void {
-		$this->register_bridged();
-		$this->audit( array( 'tool_name' => 'ability_other_plugin_allowed_one' ) );
-		$this->audit( array( 'tool_name' => 'get_revision' ) );
-		$plan = $this->source->plan();
-
-		$this->assertSame( array( 'ability_other_plugin_allowed_one' => 1, 'get_revision' => 1 ), $plan->unmapped );
-		$this->assertArrayNotHasKey( 'carried', $plan->data );
 	}
 }

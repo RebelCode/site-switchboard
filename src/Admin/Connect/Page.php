@@ -170,7 +170,7 @@ final class Page {
 	private static function render_app_password(): void {
 		echo '<section class="site-switchboard-card" id="site-switchboard-apppass">';
 		echo '<h2>' . esc_html__( 'Application Password', 'site-switchboard' ) . '</h2>';
-		echo '<p>' . esc_html__( 'Clients that run on your own computer, such as Claude Code, Cursor and VS Code, can use a username and an Application Password instead of signing in with OAuth. Create one here, and the snippets above fill in the Authorization header for you.', 'site-switchboard' ) . '</p>';
+		echo '<p>' . esc_html__( 'Clients that run on your own computer, such as Claude Desktop, Claude Code, Cursor and VS Code, can use a username and an Application Password instead of signing in with OAuth. Create one here, and the snippets above fill in the Authorization header for you.', 'site-switchboard' ) . '</p>';
 		echo '<p>' . esc_html__( 'It works only on the MCP endpoint. The agent acts as you, with the tools, role ceiling and limits of the profile you pick.', 'site-switchboard' ) . '</p>';
 		self::render_profile_picker();
 		echo '<p><button type="button" class="button button-primary" id="site-switchboard-create-apppass">' . esc_html__( 'Create one for me', 'site-switchboard' ) . '</button></p>';

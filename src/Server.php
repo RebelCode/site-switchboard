@@ -211,8 +211,9 @@ final class Server {
 	}
 
 	/**
-	 * Ability names offered as tools: this plugin's own, minus any the owner
-	 * turned off, any still held for approval, and any whose schema failed validation.
+	 * Ability names offered as tools: ours, plus other plugins' public
+	 * abilities when bridging is on, minus any the owner turned off, any still
+	 * held for approval, and any whose schema failed validation.
 	 *
 	 * @return array<int,string>
 	 */
@@ -256,7 +257,6 @@ final class Server {
 
 	/**
 	 * Every ability that could be served, before the owner's on/off choices.
-	 * Only this plugin's own abilities are ever offered.
 	 *
 	 * @return array<int,string>
 	 */
@@ -265,24 +265,30 @@ final class Server {
 			return array();
 		}
 
-		$names = array();
+		$bridge      = (bool) Settings::get( 'bridge_public_abilities' );
+		$names       = array();
+		$third_party = array();
+
 		foreach ( wp_get_abilities() as $ability ) {
 			$name = $ability->get_name();
 			if ( 0 === strpos( $name, Registry::PREFIX ) && Support::owns( $name ) ) {
 				$names[] = $name;
+			} elseif ( 0 !== strpos( $name, Registry::PREFIX ) && self::is_bridgeable( $ability ) ) {
+				$third_party[] = $name;
+				if ( $bridge ) {
+					$names[] = $name;
+				}
 			}
 		}
 
 		/**
-		 * Filters the abilities served as MCP tools. It can narrow the list; a name that isn't one of this plugin's own abilities is dropped.
+		 * Filters the abilities served as MCP tools.
 		 *
 		 * @param array<int,string> $names
 		 */
-		$filtered = array_values( array_unique( array_filter( (array) apply_filters( 'site_switchboard_server_tools', $names ), 'is_string' ) ) );
+		$names = array_values( array_unique( array_filter( (array) apply_filters( 'site_switchboard_server_tools', $names ), 'is_string' ) ) );
 
-		$names = array_values( array_intersect( $filtered, $names ) );
-
-		Gate::sync( array() );
+		Gate::sync( array_values( array_unique( array_merge( $third_party, array_filter( $names, array( Gate::class, 'is_third_party' ) ) ) ) ) );
 
 		return $names;
 	}
@@ -304,6 +310,42 @@ final class Server {
 		 * @param string $capability
 		 */
 		return current_user_can( (string) apply_filters( 'site_switchboard_transport_capability', 'manage_options' ) );
+	}
+
+	public static function is_bridgeable( \WP_Ability $ability ): bool {
+		$name = $ability->get_name();
+		if ( 0 === strpos( $name, 'mcp-adapter/' ) ) {
+			return false;
+		}
+		$meta = $ability->get_meta();
+		if ( isset( $meta['mcp']['type'] ) && 'tool' !== $meta['mcp']['type'] ) {
+			return false;
+		}
+		if ( class_exists( '\WP\MCP\Abilities\McpAbilityExposure' ) ? \WP\MCP\Abilities\McpAbilityExposure::is_public( $ability ) : self::declares_public( $meta ) ) {
+			return true;
+		}
+		return 0 === strpos( $name, 'core/' ) && self::core_leaves_exposure_open( $meta ) && ! empty( $meta['show_in_rest'] );
+	}
+
+	/**
+	 * @param array<string,mixed> $meta
+	 */
+	private static function declares_public( array $meta ): bool {
+		$mcp = $meta['mcp'] ?? array();
+		if ( ! is_array( $mcp ) ) {
+			return false;
+		}
+		return isset( $mcp['public'] ) ? (bool) $mcp['public'] : true === ( $meta['public'] ?? false );
+	}
+
+	/**
+	 * WordPress 6.9 registers its core abilities with `show_in_rest` and no
+	 * public flag at all. An explicit `public` value, either way, is final.
+	 *
+	 * @param array<string,mixed> $meta
+	 */
+	private static function core_leaves_exposure_open( array $meta ): bool {
+		return ! isset( $meta['public'] ) && ! ( is_array( $meta['mcp'] ?? null ) && isset( $meta['mcp']['public'] ) );
 	}
 
 	private static function autoload_path(): string {

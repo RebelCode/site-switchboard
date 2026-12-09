@@ -26,7 +26,7 @@ final class ExecutionGate {
 	public static function boot(): void {
 		add_filter( 'wp_pre_execute_ability', array( __CLASS__, 'pre_execute' ), 1, 3 );
 		add_action( 'wp_before_execute_ability', array( __CLASS__, 'before_execute' ), 1, 2 );
-		add_action( 'wp_after_execute_ability', array( __CLASS__, 'after_execute' ), 99, 0 );
+		add_action( 'wp_after_execute_ability', array( __CLASS__, 'after_execute' ), 99, 3 );
 		add_filter( 'wp_register_ability_args', array( __CLASS__, 'watch_failures' ), PHP_INT_MAX, 2 );
 	}
 
@@ -35,25 +35,28 @@ final class ExecutionGate {
 	 * so a write that returns an error or throws would leave no record and
 	 * keep the limit allowance it reserved. Every ability's callback is
 	 * wrapped: a failure gives back what the call reserved unless it recorded
-	 * a change.
+	 * a change, and another plugin's failed write is journaled.
 	 *
 	 * @param mixed $args
 	 * @return mixed
 	 */
 	public static function watch_failures( $args, $name = '' ) {
+		$ability = (string) $name;
 		if ( ! is_array( $args ) || ! isset( $args['execute_callback'] ) || ! is_callable( $args['execute_callback'] ) ) {
 			return $args;
 		}
 		$callback                 = $args['execute_callback'];
-		$args['execute_callback'] = static function ( ...$call ) use ( $callback ) {
+		$args['execute_callback'] = static function ( ...$call ) use ( $callback, $ability ) {
 			try {
 				$result = $callback( ...$call );
 			} catch ( \Throwable $e ) {
 				Guard::release_writes();
+				self::journal_failure( $ability, $call[0] ?? null, new \WP_Error( 'site_switchboard_exception', $e->getMessage() ) );
 				throw $e;
 			}
 			if ( is_wp_error( $result ) ) {
 				Guard::release_writes();
+				self::journal_failure( $ability, $call[0] ?? null, $result );
 			}
 			return $result;
 		};
@@ -93,9 +96,38 @@ final class ExecutionGate {
 		}
 	}
 
-	public static function after_execute(): void {
+	/**
+	 * Our abilities journal their own changes. A write by another plugin's
+	 * ability is recorded here, as it ran, since nothing else will.
+	 *
+	 * @param mixed $input
+	 * @param mixed $result
+	 */
+	public static function after_execute( $name = '', $input = null, $result = null ): void {
+		$ability = (string) $name;
+		if ( self::is_bridged_write( $ability ) ) {
+			Journal::record_bridged( $ability, $input, $result );
+		}
+
 		Guard::end_call();
 		self::$passed = '';
+	}
+
+	/**
+	 * @param mixed $input
+	 */
+	private static function journal_failure( string $ability, $input, \WP_Error $error ): void {
+		if ( self::is_bridged_write( $ability ) ) {
+			Journal::record_bridged( $ability, $input, $error );
+		}
+	}
+
+	private static function is_bridged_write( string $ability ): bool {
+		if ( null === Context::current() || '' === $ability || Catalog::is_ours( $ability ) ) {
+			return false;
+		}
+		$object = Catalog::ability( $ability );
+		return null !== $object && ! Catalog::ability_is_readonly( $object );
 	}
 
 	/**

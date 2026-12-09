@@ -11,7 +11,7 @@ tests_add_filter(
 	'muplugins_loaded',
 	static function () {
 		require dirname( __DIR__, 2 ) . '/site-switchboard.php';
-		foreach ( array( 'advanced-custom-fields/acf.php', 'wordpress-seo/wp-seo.php', 'woocommerce/woocommerce.php' ) as $integration ) {
+		foreach ( array( 'advanced-custom-fields/acf.php', 'wordpress-seo/wp-seo.php', 'swapline-api/swapline.php', 'swapline/swapline.php', 'woocommerce/woocommerce.php' ) as $integration ) {
 			if ( file_exists( WP_PLUGIN_DIR . '/' . $integration ) ) {
 				require_once WP_PLUGIN_DIR . '/' . $integration;
 			}

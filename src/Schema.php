@@ -161,6 +161,9 @@ final class Schema {
 
 		do_action( 'site_switchboard_schema_install', self::VERSION );
 
+		if ( $previous > 0 && $previous < 6 ) {
+			self::keep_bridging();
+		}
 		if ( $previous > 0 && $previous < 7 ) {
 			Safety\Grants::migrate_tool_grants();
 		}
@@ -169,6 +172,21 @@ final class Schema {
 		}
 
 		update_option( self::VERSION_OPTION, self::VERSION, false );
+	}
+
+	/**
+	 * Other plugins' abilities used to be served by default. A site updating
+	 * from before that changed, with agents already connected and the setting
+	 * never saved, keeps serving them, so its agents don't lose tools.
+	 */
+	private static function keep_bridging(): void {
+		$stored = get_option( Settings::OPTION, array() );
+		if ( is_array( $stored ) && array_key_exists( 'bridge_public_abilities', $stored ) ) {
+			return;
+		}
+		if ( self::has_connections() ) {
+			Settings::update( array( 'bridge_public_abilities' => true ) );
+		}
 	}
 
 	public static function has_connections(): bool {

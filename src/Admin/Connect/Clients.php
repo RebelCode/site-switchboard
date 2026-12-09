@@ -53,7 +53,7 @@ final class Clients {
 					__( 'Claude Desktop uses the same connectors as Claude.ai, tied to your account. claude_desktop_config.json is for local servers only; do not add this URL there.', 'site-switchboard' ),
 				),
 				'snippet'  => '',
-				'basic'    => '',
+				'basic'    => 'Authorization: ' . $basic,
 				'source'   => 'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp',
 			),
 			array(

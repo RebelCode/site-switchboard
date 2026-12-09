@@ -151,6 +151,16 @@ class Test_Migration_Enable_Abilities extends Legacy_Source_TestCase {
 		$this->assertGreaterThan( 0, $again->sections['tools']['counts']['already_off'] );
 	}
 
+	public function test_blocked_abilities_from_other_plugins_are_switched_off_here_too(): void {
+		update_option( 'ewpa_thirdparty_disabled', array( 'fluent-forms/get-forms', 'not a name', 'site-switchboard/get-post', 'cf7/list-forms' ) );
+		$this->source->run( $this->source->plan() );
+		$off = $this->off();
+		$this->assertContains( 'fluent-forms/get-forms', $off );
+		$this->assertContains( 'cf7/list-forms', $off );
+		$this->assertNotContains( 'not a name', $off );
+		$this->assertNotContains( 'site-switchboard/get-post', $off, 'never switches off our own abilities by a foreign name' );
+	}
+
 	public function test_history_is_imported_with_original_time_converted_to_utc(): void {
 		update_option( 'timezone_string', 'America/New_York' );
 		$local = get_date_from_gmt( $this->a_day_ago );

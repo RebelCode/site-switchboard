@@ -513,6 +513,7 @@ class Test_Profiles extends AbilitiesTestCase {
 		$this->assertTrue( Profiles::allows_tool( $content, 'site-switchboard/update-post' ) );
 		$this->assertFalse( Profiles::allows_tool( $content, 'site-switchboard/update-settings' ) );
 		$this->assertFalse( Profiles::allows_tool( $content, 'site-switchboard/list-plugins' ) );
+		$this->assertFalse( Profiles::allows_tool( $content, 'site-switchboard/search-replace-run' ) );
 
 		$extra = $this->profile( array( 'deny' => array( 'site-switchboard/trash-post' ) ) );
 		$this->assertFalse( Profiles::allows_tool( $extra, 'site-switchboard/trash-post' ) );
@@ -649,7 +650,7 @@ class Test_Profiles extends AbilitiesTestCase {
 			$this->assertTrue( Profiles::allows_tool( $profile, 'site-switchboard/' . $tool ), $tool );
 			$this->assertTrue( Profiles::allows_tool( $content, 'site-switchboard/' . $tool ), $tool . ' is in Content editor too' );
 		}
-		foreach ( array( 'list-users', 'get-user', 'get-settings', 'update-settings', 'list-plugins', 'list-themes', 'get-site-health', 'rest-read', 'get-error-log' ) as $tool ) {
+		foreach ( array( 'list-users', 'get-user', 'get-settings', 'update-settings', 'list-plugins', 'list-themes', 'get-site-health', 'rest-read', 'get-error-log', 'search-replace-run' ) as $tool ) {
 			$this->assertFalse( Profiles::allows_tool( $profile, 'site-switchboard/' . $tool ), $tool );
 		}
 	}
@@ -686,7 +687,7 @@ class Test_Profiles extends AbilitiesTestCase {
 		foreach ( array( 'woocommerce/orders-query', 'woocommerce/products-query', 'woocommerce/order-update-status', 'yoast-seo/set-xml-sitemap-status' ) as $tool ) {
 			$this->assertFalse( Profiles::allows_tool( $profile, $tool ), $tool );
 		}
-		foreach ( array( 'list-woo-orders', 'get-woo-order', 'create-woo-refund', 'list-woo-order-refunds', 'get-woo-customer', 'list-rest-routes' ) as $tool ) {
+		foreach ( array( 'list-woo-orders', 'get-woo-order', 'create-woo-refund', 'list-woo-order-refunds', 'get-woo-customer', 'search-replace-preview', 'list-rest-routes' ) as $tool ) {
 			$this->assertFalse( Profiles::allows_tool( $profile, 'site-switchboard/' . $tool ), $tool );
 		}
 		$this->assertStringContainsString( 'Katina links', Presets::get( Presets::EDITORIAL )['description'] );

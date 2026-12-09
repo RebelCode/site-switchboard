@@ -233,6 +233,7 @@ class Test_Risk_Approvals extends TestCase {
 
 	public function test_a_session_grant_never_covers_other_plugins_writes(): void {
 		$this->register_bridged();
+		Settings::update( array( 'bridge_public_abilities' => true ) );
 		$this->trust_third_party_abilities();
 		$this->use_profile( 'ask-all-writes' );
 		$this->assertTrue( $this->approve_session( $this->asks( 'site-switchboard/update-post', false ) ) );
@@ -251,7 +252,8 @@ class Test_Risk_Approvals extends TestCase {
 		$allowed         = static function () {
 			return current_user_can( 'edit_posts' );
 		};
-		$result          = $this->register_test_pack(			'riskpack',
+		$result          = site_switchboard_register_pack(
+			'riskpack',
 			array(
 				'api_version' => 1,
 				'label'       => 'Risk pack',
@@ -322,6 +324,7 @@ class Test_Risk_Approvals extends TestCase {
 
 	public function test_only_low_risk_requests_can_be_approved_for_the_session(): void {
 		$this->register_bridged();
+		Settings::update( array( 'bridge_public_abilities' => true ) );
 		$this->trust_third_party_abilities();
 		$this->use_profile( 'ask-all-writes' );
 
@@ -548,6 +551,7 @@ class Test_Risk_Approvals extends TestCase {
 
 	public function test_bridged_preview_shows_label_description_annotations_and_scrubbed_input(): void {
 		$this->register_bridged();
+		Settings::update( array( 'bridge_public_abilities' => true ) );
 		$this->trust_third_party_abilities();
 		$this->use_profile( 'ask' );
 

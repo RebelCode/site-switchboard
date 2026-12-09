@@ -131,16 +131,17 @@ final class CowboyMcp extends LegacySource {
 		return $states;
 	}
 
+	protected function bridge_setting(): ?bool {
+		$settings = $this->settings();
+		return null !== $settings && array_key_exists( 'abilities_consume', $settings ) ? self::truthy( $settings['abilities_consume'] ) : null;
+	}
+
 	protected function tool_notes(): array {
 		$settings = $this->settings();
-		$notes    = array();
 		if ( null !== $settings && is_array( $settings['allowed_tools'] ?? null ) && $this->allowed_tools() !== null ) {
-			$notes[] = __( 'Cowboy MCP\'s tool allow-list is carried over: tools outside it are switched off here when they have an equivalent.', 'site-switchboard' );
+			return array( __( 'Cowboy MCP\'s tool allow-list is carried over: tools outside it are switched off here when they have an equivalent.', 'site-switchboard' ) );
 		}
-		if ( null !== $settings && array_key_exists( 'abilities_consume', $settings ) && self::truthy( $settings['abilities_consume'] ) ) {
-			$notes[] = __( 'Cowboy MCP also used abilities from other plugins. This plugin only serves its own abilities, so those are not carried over.', 'site-switchboard' );
-		}
-		return $notes;
+		return array();
 	}
 
 	protected function history_notes(): array {

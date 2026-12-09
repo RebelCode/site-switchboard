@@ -207,6 +207,7 @@ class Test_Migration_Ai_Engine extends TestCase {
 	}
 
 	public function test_settings_are_mapped(): void {
+		Settings::update( array( 'bridge_public_abilities' => true ) );
 		$this->options(
 			array(
 				'module_mcp'        => true,
@@ -217,10 +218,11 @@ class Test_Migration_Ai_Engine extends TestCase {
 			)
 		);
 		$plan = $this->source->plan();
-		$this->assertSame( 2, $plan->sections['settings']['counts']['to_change'], 'approvals are always on here, so only two settings change' );
+		$this->assertSame( 3, $plan->sections['settings']['counts']['to_change'], 'approvals are always on here, so only three settings change' );
 		$report = $this->source->run( $plan );
-		$this->assertSame( 2, $report->sections['settings']['imported'] );
+		$this->assertSame( 3, $report->sections['settings']['imported'] );
 
+		$this->assertFalse( Settings::get( 'bridge_public_abilities' ) );
 		$this->assertTrue( Settings::get( 'read_only_mode' ) );
 		$this->assertTrue( Settings::get( 'destructive_requires_approval' ) );
 		$this->assertSame( 'administrator', Settings::get( 'role_ceiling_default' ) );

@@ -132,13 +132,57 @@ final class AgentAbilitiesForMcp implements Source {
 	}
 
 	/**
-	 * @return array{notes:array<int,string>}|null
+	 * @return array{bridge:?bool,disable:array<int,string>,notes:array<int,string>}|null
 	 */
 	protected function bridge_plan(): ?array {
-		if ( ! self::string_list( $this->option( 'aafm_enabled_bridged_abilities' ) ) ) {
+		$allow = $this->option( 'aafm_enabled_bridged_abilities' );
+		if ( null === $allow ) {
 			return null;
 		}
-		return array( 'notes' => array( __( 'Agent Abilities for MCP also exposed abilities from other plugins. This plugin only serves its own abilities, so those are not carried over.', 'site-switchboard' ) ) );
+		$allowed = self::string_list( $allow );
+		if ( ! $allowed ) {
+			return array(
+				'bridge'  => false,
+				'disable' => array(),
+				'notes'   => array( __( 'Agent Abilities for MCP exposed no abilities from other plugins, so bridging them is switched off here.', 'site-switchboard' ) ),
+			);
+		}
+
+		$notes     = array();
+		$disable   = array();
+		$seen      = array();
+		$unbridged = array();
+		if ( function_exists( 'wp_get_abilities' ) ) {
+			foreach ( wp_get_abilities() as $ability ) {
+				$name = $ability->get_name();
+				if ( 0 === strpos( $name, Abilities::PREFIX ) ) {
+					continue;
+				}
+				if ( in_array( $name, $allowed, true ) ) {
+					$seen[ $name ] = true;
+					if ( ! Server::is_bridgeable( $ability ) ) {
+						$unbridged[] = $name;
+					}
+				} elseif ( Server::is_bridgeable( $ability ) ) {
+					$disable[] = $name;
+				}
+			}
+		}
+		$missing = array_values( array_diff( $allowed, array_keys( $seen ) ) );
+		if ( $missing ) {
+			/* translators: %d: number of abilities */
+			$notes[] = sprintf( _n( '%d allowed ability is not registered right now. Abilities other plugins add later are bridged unless you switch them off under Tools.', '%d allowed abilities are not registered right now. Abilities other plugins add later are bridged unless you switch them off under Tools.', count( $missing ), 'site-switchboard' ), count( $missing ) );
+		}
+		if ( $unbridged ) {
+			/* translators: %s: comma-separated ability names */
+			$notes[] = sprintf( __( 'Not offered to MCP clients by their own plugin, so they stay unavailable: %s.', 'site-switchboard' ), implode( ', ', $unbridged ) );
+		}
+		return array(
+			'bridge'  => true,
+			'disable' => $disable,
+			'notes'   => $notes,
+			'allow'   => $allowed,
+		);
 	}
 
 	protected function history_defs(): array {

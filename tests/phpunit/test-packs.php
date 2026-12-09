@@ -175,7 +175,7 @@ class Test_Packs extends AbilitiesTestCase {
 	private bool $trust_new_abilities = true;
 
 	private function register_pack( array $override = array() ): void {
-		$result = $this->register_test_pack( 'testpack', array_merge( $this->pack_args(), $override ) );
+		$result = site_switchboard_register_pack( 'testpack', array_merge( $this->pack_args(), $override ) );
 		$this->assertTrue( $result, is_wp_error( $result ) ? $result->get_error_message() : '' );
 		$this->register_abilities();
 	}
@@ -209,6 +209,7 @@ class Test_Packs extends AbilitiesTestCase {
 		$expected = array(
 			'acf'      => array( 'list-acf-field-groups', 'get-acf-fields', 'update-acf-fields' ),
 			'yoast'    => array( 'get-post-seo', 'update-post-seo' ),
+			'swapline' => array( 'search-replace-preview', 'search-replace-run' ),
 		);
 		$active   = 0;
 		foreach ( $expected as $id => $names ) {
@@ -223,19 +224,19 @@ class Test_Packs extends AbilitiesTestCase {
 				}
 			}
 		}
-		$this->assertSame( 2, $active, 'ACF and Yoast are installed in the test site, so their abilities were really checked' );
+		$this->assertSame( 3, $active, 'ACF, Yoast and Swapline are installed in the test site, so their abilities were really checked' );
 		$this->assertNotNull( Packs::get( 'woocommerce' ) );
 	}
 
 	public function test_a_bundled_id_cannot_be_taken_by_a_third_party(): void {
-		$this->setExpectedIncorrectUsage( 'Packs::register' );
-		$result = $this->register_test_pack( 'acf', $this->pack_args() );
+		$this->setExpectedIncorrectUsage( 'site_switchboard_register_pack' );
+		$result = site_switchboard_register_pack( 'acf', $this->pack_args() );
 		$this->assertWPError( $result );
 		$this->assertTrue( Packs::get( 'acf' )->bundled );
 	}
 
 	public function test_invalid_packs_are_refused_with_a_reason(): void {
-		$this->setExpectedIncorrectUsage( 'Packs::register' );
+		$this->setExpectedIncorrectUsage( 'site_switchboard_register_pack' );
 		$wipe  = $this->pack_args()['abilities']['testpack-wipe'];
 		$cases = array(
 			'unsupported api'      => array( 'bad', array_merge( $this->pack_args(), array( 'api_version' => 99 ) ), 'api_version' ),
@@ -245,7 +246,7 @@ class Test_Packs extends AbilitiesTestCase {
 			'foreign ability name' => array( 'bad', array_merge( $this->pack_args(), array( 'abilities' => array( 'something-else' => $wipe ) ) ), 'must start with' ),
 		);
 		foreach ( $cases as $label => $case ) {
-			$result = $this->register_test_pack( $case[0], $case[1] );
+			$result = site_switchboard_register_pack( $case[0], $case[1] );
 			$this->assertWPError( $result, $label );
 			$this->assertStringContainsString( $case[2], $result->get_error_message(), $label );
 			$this->assertNull( Packs::get( $case[0] ), $label );
@@ -253,17 +254,17 @@ class Test_Packs extends AbilitiesTestCase {
 
 		$write_as_read                                            = $this->pack_args();
 		$write_as_read['abilities']['testpack-set-color']['risk'] = 'read';
-		$this->assertWPError( $this->register_test_pack( 'bad', $write_as_read ) );
+		$this->assertWPError( site_switchboard_register_pack( 'bad', $write_as_read ) );
 
 		$both                                               = $this->pack_args();
 		$both['abilities']['testpack-set-color']['execute'] = '__return_empty_array';
-		$this->assertWPError( $this->register_test_pack( 'bad', $both ) );
+		$this->assertWPError( site_switchboard_register_pack( 'bad', $both ) );
 	}
 
 	public function test_a_duplicate_pack_id_is_refused(): void {
 		$this->register_pack();
-		$this->setExpectedIncorrectUsage( 'Packs::register' );
-		$this->assertWPError( $this->register_test_pack( 'testpack', $this->pack_args() ) );
+		$this->setExpectedIncorrectUsage( 'site_switchboard_register_pack' );
+		$this->assertWPError( site_switchboard_register_pack( 'testpack', $this->pack_args() ) );
 	}
 
 	public function test_pack_abilities_are_registered_with_annotations_from_their_risk(): void {
@@ -374,7 +375,7 @@ class Test_Packs extends AbilitiesTestCase {
 			return ! empty( $input['loud'] );
 		};
 		$args['abilities']['testpack-wipe']['input']               = array( 'loud' => array( 'type' => 'boolean' ) );
-		$this->assertTrue( $this->register_test_pack( 'testpack', $args ) );
+		$this->assertTrue( site_switchboard_register_pack( 'testpack', $args ) );
 		$this->register_abilities();
 		$this->require_approval();
 		$this->trust_all();
@@ -391,10 +392,10 @@ class Test_Packs extends AbilitiesTestCase {
 	}
 
 	public function test_always_approve_must_be_a_bool_or_callable(): void {
-		$this->setExpectedIncorrectUsage( 'Packs::register' );
+		$this->setExpectedIncorrectUsage( 'site_switchboard_register_pack' );
 		$args = $this->pack_args();
 		$args['abilities']['testpack-wipe']['always_approve'] = 'yes please';
-		$this->assertWPError( $this->register_test_pack( 'bad', $args ) );
+		$this->assertWPError( site_switchboard_register_pack( 'bad', $args ) );
 	}
 
 	public function test_a_write_with_undo_does_not_need_approval_unless_it_says_destructive(): void {
@@ -545,6 +546,21 @@ class Test_Packs extends AbilitiesTestCase {
 		$this->assertContains( 'admin', site_switchboard_get_pack_tags()['site-switchboard/testpack-wipe'] );
 	}
 
+	public function test_third_party_pack_tools_are_held_until_enabled_but_bundled_ones_are_not(): void {
+		$this->trust_new_abilities = false;
+		Server::tools();
+		Gate::reset();
+		$this->register_pack();
+		Gate::reset();
+
+		$this->assertContains( 'site-switchboard/testpack-set-color', Server::candidate_tools() );
+		$this->assertNotContains( 'site-switchboard/testpack-set-color', Server::tools() );
+		$this->assertContains( 'site-switchboard/testpack-set-color', Gate::held() );
+		$this->assertNotContains( 'site-switchboard/get-post-seo', Gate::held() );
+		$this->assertFalse( Gate::is_third_party( 'site-switchboard/get-post-seo' ) );
+		$this->assertTrue( Gate::is_third_party( 'site-switchboard/testpack-set-color' ) );
+	}
+
 	public function test_a_pack_with_an_invalid_schema_is_set_aside_and_the_rest_are_unaffected(): void {
 		$args                                                      = $this->pack_args();
 		$args['abilities']['testpack-set-color']['input']['color'] = array( 'type' => 'strng' );
@@ -589,7 +605,7 @@ class Test_Packs extends AbilitiesTestCase {
 	}
 
 	public function test_a_pack_whose_plugin_is_missing_registers_nothing_and_reports_its_state(): void {
-		$this->assertTrue( $this->register_test_pack( 'gated', $this->gated_args( 'Never shown.' ) ) );
+		$this->assertTrue( site_switchboard_register_pack( 'gated', $this->gated_args( 'Never shown.' ) ) );
 		$this->register_abilities();
 
 		$this->assertFalse( wp_has_ability( 'site-switchboard/gated-read' ) );
@@ -622,7 +638,7 @@ class Test_Packs extends AbilitiesTestCase {
 
 	public function test_skills_are_served_in_site_info_for_active_packs_only(): void {
 		$this->register_pack();
-		$this->register_test_pack( 'gated', $this->gated_args( 'Never shown.' ) );
+		site_switchboard_register_pack( 'gated', $this->gated_args( 'Never shown.' ) );
 
 		$info   = $this->assertOk( $this->run_ability( 'get-site-info' ) );
 		$skills = array_column( $info['pack_skills'], 'guidance', 'pack' );
@@ -631,11 +647,11 @@ class Test_Packs extends AbilitiesTestCase {
 	}
 
 	public function test_a_pack_cannot_take_the_name_of_an_existing_ability(): void {
-		$this->setExpectedIncorrectUsage( 'Packs::register' );
+		$this->setExpectedIncorrectUsage( 'site_switchboard_register_pack' );
 		$this->assertTrue( wp_has_ability( 'site-switchboard/update-post' ) );
 		$args              = $this->pack_args();
 		$args['abilities'] = array( 'update-post' => array_merge( $args['abilities']['testpack-get-widget'], array( 'preview' => null ) ) );
-		$result            = $this->register_test_pack( 'update', $args );
+		$result            = site_switchboard_register_pack( 'update', $args );
 		$this->assertWPError( $result );
 		$this->assertStringContainsString( 'already exists', $result->get_error_message() );
 		$this->assertNull( Packs::get( 'update' ) );
@@ -656,7 +672,7 @@ class Test_Packs extends AbilitiesTestCase {
 			'risk'        => 'read',
 			'tags'        => array( 'harmless' ),
 		);
-		$this->assertTrue( $this->register_test_pack( 'testpack', $args ) );
+		$this->assertTrue( site_switchboard_register_pack( 'testpack', $args ) );
 
 		global $wp_current_filter;
 		$wp_current_filter[] = 'wp_abilities_api_init';

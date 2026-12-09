@@ -36,6 +36,7 @@ final class Presets {
 			'site-switchboard/rest-read',
 			'site-switchboard/list-rest-routes',
 			'site-switchboard/get-error-log',
+			'site-switchboard/search-replace-*',
 		);
 
 		$presets = array(

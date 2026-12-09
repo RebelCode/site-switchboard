@@ -21,7 +21,7 @@ defined( 'ABSPATH' ) || exit;
  *   content when the profile asks for that, and pack writes nothing can undo.
  *   Approved one call at a time; an unattended run may cover it.
  * - always: calls the caller forces through approval, such as refunds, order
- *   status changes and other plugins' destructive abilities,
+ *   status changes, search-replace and other plugins' destructive abilities,
  *   and destructive abilities of third-party packs. No session grant covers
  *   them. A forced call also ignores unattended runs; a third-party pack's
  *   destructive call that isn't forced can still run inside one, as the pack

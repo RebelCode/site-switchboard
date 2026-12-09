@@ -61,42 +61,25 @@ class Test_Own_Abilities_Only extends TestCase {
 		}
 	}
 
-	public function test_another_plugins_public_ability_is_never_offered_even_with_the_old_setting_stored(): void {
-		update_option( Settings::OPTION, array( 'bridge_public_abilities' => true ) );
+	public function test_another_plugins_public_ability_is_offered_only_when_bridging_is_on(): void {
 		$this->register_public_ability( 'other-plugin/read-things', true );
 		$this->register_public_ability( 'other-plugin/wipe-things', false );
 
+		update_option( Settings::OPTION, array( 'bridge_public_abilities' => false ) );
 		foreach ( array( Server::candidate_tools(), Server::tools() ) as $names ) {
 			$this->assertNotContains( 'other-plugin/read-things', $names );
 			$this->assertNotContains( 'other-plugin/wipe-things', $names );
 			$this->assertContains( 'site-switchboard/get-site-info', $names );
-			foreach ( $names as $name ) {
-				$this->assertSame( 0, strpos( $name, 'site-switchboard/' ), $name );
-			}
 		}
-		$this->assertArrayNotHasKey( 'bridge_public_abilities', Settings::all() );
-	}
 
-	public function test_the_server_tools_filter_cannot_add_another_plugins_ability(): void {
-		$this->register_public_ability( 'other-plugin/read-things', true );
-		add_filter(
-			'site_switchboard_server_tools',
-			static function ( $names ) {
-				$names[] = 'other-plugin/read-things';
-				$names[] = 'core/get-site-info';
-				$names[] = 'site-switchboard/not-registered';
-				return $names;
-			}
-		);
-
-		$names = Server::candidate_tools();
-		$this->assertNotContains( 'other-plugin/read-things', $names );
-		$this->assertNotContains( 'core/get-site-info', $names );
-		$this->assertNotContains( 'site-switchboard/not-registered', $names );
-		$this->assertContains( 'site-switchboard/get-site-info', $names );
+		update_option( Settings::OPTION, array( 'bridge_public_abilities' => true ) );
+		$this->assertContains( 'other-plugin/read-things', Server::candidate_tools() );
+		$this->assertContains( 'other-plugin/wipe-things', Server::candidate_tools() );
+		$this->assertContains( 'site-switchboard/get-site-info', Server::candidate_tools() );
 	}
 
 	public function test_an_ability_another_plugin_registers_under_this_prefix_is_not_offered(): void {
+		update_option( Settings::OPTION, array( 'bridge_public_abilities' => true ) );
 		$this->register_public_ability( 'site-switchboard/squatter', false );
 
 		$this->assertTrue( wp_has_ability( 'site-switchboard/squatter' ) );
@@ -116,22 +99,13 @@ class Test_Own_Abilities_Only extends TestCase {
 		$this->assertNotEmpty( Server::candidate_tools() );
 	}
 
-	public function test_there_is_no_public_way_to_register_a_pack(): void {
-		$this->assertFalse( function_exists( 'site_switchboard_register_pack' ) );
-		$this->assertFalse( has_action( 'site_switchboard_packs_init' ) );
-		$result = \RebelCode\SiteSwitchboard\Packs\Packs::register( 'outside', array( 'label' => 'Outside' ) );
-		$this->assertWPError( $result );
-		$this->assertSame( 'site_switchboard_pack_closed', $result->get_error_code() );
-		$this->assertNull( \RebelCode\SiteSwitchboard\Packs\Packs::get( 'outside' ) );
-	}
-
-	public function test_hosted_connectors_get_no_application_password_snippet(): void {
+	public function test_only_claude_ai_and_chatgpt_get_no_application_password_snippet(): void {
 		$clients = array_column( Clients::all( 'https://example.com/wp-json/site-switchboard/mcp' ), null, 'id' );
-		foreach ( array( 'claude-ai', 'claude-desktop', 'chatgpt' ) as $id ) {
+		foreach ( array( 'claude-ai', 'chatgpt' ) as $id ) {
 			$this->assertSame( '', $clients[ $id ]['basic'], $id );
 			$this->assertStringNotContainsString( 'Application Password', implode( ' ', array_merge( $clients[ $id ]['steps'], $clients[ $id ]['notes'] ) ), $id );
 		}
-		foreach ( array( 'claude-code', 'cursor', 'vscode' ) as $id ) {
+		foreach ( array( 'claude-desktop', 'claude-code', 'cursor', 'vscode' ) as $id ) {
 			$this->assertNotSame( '', $clients[ $id ]['basic'], $id );
 		}
 
@@ -139,6 +113,6 @@ class Test_Own_Abilities_Only extends TestCase {
 		\RebelCode\SiteSwitchboard\Admin\Connect\Page::render();
 		$html = (string) ob_get_clean();
 		$this->assertNotSame( '', $html );
-		$this->assertSame( 3, substr_count( $html, '<h4>Application Password</h4>' ), 'only the three local clients show it' );
+		$this->assertSame( 4, substr_count( $html, '<h4>Application Password</h4>' ), 'only Claude Desktop and the three local clients show it' );
 	}
 }

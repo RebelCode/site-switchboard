@@ -120,7 +120,7 @@ final class Gate {
 	 * it or a migration's allowlist releases it; later arrivals are held the
 	 * same way. Names whose plugin has gone are dropped.
 	 *
-	 * @param array<int,string> $third_party Every non-ours ability, always empty while only this plugin's abilities are served.
+	 * @param array<int,string> $third_party Every non-ours ability that could be bridged.
 	 */
 	public static function sync( array $third_party ): void {
 		if ( ! did_action( 'init' ) ) {

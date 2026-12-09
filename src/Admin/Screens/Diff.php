@@ -32,6 +32,8 @@ final class Diff {
 				return self::imported( $before, $after );
 			case Journal::BRIDGED:
 				return self::bridged( $after );
+			case 'search_replace':
+				return self::search_replace( $after );
 			default:
 				return self::field_row( __( 'Data', 'site-switchboard' ), self::pretty( $before ), self::pretty( $after ) );
 		}
@@ -217,6 +219,22 @@ final class Diff {
 			$html .= '<div class="site-switchboard-field-value">' . ( '' !== $diff ? $diff : esc_html__( 'No visible difference.', 'site-switchboard' ) ) . '</div>';
 		}
 		return $html . '</div>';
+	}
+
+	/**
+	 * @param mixed $after
+	 */
+	private static function search_replace( $after ): string {
+		if ( ! is_array( $after ) ) {
+			return self::field_row( __( 'Data', 'site-switchboard' ), '', self::pretty( $after ) );
+		}
+		$tables = implode( ', ', array_map( 'strval', (array) ( $after['tables'] ?? array() ) ) );
+		/* translators: 1: number of rows, 2: table names */
+		$html = self::note( sprintf( __( '%1$d rows changed in %2$s.', 'site-switchboard' ), (int) ( $after['rows'] ?? 0 ), $tables ) );
+		if ( isset( $after['cells'] ) ) {
+			return $html . self::note( __( 'Undo puts back exactly the values this run changed.', 'site-switchboard' ) );
+		}
+		return $html . self::note( __( 'Undo restores these tables from the backup taken before the run.', 'site-switchboard' ) );
 	}
 
 	private static function note( string $text ): string {

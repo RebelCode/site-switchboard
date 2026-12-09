@@ -9,7 +9,7 @@
 
 </div>
 
-Site Switchboard turns a WordPress site into an MCP server. Claude, ChatGPT, Cursor, VS Code or any other MCP client signs in with OAuth and can then read and edit posts, media, menus, terms, comments and settings, plus the site's settings and WooCommerce store data.
+Site Switchboard turns a WordPress site into an MCP server. Claude, ChatGPT, Cursor, VS Code or any other MCP client signs in with OAuth and can then read and edit posts, media, menus, terms, comments and settings, plus every ability other plugins register through the WordPress Abilities API.
 
 Every change is recorded, and you can undo a single edit or a whole agent session from the Activity screen. Destructive actions wait for your approval, the agent acts with the capabilities of a role you pick, and rate limits and a kill switch sit in front of every call.
 
@@ -30,3 +30,5 @@ npx @wordpress/env start
 npx @wordpress/env run tests-cli --env-cwd="wp-content/plugins/$(basename "$PWD")" vendor/bin/phpunit
 bin/build.sh                     # writes ../site-switchboard-build/site-switchboard.zip
 ```
+
+Ability packs, which add tools for other plugins, are documented in [docs/packs.md](docs/packs.md).

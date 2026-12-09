@@ -19,6 +19,7 @@ final class EnableAbilitiesForMcp extends LegacySource {
 	public const ID = 'enable-abilities-for-mcp';
 
 	private const ENABLED_OPTION  = 'ewpa_enabled_abilities';
+	private const DENIED_OPTION   = 'ewpa_thirdparty_disabled';
 	private const CLIENTS_OPTION  = 'ewpa_oauth_clients';
 	private const API_KEY_OPTION  = 'ewpa_api_key';
 
@@ -107,11 +108,21 @@ final class EnableAbilitiesForMcp extends LegacySource {
 		return $states;
 	}
 
+	protected function extra_disable(): array {
+		$denied = array();
+		foreach ( self::string_list( $this->option( self::DENIED_OPTION ) ) as $name ) {
+			if ( preg_match( '#^[a-z0-9_-]+/[a-z0-9_/-]+$#', $name ) && 0 !== strpos( $name, 'site-switchboard/' ) ) {
+				$denied[] = $name;
+			}
+		}
+		return $denied;
+	}
+
 	protected function tool_notes(): array {
 		if ( null === $this->enabled() ) {
 			return array( __( 'Enable Abilities for MCP has no saved ability list, so it ran on its defaults and there is nothing to switch off here.', 'site-switchboard' ) );
 		}
-		return array( __( 'Abilities that Enable Abilities for MCP had switched off are switched off here when they have an equivalent. This plugin only serves its own abilities, so the ones it blocked or allowed from other plugins are not carried over.', 'site-switchboard' ) );
+		return array( __( 'Abilities that Enable Abilities for MCP had switched off are switched off here when they have an equivalent. Abilities from other plugins that it blocked stay blocked.', 'site-switchboard' ) );
 	}
 
 	protected function history_notes(): array {

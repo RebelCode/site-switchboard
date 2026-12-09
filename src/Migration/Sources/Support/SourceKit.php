@@ -6,6 +6,7 @@ namespace RebelCode\SiteSwitchboard\Migration\Sources\Support;
 
 use RebelCode\SiteSwitchboard\Migration\Importer;
 use RebelCode\SiteSwitchboard\Migration\Plan;
+use RebelCode\SiteSwitchboard\Migration\Release;
 use RebelCode\SiteSwitchboard\Migration\Report;
 use RebelCode\SiteSwitchboard\Migration\Scrub;
 use RebelCode\SiteSwitchboard\Migration\State;
@@ -64,9 +65,9 @@ trait SourceKit {
 	abstract public static function normalize_tool( string $name ): string;
 
 	/**
-	 * Notes for sources that also exposed other plugins' abilities, which aren't carried over.
+	 * For sources that also expose other plugins' abilities.
 	 *
-	 * @return array{notes:array<int,string>}|null
+	 * @return array{bridge:?bool,disable:array<int,string>,notes:array<int,string>,allow?:array<int,string>}|null
 	 */
 	protected function bridge_plan(): ?array {
 		return null;
@@ -148,6 +149,9 @@ trait SourceKit {
 		$plan->data = array(
 			'settings'  => $settings['values'],
 			'disable'   => $tools['disable'],
+			'bridge'    => $tools['bridge'],
+			'allow'     => $tools['allow'],
+			'release'   => $tools['release'],
 			'retention' => $settings['values']['audit_retention_days'] ?? (int) Settings::get( 'audit_retention_days' ),
 		);
 
@@ -346,7 +350,7 @@ trait SourceKit {
 	}
 
 	/**
-	 * @return array{disable:array<int,string>,counts:array<string,int>,items:array<int,array<string,string>>,notes:array<int,string>}
+	 * @return array{disable:array<int,string>,bridge:?bool,counts:array<string,int>,items:array<int,array<string,string>>,notes:array<int,string>}
 	 */
 	private function plan_tools(): array {
 		$map    = self::tool_map();
@@ -385,13 +389,33 @@ trait SourceKit {
 		}
 
 		$notes  = $this->tool_notes();
+		$bridge = null;
+		$allow  = array();
 		$other  = $this->bridge_plan();
 		if ( null !== $other ) {
-			$notes = array_merge( $notes, $other['notes'] );
+			$bridge = $other['bridge'];
+			$allow  = $other['allow'] ?? array();
+			foreach ( $other['disable'] as $name ) {
+				$add( $name, $name );
+			}
+			$notes   = array_merge( $notes, $other['notes'] );
+			$items[] = array(
+				'label' => __( 'Abilities from other plugins', 'site-switchboard' ),
+				'from'  => Settings::get( 'bridge_public_abilities' ) ? __( 'on', 'site-switchboard' ) : __( 'off', 'site-switchboard' ),
+				'to'    => $bridge ? __( 'on, allowed ones only', 'site-switchboard' ) : __( 'off', 'site-switchboard' ),
+				'state' => (bool) Settings::get( 'bridge_public_abilities' ) === $bridge ? 'same' : 'change',
+			);
 		}
+		$release = Release::held( $allow );
+		$lines   = Release::plan_lines( $release );
+		$items   = array_merge( $items, $lines['items'] );
+		$notes   = array_merge( $notes, $lines['notes'] );
 
 		return array(
 			'disable' => array_values( array_unique( $disable ) ),
+			'bridge'  => $bridge,
+			'allow'   => $allow,
+			'release' => $release,
 			'counts'  => array(
 				'to_switch_off' => count( $disable ) - $already,
 				'already_off'   => $already,
@@ -495,16 +519,33 @@ trait SourceKit {
 
 	private function run_tools( Plan $plan, Report $report ): void {
 		$disable = (array) $plan->data['disable'];
+		$bridge  = $plan->data['bridge'];
 		$current = (array) Settings::get( 'disabled_abilities' );
 		$added   = array_values( array_diff( $disable, $current ) );
 
 		$changed = count( $added );
-
-		if ( ! $report->dry_run && $added ) {
-			Settings::update( array( 'disabled_abilities' => array_merge( $current, $added ) ) );
+		if ( null !== $bridge && (bool) Settings::get( 'bridge_public_abilities' ) !== $bridge ) {
+			++$changed;
 		}
 
-		$report->set_section( Plan::SECTION_TOOLS, __( 'Tool switches', 'site-switchboard' ), $changed, count( $disable ) - count( $added ), true );
+		if ( ! $report->dry_run && ( $added || null !== $bridge ) ) {
+			$values = array( 'disabled_abilities' => array_merge( $current, $added ) );
+			if ( null !== $bridge ) {
+				$values['bridge_public_abilities'] = $bridge;
+			}
+			Settings::update( $values );
+		}
+
+		$notes = array();
+		if ( ! $report->dry_run && ! empty( $plan->data['allow'] ) ) {
+			$released = Release::allowed( (array) $plan->data['allow'] );
+			if ( $released ) {
+				$changed += count( $released );
+				/* translators: %s: comma-separated ability names */
+				$notes[] = sprintf( __( 'Released from the Schema Gate hold because they were on the source\'s allowlist: %s.', 'site-switchboard' ), implode( ', ', $released ) );
+			}
+		}
+		$report->set_section( Plan::SECTION_TOOLS, __( 'Tool switches', 'site-switchboard' ), $changed, count( $disable ) - count( $added ), true, $notes );
 	}
 
 	/**

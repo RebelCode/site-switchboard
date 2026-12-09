@@ -19,7 +19,7 @@ Every change the agent makes is recorded. You can review a session change by cha
 = Connect in a few minutes =
 
 * Sign in from Claude.ai, Claude Desktop, Claude Code, ChatGPT, Cursor or VS Code with OAuth. No keys to copy around.
-* Clients that run on your own computer, such as Claude Code, Cursor and VS Code, can use an Application Password instead. The ones the plugin creates only work on the MCP endpoint, and every Application Password connection gets the default role ceiling. Claude.ai, Claude Desktop and ChatGPT connect with OAuth.
+* Clients that run on your own computer, such as Claude Desktop, Claude Code, Cursor and VS Code, can use an Application Password instead. The ones the plugin creates only work on the MCP endpoint, and every Application Password connection gets the default role ceiling. Claude.ai and ChatGPT connect with OAuth.
 * The connection doctor tests your site the way a client sees it. It fixes stripped Authorization headers and blocked `.well-known` paths with one click, and shows the exact rule to add for Cloudflare, firewalls and caching plugins.
 
 = Stay in control =
@@ -45,12 +45,13 @@ Every change the agent makes is recorded. You can review a session change by cha
 * Menus and menu items
 * Comments and moderation
 * Users (read), plugins and themes (read), site settings and site health
+* Every ability other plugins register through the WordPress Abilities API
 
 Reads return only the fields the agent asks for, which keeps conversations fast and cheap.
 
 = Built on WordPress standards =
 
-Site Switchboard runs on the WordPress Abilities API and the official MCP Adapter. It serves the abilities it registers itself, and works alongside other plugins that use the same APIs.
+Site Switchboard runs on the WordPress Abilities API and the official MCP Adapter, and works alongside other plugins that use them.
 
 = Privacy =
 
@@ -117,8 +118,7 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 == Changelog ==
 
 = 0.4.3 =
-* Claude.ai, Claude Desktop and ChatGPT connect with OAuth. Application Passwords are for clients on your own computer, such as Claude Code, Cursor and VS Code.
-* The MCP server offers the abilities Site Switchboard registers itself. The setting for other plugins' abilities and the public pack registration are gone, and migrations list abilities from other plugins as not carried over.
+* Claude.ai and ChatGPT connect with OAuth. Application Passwords are for clients on your own computer, such as Claude Desktop, Claude Code, Cursor and VS Code.
 
 = 0.4.2 =
 * Passes the WordPress VIP code scan.

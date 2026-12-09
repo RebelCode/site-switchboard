@@ -26,7 +26,7 @@ final class ToolsScreen {
 		$read_only = (bool) Settings::get( 'read_only_mode' );
 
 		Screens::header( __( 'Tools', 'site-switchboard' ) );
-		echo '<p class="description">' . esc_html__( 'The tools AI agents can use on this site. Turn off any you do not want offered.', 'site-switchboard' ) . '</p>';
+		echo '<p class="description">' . esc_html__( 'The tools AI agents can use on this site, including those from other plugins. Turn off any you do not want offered.', 'site-switchboard' ) . '</p>';
 
 		Notice::render_stale();
 

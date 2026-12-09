@@ -275,6 +275,8 @@ final class Renderer {
 				return _n( 'refund', 'refunds', $count, 'site-switchboard' );
 			case 'woo_bulk':
 				return _n( 'bulk update', 'bulk updates', $count, 'site-switchboard' );
+			case 'search_replace':
+				return _n( 'search and replace', 'searches and replaces', $count, 'site-switchboard' );
 			case 'bridged':
 				return __( 'other plugins\' tools', 'site-switchboard' );
 		}

@@ -233,8 +233,9 @@ final class AiEngine implements Source, DeactivateWarning {
 			);
 		};
 
-		if ( array_key_exists( 'mcp_abilities', $stored ) && self::truthy( $stored['mcp_abilities'] ) ) {
-			$notes[] = __( 'AI Engine also exposed abilities from other plugins. This plugin only serves its own abilities, so those are not carried over.', 'site-switchboard' );
+		if ( array_key_exists( 'mcp_abilities', $stored ) ) {
+			$bridge = self::truthy( $stored['mcp_abilities'] );
+			$add( __( 'Abilities from other plugins', 'site-switchboard' ), 'bridge_public_abilities', $bridge, $current['bridge_public_abilities'] ? $on : $off, $bridge ? $on : $off );
 		}
 
 		$role     = isset( $stored['mcp_role'] ) ? (string) $stored['mcp_role'] : '';

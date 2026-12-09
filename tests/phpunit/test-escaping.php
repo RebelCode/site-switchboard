@@ -4,7 +4,6 @@ namespace RebelCode\SiteSwitchboard\Tests;
 
 use RebelCode\SiteSwitchboard\Admin\Screens\Diff;
 use RebelCode\SiteSwitchboard\Approvals\Endpoint;
-use RebelCode\SiteSwitchboard\Packs\Packs;
 
 class Test_Escaping extends TestCase {
 
@@ -69,14 +68,5 @@ class Test_Escaping extends TestCase {
 		$this->assertStringContainsString( 'name="_wpnonce" value="abc123"', $html );
 		$this->assertStringContainsString( 'Approve &lt;b&gt;this&lt;/b&gt;', $html );
 		$this->assertStringNotContainsString( '<b>', $html );
-	}
-
-	public function test_the_database_search_and_replace_abilities_are_not_registered(): void {
-		$this->assertFalse( wp_has_ability( 'site-switchboard/search-replace-preview' ) );
-		$this->assertFalse( wp_has_ability( 'site-switchboard/search-replace-run' ) );
-		$this->assertNull( Packs::get( 'swapline' ) );
-		foreach ( wp_get_abilities() as $name => $ability ) {
-			$this->assertStringNotContainsString( 'search-replace', (string) $name );
-		}
 	}
 }

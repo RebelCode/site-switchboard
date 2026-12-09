@@ -199,6 +199,7 @@ final class Actions {
 		};
 		$values = array(
 			'role_ceiling_default'          => in_array( $role, $roles, true ) ? $role : 'editor',
+			'bridge_public_abilities'       => ! empty( $_POST['bridge_public_abilities'] ),
 			'ceiling_unfiltered_html'       => ! empty( $_POST['ceiling_unfiltered_html'] ),
 			'share_customer_contact'        => ! empty( $_POST['share_customer_contact'] ),
 			'rest_read_routes'              => self::route_lines( isset( $_POST['rest_read_routes'] ) ? sanitize_textarea_field( wp_unslash( $_POST['rest_read_routes'] ) ) : '' ),
