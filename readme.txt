@@ -4,7 +4,7 @@ Tags: mcp, ai agent, abilities api, model context protocol, content management
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.4.3
+Stable tag: 0.4.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -115,6 +115,9 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 6. The connection doctor tests the path an AI client takes to your site and explains anything that would block it.
 
 == Changelog ==
+
+= 0.4.4 =
+* Media uploads from a URL connect only to the address that passed the safety check, on every redirect hop, over cURL pinned to that address. Servers that can't make a pinned cURL connection ask for a direct upload instead.
 
 = 0.4.3 =
 * Claude.ai, Claude Desktop and ChatGPT connect with OAuth. Application Passwords are for clients on your own computer, such as Claude Code, Cursor and VS Code.

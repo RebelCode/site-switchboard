@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Site Switchboard
  * Description:       Let AI agents work on your site over MCP, with approvals, limits and undo for the content and settings they change.
- * Version:           0.4.3
+ * Version:           0.4.4
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * WC requires at least: 8.2
@@ -16,7 +16,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'SITE_SWITCHBOARD_VERSION', '0.4.3' );
+define( 'SITE_SWITCHBOARD_VERSION', '0.4.4' );
 define( 'SITE_SWITCHBOARD_FILE', __FILE__ );
 define( 'SITE_SWITCHBOARD_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SITE_SWITCHBOARD_URL', plugin_dir_url( __FILE__ ) );
