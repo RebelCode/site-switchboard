@@ -256,10 +256,10 @@ final class Media {
 			'paged'          => $page,
 		);
 		if ( ! empty( $input['mime_type'] ) ) {
-			$args['post_mime_type'] = (string) $input['mime_type'];
+			$args['post_mime_type'] = sanitize_mime_type( (string) $input['mime_type'] );
 		}
 		if ( ! empty( $input['search'] ) ) {
-			$args['s'] = (string) $input['search'];
+			$args['s'] = sanitize_text_field( (string) $input['search'] );
 		}
 		$query  = new \WP_Query( $args );
 		$fields = Support::fields( $input );

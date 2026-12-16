@@ -5,6 +5,7 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Safety;
 
 use RebelCode\SiteSwitchboard\Abilities\Catalog;
+use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Server;
 
@@ -33,15 +34,15 @@ final class ExecutionGate {
 	/**
 	 * WordPress fires `wp_after_execute_ability` only when a callback succeeds,
 	 * so a write that returns an error or throws would leave no record and
-	 * keep the limit allowance it reserved. Every ability's callback is
-	 * wrapped: a failure gives back what the call reserved unless it recorded
-	 * a change.
+	 * keep the limit allowance it reserved. Each of this plugin's ability
+	 * callbacks is wrapped: a failure gives back what the call reserved unless
+	 * it recorded a change. Other plugins' abilities are left as registered.
 	 *
 	 * @param mixed $args
 	 * @return mixed
 	 */
 	public static function watch_failures( $args, $name = '' ) {
-		if ( ! is_array( $args ) || ! isset( $args['execute_callback'] ) || ! is_callable( $args['execute_callback'] ) ) {
+		if ( ! is_array( $args ) || 0 !== strpos( (string) $name, Registry::PREFIX ) || ! isset( $args['execute_callback'] ) || ! is_callable( $args['execute_callback'] ) ) {
 			return $args;
 		}
 		$callback                 = $args['execute_callback'];

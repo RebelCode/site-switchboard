@@ -309,10 +309,12 @@ final class Mailer {
 			$mailer->AltBody = $text; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 		};
 		add_action( 'phpmailer_init', $alt );
-		// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.wp_mail_wp_mail -- one email per pending approval to its approvers, opt-in.
-		$sent = wp_mail( $recipient['email'], $subject, self::html( $items, $site, $recipient['user_id'] > 0 ), array( 'Content-Type: text/html; charset=UTF-8' ) );
-		remove_action( 'phpmailer_init', $alt );
-		return $sent;
+		try {
+			// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.wp_mail_wp_mail -- one email per pending approval to its approvers, opt-in.
+			return wp_mail( $recipient['email'], $subject, self::html( $items, $site, $recipient['user_id'] > 0 ), array( 'Content-Type: text/html; charset=UTF-8' ) );
+		} finally {
+			remove_action( 'phpmailer_init', $alt );
+		}
 	}
 
 	/**

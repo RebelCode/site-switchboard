@@ -130,13 +130,18 @@ final class Server {
 	 * The route this request will dispatch, read before WordPress parses it: a POSTed or queried rest_route wins over the URL path, and every one of them is checked.
 	 */
 	public static function is_mcp_request(): bool {
-		// phpcs:disable WordPress.Security.NonceVerification
-		foreach ( array( $_POST, $_GET ) as $source ) {
-			if ( isset( $source['rest_route'] ) && is_string( $source['rest_route'] ) && self::is_server_route( urldecode( wp_unslash( $source['rest_route'] ) ) ) ) {
+		// Control characters are dropped: the lenient match only decides when the MCP rules apply, so it errs towards applying them.
+		// phpcs:disable WordPress.Security.NonceVerification -- only matched against our route, nothing is changed.
+		$routes = array(
+			isset( $_POST['rest_route'] ) ? filter_var( wp_unslash( $_POST['rest_route'] ), FILTER_UNSAFE_RAW, FILTER_FLAG_STRIP_LOW ) : false,
+			isset( $_GET['rest_route'] ) ? filter_var( wp_unslash( $_GET['rest_route'] ), FILTER_UNSAFE_RAW, FILTER_FLAG_STRIP_LOW ) : false,
+		);
+		// phpcs:enable WordPress.Security.NonceVerification
+		foreach ( $routes as $route ) {
+			if ( is_string( $route ) && self::is_server_route( urldecode( $route ) ) ) {
 				return true;
 			}
 		}
-		// phpcs:enable
 		$uri  = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only parsed to match the route, never stored or output; sanitize_text_field would strip percent-encoded octets the match depends on.
 		$path = urldecode( (string) wp_parse_url( $uri, PHP_URL_PATH ) );
 		$base = empty( $GLOBALS['wp_rewrite'] )

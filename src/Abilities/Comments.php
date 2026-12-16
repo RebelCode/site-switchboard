@@ -161,14 +161,15 @@ final class Comments {
 			$args['post_id'] = (int) $input['post_id'];
 		}
 		$content_only = null;
-		if ( ! empty( $input['search'] ) ) {
+		$search       = sanitize_text_field( (string) ( $input['search'] ?? '' ) );
+		if ( '' !== $search ) {
 			if ( Redact::shares_contact_details() ) {
-				$args['search'] = (string) $input['search'];
+				$args['search'] = $search;
 			} else {
-				$args['cache_domain'] = 'site_switchboard_content_' . md5( (string) $input['search'] );
-				$content_only                 = static function ( array $clauses ) use ( $input ): array {
+				$args['cache_domain'] = 'site_switchboard_content_' . md5( $search );
+				$content_only                 = static function ( array $clauses ) use ( $search ): array {
 					global $wpdb;
-					$like               = $wpdb->prepare( 'comment_content LIKE %s', '%' . $wpdb->esc_like( (string) $input['search'] ) . '%' );
+					$like               = $wpdb->prepare( 'comment_content LIKE %s', '%' . $wpdb->esc_like( $search ) . '%' );
 					$clauses['where'] = '' === trim( (string) $clauses['where'] ) ? $like : $clauses['where'] . ' AND ' . $like;
 					return $clauses;
 				};

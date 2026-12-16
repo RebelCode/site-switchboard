@@ -190,7 +190,7 @@ final class Terms {
 			'offset'     => ( $page - 1 ) * $limit,
 		);
 		if ( ! empty( $input['search'] ) ) {
-			$args['search'] = (string) $input['search'];
+			$args['search'] = sanitize_text_field( (string) $input['search'] );
 		}
 		if ( isset( $input['parent'] ) ) {
 			$args['parent'] = (int) $input['parent'];

@@ -99,7 +99,7 @@ Only if you allow it. Destructive actions such as trashing a post need your appr
 
 = What can the agent access? =
 
-Connecting an app lets it manage your site from outside WordPress, with the permissions of the person who approved it and within the profile chosen then. The role ceiling sets the most it can do: set it to Author and the agent can only do what an Author can, whoever connected it.
+Once you connect an app, the assistant can read and edit the content you approve, within the role ceiling you set and with the permissions of the person who approved it. The role ceiling sets the most it can do: set it to Author and the agent can only do what an Author can, whoever connected it.
 
 = My host blocks the connection. What now? =
 

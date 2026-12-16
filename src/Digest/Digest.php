@@ -107,9 +107,11 @@ final class Digest {
 		};
 
 		add_action( 'phpmailer_init', $alt );
-		// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.wp_mail_wp_mail -- one weekly email to the site's admins, opt-in.
-		$sent = wp_mail( $to, $subject, Renderer::html( $report, $site ), array( 'Content-Type: text/html; charset=UTF-8' ) );
-		remove_action( 'phpmailer_init', $alt );
-		return $sent;
+		try {
+			// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.wp_mail_wp_mail -- one weekly email to the site's admins, opt-in.
+			return wp_mail( $to, $subject, Renderer::html( $report, $site ), array( 'Content-Type: text/html; charset=UTF-8' ) );
+		} finally {
+			remove_action( 'phpmailer_init', $alt );
+		}
 	}
 }

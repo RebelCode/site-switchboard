@@ -93,10 +93,10 @@ final class Users {
 			'paged'  => $page,
 		);
 		if ( ! empty( $input['role'] ) ) {
-			$args['role'] = (string) $input['role'];
+			$args['role'] = sanitize_key( (string) $input['role'] );
 		}
 		if ( ! empty( $input['search'] ) ) {
-			$term = trim( (string) $input['search'], '*' );
+			$term = trim( sanitize_text_field( (string) $input['search'] ), '*' );
 			if ( Redact::refuses_search( $term ) ) {
 				return Redact::search_refused_error();
 			}

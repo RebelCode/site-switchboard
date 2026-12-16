@@ -14,7 +14,15 @@ final class AuditScreen {
 
 	public static function render(): void {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended
-		$filters = AuditQuery::filters( $_GET );
+		$filters = AuditQuery::filters(
+			array(
+				'event'  => isset( $_GET['event'] ) ? sanitize_key( wp_unslash( $_GET['event'] ) ) : '',
+				'client' => isset( $_GET['client'] ) ? sanitize_text_field( wp_unslash( $_GET['client'] ) ) : '',
+				'user'   => isset( $_GET['user'] ) ? absint( wp_unslash( $_GET['user'] ) ) : 0,
+				'from'   => isset( $_GET['from'] ) ? sanitize_text_field( wp_unslash( $_GET['from'] ) ) : '',
+				'to'     => isset( $_GET['to'] ) ? sanitize_text_field( wp_unslash( $_GET['to'] ) ) : '',
+			)
+		);
 		$paged   = isset( $_GET['paged'] ) ? max( 1, absint( wp_unslash( $_GET['paged'] ) ) ) : 1;
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 		$total = AuditQuery::count( $filters );
