@@ -118,6 +118,7 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 
 = 0.4.4 =
 * Media uploads from a URL connect only to the address that passed the safety check, on every redirect hop, over cURL pinned to that address. Servers that can't make a pinned cURL connection ask for a direct upload instead.
+* Approval links, the connection doctor and uninstall read and clean up only what they need.
 
 = 0.4.3 =
 * Claude.ai, Claude Desktop and ChatGPT connect with OAuth. Application Passwords are for clients on your own computer, such as Claude Code, Cursor and VS Code.
