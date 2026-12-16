@@ -44,9 +44,7 @@ final class Endpoint {
 			header( 'Content-Type: text/html; charset=UTF-8', true );
 		}
 		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_key( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- process() verifies the nonce on POST; GET never acts.
-		$params = 'POST' === $method ? wp_unslash( $_POST ) : wp_unslash( $_GET );
-		$page   = self::process( $method, is_array( $params ) ? $params : array() );
+		$page   = self::process( $method, self::request_params( $method ) );
 		if ( '' !== $page['redirect'] ) {
 			wp_safe_redirect( $page['redirect'] );
 			exit;
@@ -54,6 +52,28 @@ final class Endpoint {
 		status_header( $page['code'] );
 		echo '<!DOCTYPE html>', wp_kses( self::render( $page ), self::allowed_html() );
 		exit;
+	}
+
+	/**
+	 * process() verifies the nonce on POST; GET never acts.
+	 *
+	 * @return array<string,string>
+	 */
+	public static function request_params( string $method ): array {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
+		if ( 'POST' === $method ) {
+			$params = array(
+				'k'        => isset( $_POST['k'] ) && is_string( $_POST['k'] ) ? sanitize_text_field( wp_unslash( $_POST['k'] ) ) : '',
+				'decision' => isset( $_POST['decision'] ) && is_string( $_POST['decision'] ) ? sanitize_key( wp_unslash( $_POST['decision'] ) ) : '',
+				'_wpnonce' => isset( $_POST['_wpnonce'] ) && is_string( $_POST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ) : '',
+			);
+		} else {
+			$params = array(
+				'k' => isset( $_GET['k'] ) && is_string( $_GET['k'] ) ? sanitize_text_field( wp_unslash( $_GET['k'] ) ) : '',
+			);
+		}
+		// phpcs:enable
+		return $params;
 	}
 
 	/**

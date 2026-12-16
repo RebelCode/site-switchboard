@@ -7,6 +7,9 @@ global $wpdb;
 require_once __DIR__ . '/src/Auth/AppPasswordAuth.php';
 require_once __DIR__ . '/src/Lifecycle.php';
 require_once __DIR__ . '/src/Schema.php';
+if ( ! class_exists( \RebelCode\SiteSwitchboard\Doctor\Htaccess::class ) ) {
+	require_once __DIR__ . '/src/Doctor/Htaccess.php';
+}
 
 // Before the usermeta delete below wipes the records of which passwords are ours.
 \RebelCode\SiteSwitchboard\Lifecycle::revoke_app_passwords();
@@ -24,15 +27,20 @@ $site_switchboard_uninstall_site = static function () use ( $wpdb ): void {
 		$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $table ) );
 	}
 
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-	$wpdb->query(
-		$wpdb->prepare(
-			"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",
-			$wpdb->esc_like( 'site_switchboard_' ) . '%',
-			$wpdb->esc_like( '_transient_site_switchboard_' ) . '%',
-			$wpdb->esc_like( '_transient_timeout_site_switchboard_' ) . '%'
-		)
+	$option_like = array(
+		$wpdb->esc_like( 'site_switchboard_' ) . '%',
+		$wpdb->esc_like( '_transient_site_switchboard_' ) . '%',
+		$wpdb->esc_like( '_transient_timeout_site_switchboard_' ) . '%',
 	);
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$options = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s", $option_like[0], $option_like[1], $option_like[2] ) );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s", $option_like[0], $option_like[1], $option_like[2] ) );
+	foreach ( $options as $option ) {
+		wp_cache_delete( (string) $option, 'options' );
+	}
+	wp_cache_delete( 'alloptions', 'options' );
+	wp_cache_delete( 'notoptions', 'options' );
 
 	wp_clear_scheduled_hook( 'site_switchboard_prune_audit' );
 	wp_clear_scheduled_hook( 'site_switchboard_weekly_digest' );
@@ -57,12 +65,15 @@ if ( is_multisite() ) {
 }
 
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+$site_switchboard_users = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT user_id FROM {$wpdb->usermeta} WHERE meta_key LIKE %s", $wpdb->esc_like( 'site_switchboard_' ) . '%' ) );
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->usermeta} WHERE meta_key LIKE %s", $wpdb->esc_like( 'site_switchboard_' ) . '%' ) );
-
-$site_switchboard_htaccess = ABSPATH . '.htaccess';
-if ( is_writable( $site_switchboard_htaccess ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPressVIPMinimum.Functions.RestrictedFunctions.file_ops_is_writable -- removes our block from an Apache .htaccess; false on VIP.
-	require_once ABSPATH . 'wp-admin/includes/misc.php';
-	insert_with_markers( $site_switchboard_htaccess, 'Site Switchboard', array() );
+foreach ( $site_switchboard_users as $site_switchboard_user_id ) {
+	wp_cache_delete( (int) $site_switchboard_user_id, 'user_meta' );
 }
 
-wp_cache_flush();
+$site_switchboard_htaccess = \RebelCode\SiteSwitchboard\Doctor\Htaccess::path();
+if ( is_writable( $site_switchboard_htaccess ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable, WordPressVIPMinimum.Functions.RestrictedFunctions.file_ops_is_writable -- removes our block from an Apache .htaccess; false on VIP.
+	require_once ABSPATH . 'wp-admin/includes/misc.php';
+	insert_with_markers( $site_switchboard_htaccess, \RebelCode\SiteSwitchboard\Doctor\Htaccess::MARKER, array() );
+}

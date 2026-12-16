@@ -197,6 +197,45 @@ class Test_Data_Lifecycle extends TestCase {
 		$this->assertSame( array(), $this->uuids( $this->admin_id ) );
 	}
 
+	public function test_uninstall_clears_only_its_own_cache_entries_and_the_doctor_htaccess(): void {
+		$htaccess = wp_tempnam( 'htaccess' );
+		file_put_contents( $htaccess, "# BEGIN Site Switchboard\nRewriteEngine On\n# END Site Switchboard\n# BEGIN WordPress\nRewriteBase /\n# END WordPress\n" );
+		$path = static function () use ( $htaccess ) {
+			return $htaccess;
+		};
+		add_filter( 'site_switchboard_htaccess_path', $path );
+
+		update_option( 'site_switchboard_cache_probe', 'autoloaded' );
+		update_option( 'site_switchboard_cache_probe_lazy', 'lazy', false );
+		update_user_meta( $this->admin_id, 'site_switchboard_cache_probe', 'meta' );
+		$this->assertSame( 'lazy', get_option( 'site_switchboard_cache_probe_lazy' ) );
+		$this->assertSame( 'meta', get_user_meta( $this->admin_id, 'site_switchboard_cache_probe', true ) );
+		wp_cache_set( 'keep', 'kept', 'site_switchboard_test_other' );
+
+		// Tables stay for the rest of the suite; everything else is rolled back with the test.
+		$guard = static function ( $query ) {
+			return 0 === stripos( ltrim( $query ), 'DROP TABLE' ) ? 'SELECT 1' : $query;
+		};
+		add_filter( 'query', $guard );
+		if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+			define( 'WP_UNINSTALL_PLUGIN', plugin_basename( SITE_SWITCHBOARD_FILE ) );
+		}
+		include dirname( __DIR__, 2 ) . '/uninstall.php';
+		remove_filter( 'query', $guard );
+		remove_filter( 'site_switchboard_htaccess_path', $path );
+
+		$ours  = array_filter( extract_from_markers( $htaccess, 'Site Switchboard' ) );
+		$theirs = extract_from_markers( $htaccess, 'WordPress' );
+		unlink( $htaccess );
+
+		$this->assertFalse( get_option( 'site_switchboard_cache_probe' ) );
+		$this->assertFalse( get_option( 'site_switchboard_cache_probe_lazy' ) );
+		$this->assertSame( '', get_user_meta( $this->admin_id, 'site_switchboard_cache_probe', true ) );
+		$this->assertSame( 'kept', wp_cache_get( 'keep', 'site_switchboard_test_other' ), 'other cache entries survive' );
+		$this->assertSame( array(), $ours, 'our block is gone from the file the doctor writes' );
+		$this->assertSame( array( 'RewriteBase /' ), $theirs );
+	}
+
 	public function test_uninstall_cleans_every_site_of_a_network(): void {
 		if ( ! is_multisite() ) {
 			$this->markTestSkipped( 'Needs multisite (WP_MULTISITE=1).' );

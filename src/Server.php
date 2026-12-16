@@ -76,31 +76,11 @@ final class Server {
 		return $config;
 	}
 
-	/**
-	 * When another plugin instantiated our adapter copy directly, the adapter
-	 * logs a deprecation because WP_MCP_VERSION, which only its own plugin
-	 * class defines, is missing. It defines the constant itself right after
-	 * logging, so defining it first, at the same point, only skips the log line.
-	 * Left alone when the loaded copy isn't ours. The path where we boot the
-	 * adapter through its plugin class defines the constant there.
-	 */
-	private static function declare_bundled_adapter(): void {
-		if ( defined( 'WP_MCP_VERSION' ) || ! class_exists( '\WP\MCP\Core\McpAdapter', false ) ) {
-			return;
-		}
-		$adapter = new \ReflectionClass( '\WP\MCP\Core\McpAdapter' );
-		if ( 0 === strpos( wp_normalize_path( (string) $adapter->getFileName() ), wp_normalize_path( SITE_SWITCHBOARD_DIR ) ) && $adapter->hasConstant( 'VERSION' ) ) {
-			// The MCP Adapter reads this exact constant to know it was bundled, so it can't carry our prefix.
-			define( 'WP_MCP_VERSION', (string) $adapter->getConstant( 'VERSION' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound
-		}
-	}
-
 	public static function maybe_boot_adapter(): void {
 		if ( self::$we_booted_adapter ) {
 			return;
 		}
 		if ( self::adapter_booted() ) {
-			self::declare_bundled_adapter();
 			return;
 		}
 
