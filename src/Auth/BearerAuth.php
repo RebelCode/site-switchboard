@@ -204,10 +204,10 @@ final class BearerAuth {
 		if ( ! self::is_front_controller( $path ) ) {
 			return '';
 		}
-		// A route carrying control characters or markup is still rejected before dispatch by Server::reject_odd_route().
+		// Control and special characters are encoded rather than dropped, so a route carrying one still never equals ours.
 		// phpcs:disable WordPress.Security.NonceVerification -- only matched against our route, nothing is changed.
-		$post = isset( $_POST['rest_route'] ) ? sanitize_text_field( wp_unslash( $_POST['rest_route'] ) ) : null;
-		$get  = isset( $_GET['rest_route'] ) ? sanitize_text_field( wp_unslash( $_GET['rest_route'] ) ) : null;
+		$post = isset( $_POST['rest_route'] ) ? filter_var( wp_unslash( $_POST['rest_route'] ), FILTER_SANITIZE_SPECIAL_CHARS ) : null;
+		$get  = isset( $_GET['rest_route'] ) ? filter_var( wp_unslash( $_GET['rest_route'] ), FILTER_SANITIZE_SPECIAL_CHARS ) : null;
 		// phpcs:enable WordPress.Security.NonceVerification
 		if ( null !== $post && null !== $get && $post !== $get ) {
 			return '';
