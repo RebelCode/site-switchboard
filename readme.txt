@@ -4,7 +4,7 @@ Tags: mcp, ai agent, abilities api, model context protocol, content management
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.4.4
+Stable tag: 0.4.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -36,7 +36,7 @@ Every change the agent makes is recorded. You can review a session change by cha
 * Posts, pages and custom post types: list, read, create drafts, update, trash and restore
 * Find and replace inside one post, with a match count check and a preview
 * Custom fields and the block structure of a post, read and edited block by block
-* Works with Advanced Custom Fields: read and update field values on posts, terms and users
+* Works with Advanced Custom Fields: read and update field values on posts and terms
 * Works with Yoast SEO: read and update a post's SEO title, description, focus keyword, canonical and robots settings
 * Read-only access to the site's REST API, run with the connected user's permissions
 * The debug log, for administrators, with passwords and keys masked
@@ -115,6 +115,10 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 6. The connection doctor tests the path an AI client takes to your site and explains anything that would block it.
 
 == Changelog ==
+
+= 0.4.5 =
+* Advanced Custom Fields abilities cover posts and terms.
+* Each request's route is sanitized before it's matched against the MCP endpoint.
 
 = 0.4.4 =
 * Media uploads from a URL connect only to the address that passed the safety check, on every redirect hop, over cURL pinned to that address. Servers that can't make a pinned cURL connection ask for a direct upload instead.

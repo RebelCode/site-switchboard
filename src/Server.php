@@ -130,11 +130,11 @@ final class Server {
 	 * The route this request will dispatch, read before WordPress parses it: a POSTed or queried rest_route wins over the URL path, and every one of them is checked.
 	 */
 	public static function is_mcp_request(): bool {
-		// Control characters are dropped: the lenient match only decides when the MCP rules apply, so it errs towards applying them.
+		// Control characters and markup are dropped: the lenient match only decides when the MCP rules apply, so it errs towards applying them.
 		// phpcs:disable WordPress.Security.NonceVerification -- only matched against our route, nothing is changed.
 		$routes = array(
-			isset( $_POST['rest_route'] ) ? filter_var( wp_unslash( $_POST['rest_route'] ), FILTER_UNSAFE_RAW, FILTER_FLAG_STRIP_LOW ) : false,
-			isset( $_GET['rest_route'] ) ? filter_var( wp_unslash( $_GET['rest_route'] ), FILTER_UNSAFE_RAW, FILTER_FLAG_STRIP_LOW ) : false,
+			isset( $_POST['rest_route'] ) ? sanitize_text_field( wp_unslash( $_POST['rest_route'] ) ) : false,
+			isset( $_GET['rest_route'] ) ? sanitize_text_field( wp_unslash( $_GET['rest_route'] ) ) : false,
 		);
 		// phpcs:enable WordPress.Security.NonceVerification
 		foreach ( $routes as $route ) {
