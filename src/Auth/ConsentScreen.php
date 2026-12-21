@@ -53,6 +53,7 @@ final class ConsentScreen {
 	}
 
 	public static function handle(): void {
+		wp_enqueue_style( 'site-switchboard-connect', SITE_SWITCHBOARD_URL . 'assets/connect.css', array(), SITE_SWITCHBOARD_VERSION );
 		$GLOBALS['title'] = __( 'Connect an app', 'site-switchboard' ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- hidden admin pages have no menu title for the admin header.
 
 		if ( ! current_user_can( self::capability() ) || empty( Profiles::consent_choices( wp_get_current_user() ) ) ) {
@@ -117,7 +118,7 @@ final class ConsentScreen {
 	}
 
 	public static function render(): void {
-		echo '<div class="wrap site-switchboard-consent" style="max-width:640px">';
+		echo '<div class="wrap site-switchboard-consent">';
 
 		if ( null === self::$request ) {
 			echo '<h1>' . esc_html__( 'Connect an app', 'site-switchboard' ) . '</h1>';
@@ -150,12 +151,12 @@ final class ConsentScreen {
 			echo '<div class="notice notice-error inline"><p>' . esc_html( self::$error ) . '</p></div>';
 		}
 
-		echo '<p class="site-switchboard-consent-destination" style="font-size:1.3em;margin:1em 0">' . esc_html__( 'Access goes to:', 'site-switchboard' ) . ' <strong>' . esc_html( self::destination( (string) $request['redirect_uri'] ) ) . '</strong></p>';
+		echo '<p class="site-switchboard-consent-destination">' . esc_html__( 'Access goes to:', 'site-switchboard' ) . ' <strong>' . esc_html( self::destination( (string) $request['redirect_uri'] ) ) . '</strong></p>';
 
-		echo '<p>' . esc_html__( 'An AI app is asking to work on this site as you, through MCP. Only approve it if you started this connection yourself.', 'site-switchboard' ) . ' ' . esc_html__( 'Once approved, the app manages this site from outside it, with your permissions and within the profile you choose below.', 'site-switchboard' ) . '</p>';
+		echo '<p>' . esc_html__( 'An AI app is asking to work on this site as you, through MCP. Only approve it if you started this connection yourself.', 'site-switchboard' ) . ' ' . esc_html__( 'Once approved, the assistant can read and edit the content you approve, within the role ceiling you set.', 'site-switchboard' ) . '</p>';
 
 		echo '<table class="form-table" role="presentation"><tbody>';
-		echo '<tr><th scope="row">' . esc_html__( 'App', 'site-switchboard' ) . '</th><td><strong>' . esc_html( $client['client_name'] ) . '</strong> <span class="site-switchboard-unverified" style="border:1px solid #d63638;border-radius:3px;color:#d63638;font-size:12px;padding:0 6px">' . esc_html__( 'Unverified', 'site-switchboard' ) . '</span><p class="description">' . esc_html__( 'The app registered itself, so its name hasn\'t been checked. Check where access goes, shown above.', 'site-switchboard' ) . '</p></td></tr>';
+		echo '<tr><th scope="row">' . esc_html__( 'App', 'site-switchboard' ) . '</th><td><strong>' . esc_html( $client['client_name'] ) . '</strong> <span class="site-switchboard-unverified">' . esc_html__( 'Unverified', 'site-switchboard' ) . '</span><p class="description">' . esc_html__( 'The app registered itself, so its name hasn\'t been checked. Check where access goes, shown above.', 'site-switchboard' ) . '</p></td></tr>';
 		echo '<tr><th scope="row">' . esc_html__( 'Sends you back to', 'site-switchboard' ) . '</th><td><code>' . esc_html( (string) $request['redirect_uri'] ) . '</code>';
 		if ( RedirectUri::is_loopback( (string) $request['redirect_uri'] ) ) {
 			echo '<p class="description">' . esc_html__( 'An app running on your own computer.', 'site-switchboard' ) . '</p>';

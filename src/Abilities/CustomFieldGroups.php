@@ -25,17 +25,13 @@ final class CustomFieldGroups {
 				'type'    => 'integer',
 				'minimum' => 1,
 			),
-			'user_id' => array(
-				'type'    => 'integer',
-				'minimum' => 1,
-			),
 		);
 
 		return array(
 			'api_version' => 1,
 			'label'       => __( 'Advanced Custom Fields', 'site-switchboard' ),
 			'version'     => SITE_SWITCHBOARD_VERSION,
-			'description' => __( 'Read and change ACF field values on posts, terms and users.', 'site-switchboard' ),
+			'description' => __( 'Read and change ACF field values on posts and terms.', 'site-switchboard' ),
 			'requires'    => array(
 				'plugin' => array( 'advanced-custom-fields/acf.php', 'advanced-custom-fields-pro/acf.php' ),
 				'name'   => 'Advanced Custom Fields',
@@ -69,7 +65,7 @@ final class CustomFieldGroups {
 				),
 				'get-acf-fields'        => array(
 					'label'       => __( 'Get ACF fields', 'site-switchboard' ),
-					'description' => __( 'Read Advanced Custom Fields values for one post, term or user: pass exactly one of post_id, term_id, user_id. Pass fields for specific field names. Values are raw as stored unless format is true.', 'site-switchboard' ),
+					'description' => __( 'Read Advanced Custom Fields values for one post or term: pass exactly one of post_id, term_id. Pass fields for specific field names. Values are raw as stored unless format is true.', 'site-switchboard' ),
 					'input'       => array_merge(
 						$target,
 						array(
@@ -84,7 +80,7 @@ final class CustomFieldGroups {
 				),
 				'update-acf-fields'     => array(
 					'label'       => __( 'Update ACF fields', 'site-switchboard' ),
-					'description' => __( 'Set Advanced Custom Fields values on one post, term or user: pass exactly one of post_id, term_id, user_id, and values as an object of field name to value. Fields you leave out are not touched. For a repeater or relationship field, pass field_changes with add and remove to change items without replacing the rest. Only fields defined in an ACF field group can be set. Pass expected (the version from get-acf-fields) to refuse the change if any of the item\'s fields changed since you read them. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
+					'description' => __( 'Set Advanced Custom Fields values on one post or term: pass exactly one of post_id, term_id, and values as an object of field name to value. Fields you leave out are not touched. For a repeater or relationship field, pass field_changes with add and remove to change items without replacing the rest. Only fields defined in an ACF field group can be set. Pass expected (the version from get-acf-fields) to refuse the change if any of the item\'s fields changed since you read them. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
 					'input'       => array_merge(
 						$target,
 						array(
@@ -117,7 +113,6 @@ final class CustomFieldGroups {
 		foreach ( array(
 			'post_id' => '',
 			'term_id' => 'term_',
-			'user_id' => 'user_',
 		) as $key => $prefix ) {
 			if ( ! empty( $input[ $key ] ) ) {
 				$given[] = $prefix . (int) $input[ $key ];
@@ -133,10 +128,15 @@ final class CustomFieldGroups {
 		if ( 0 === strpos( $selector, 'term_' ) ) {
 			return array( 'term', (int) substr( $selector, 5 ) );
 		}
-		if ( 0 === strpos( $selector, 'user_' ) ) {
-			return array( 'user', (int) substr( $selector, 5 ) );
-		}
 		return array( 'post', (int) $selector );
+	}
+
+	/**
+	 * Only posts and terms are targets. Journal rows from versions that also
+	 * covered users keep their selector but are no longer restored.
+	 */
+	private static function supported( string $selector ): bool {
+		return 0 !== strpos( $selector, 'user_' );
 	}
 
 	private static function can_access( string $selector ): bool {
@@ -144,8 +144,6 @@ final class CustomFieldGroups {
 		switch ( $kind ) {
 			case 'term':
 				return $id > 0 && (bool) get_term( $id ) && current_user_can( 'edit_term', $id );
-			case 'user':
-				return $id > 0 && (bool) get_userdata( $id ) && current_user_can( 'edit_user', $id );
 			default:
 				return null !== Posts::allowed_post( $id ) && current_user_can( 'edit_post', $id );
 		}
@@ -178,9 +176,6 @@ final class CustomFieldGroups {
 			case 'term':
 				$term   = get_term( $id );
 				$screen = array( 'taxonomy' => $term instanceof \WP_Term ? $term->taxonomy : '' );
-				break;
-			case 'user':
-				$screen = array( 'user_id' => $id, 'user_form' => 'edit' );
 				break;
 			default:
 				$screen = array( 'post_id' => $id );
@@ -244,7 +239,7 @@ final class CustomFieldGroups {
 		$input    = Support::arr( $input );
 		$selector = self::selector( $input );
 		if ( null === $selector ) {
-			return Support::error( 'bad_target', __( 'Pass exactly one of post_id, term_id or user_id.', 'site-switchboard' ) );
+			return Support::error( 'bad_target', __( 'Pass exactly one of post_id or term_id.', 'site-switchboard' ) );
 		}
 		if ( ! self::can_access( $selector ) ) {
 			return Support::not_found( 'target' );
@@ -330,7 +325,7 @@ final class CustomFieldGroups {
 		$values   = $input['values'] ?? array();
 		$changes  = $input['field_changes'] ?? array();
 		if ( null === $selector ) {
-			return Support::error( 'bad_target', __( 'Pass exactly one of post_id, term_id or user_id.', 'site-switchboard' ) );
+			return Support::error( 'bad_target', __( 'Pass exactly one of post_id or term_id.', 'site-switchboard' ) );
 		}
 		if ( ! is_array( $values ) || ! is_array( $changes ) || ( array() === $values && array() === $changes ) ) {
 			return Support::error( 'nothing_to_change', __( 'Pass at least one field value.', 'site-switchboard' ) );
@@ -370,7 +365,7 @@ final class CustomFieldGroups {
 		$names             = array_map( 'strval', array_keys( $values ) );
 		return array(
 			'id'          => $selector,
-			'destructive' => $deleting || 'user' === $kind || ( 'post' === $kind && UpdatePost::is_destructive( get_post( $id ), array() ) ),
+			'destructive' => $deleting || ( 'post' === $kind && UpdatePost::is_destructive( get_post( $id ), array() ) ),
 			'snapshot'    => static function () use ( $selector, $names ) {
 				return self::snapshot( $selector, $names );
 			},
@@ -399,7 +394,7 @@ final class CustomFieldGroups {
 	 * @return mixed
 	 */
 	public static function current( $current, string $selector, array $change ) {
-		if ( ! self::active() ) {
+		if ( ! self::active() || ! self::supported( $selector ) ) {
 			return false;
 		}
 		$after = json_decode( (string) ( $change['after'] ?? '' ), true );
@@ -426,7 +421,7 @@ final class CustomFieldGroups {
 	 * @param mixed $before
 	 */
 	public static function restore( $restored, string $selector, $before ): bool {
-		if ( ! self::active() || ! is_array( $before ) ) {
+		if ( ! self::active() || ! self::supported( $selector ) || ! is_array( $before ) ) {
 			return false;
 		}
 		$defined = self::target_fields( $selector );

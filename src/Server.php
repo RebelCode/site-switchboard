@@ -76,31 +76,11 @@ final class Server {
 		return $config;
 	}
 
-	/**
-	 * When another plugin instantiated our adapter copy directly, the adapter
-	 * logs a deprecation because WP_MCP_VERSION, which only its own plugin
-	 * class defines, is missing. It defines the constant itself right after
-	 * logging, so defining it first, at the same point, only skips the log line.
-	 * Left alone when the loaded copy isn't ours. The path where we boot the
-	 * adapter through its plugin class defines the constant there.
-	 */
-	private static function declare_bundled_adapter(): void {
-		if ( defined( 'WP_MCP_VERSION' ) || ! class_exists( '\WP\MCP\Core\McpAdapter', false ) ) {
-			return;
-		}
-		$adapter = new \ReflectionClass( '\WP\MCP\Core\McpAdapter' );
-		if ( 0 === strpos( wp_normalize_path( (string) $adapter->getFileName() ), wp_normalize_path( SITE_SWITCHBOARD_DIR ) ) && $adapter->hasConstant( 'VERSION' ) ) {
-			// The MCP Adapter reads this exact constant to know it was bundled, so it can't carry our prefix.
-			define( 'WP_MCP_VERSION', (string) $adapter->getConstant( 'VERSION' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound
-		}
-	}
-
 	public static function maybe_boot_adapter(): void {
 		if ( self::$we_booted_adapter ) {
 			return;
 		}
 		if ( self::adapter_booted() ) {
-			self::declare_bundled_adapter();
 			return;
 		}
 
@@ -150,13 +130,18 @@ final class Server {
 	 * The route this request will dispatch, read before WordPress parses it: a POSTed or queried rest_route wins over the URL path, and every one of them is checked.
 	 */
 	public static function is_mcp_request(): bool {
-		// phpcs:disable WordPress.Security.NonceVerification
-		foreach ( array( $_POST, $_GET ) as $source ) {
-			if ( isset( $source['rest_route'] ) && is_string( $source['rest_route'] ) && self::is_server_route( urldecode( wp_unslash( $source['rest_route'] ) ) ) ) {
+		// Control characters and spaces are dropped and percent-encoding kept for the decode below: the lenient match only decides when the MCP rules apply, so it errs towards applying them.
+		// phpcs:disable WordPress.Security.NonceVerification -- only matched against our route, nothing is changed.
+		$routes = array(
+			isset( $_POST['rest_route'] ) ? filter_var( wp_unslash( $_POST['rest_route'] ), FILTER_SANITIZE_URL ) : false,
+			isset( $_GET['rest_route'] ) ? filter_var( wp_unslash( $_GET['rest_route'] ), FILTER_SANITIZE_URL ) : false,
+		);
+		// phpcs:enable WordPress.Security.NonceVerification
+		foreach ( $routes as $route ) {
+			if ( is_string( $route ) && self::is_server_route( urldecode( $route ) ) ) {
 				return true;
 			}
 		}
-		// phpcs:enable
 		$uri  = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only parsed to match the route, never stored or output; sanitize_text_field would strip percent-encoded octets the match depends on.
 		$path = urldecode( (string) wp_parse_url( $uri, PHP_URL_PATH ) );
 		$base = empty( $GLOBALS['wp_rewrite'] )

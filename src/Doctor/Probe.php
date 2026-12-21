@@ -73,7 +73,7 @@ final class Probe {
 		if ( 1 !== preg_match( '/^[a-f0-9]{64}$/', $hash ) ) {
 			return new \WP_Error( 'rest_no_route', __( 'No route was found matching the URL and request method.', 'site-switchboard' ), array( 'status' => 404 ) );
 		}
-		$found = self::inspect( $_SERVER, $hash ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$found = self::inspect( Checks::server_vars( array( 'HTTP_AUTHORIZATION', 'REDIRECT_HTTP_AUTHORIZATION' ) ), $hash );
 		return new \WP_REST_Response(
 			array(
 				'plugin'        => 'site-switchboard',

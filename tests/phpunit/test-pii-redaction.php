@@ -464,7 +464,7 @@ class Test_Pii_Redaction extends AbilitiesTestCase {
 		unregister_post_type( 'ssw_rest' );
 	}
 
-	public function test_acf_values_are_masked_including_user_targets(): void {
+	public function test_acf_values_are_masked_including_term_targets(): void {
 		$this->grant_network_power();
 		$this->assertTrue( function_exists( 'acf_add_local_field_group' ), 'ACF is installed in the test site' );
 		acf_add_local_field_group(
@@ -477,27 +477,29 @@ class Test_Pii_Redaction extends AbilitiesTestCase {
 				),
 				'location' => array(
 					array( array( 'param' => 'post_type', 'operator' => '==', 'value' => 'post' ) ),
-					array( array( 'param' => 'user_form', 'operator' => '==', 'value' => 'all' ) ),
+					array( array( 'param' => 'taxonomy', 'operator' => '==', 'value' => 'category' ) ),
 				),
 			)
 		);
-		$user = self::factory()->user->create( array( 'role' => 'author' ) );
-		update_field( 'field_site_switchboard_pii_backup', 'Reach me at rob@example.net from 192.0.2.55', 'user_' . $user );
-		update_field( 'field_site_switchboard_pii_phone', '+356 2123 4567', 'user_' . $user );
+		$term = self::factory()->category->create();
+		update_field( 'field_site_switchboard_pii_backup', 'Reach me at rob@example.net from 192.0.2.55', 'term_' . $term );
+		update_field( 'field_site_switchboard_pii_phone', '+356 2123 4567', 'term_' . $term );
 		$post = self::factory()->post->create();
 		update_field( 'field_site_switchboard_pii_backup', 'owner@example.com', $post );
 
-		$on_user = $this->assertOk( $this->run_ability( 'get-acf-fields', array( 'user_id' => $user ) ) );
+		$on_term = $this->assertOk( $this->run_ability( 'get-acf-fields', array( 'term_id' => $term ) ) );
 		$on_post = $this->assertOk( $this->run_ability( 'get-acf-fields', array( 'post_id' => $post, 'fields' => array( 'site_switchboard_backup_contact' ) ) ) );
-		$encoded = (string) wp_json_encode( array( $on_user, $on_post ) );
+		$encoded = (string) wp_json_encode( array( $on_term, $on_post ) );
 		foreach ( array( 'rob@example.net', '192.0.2.55', '2123 4567', 'owner@example.com' ) as $secret ) {
 			$this->assertStringNotContainsString( $secret, $encoded, $secret );
 		}
-		$this->assertSame( '***67', $on_user['values']->site_switchboard_phone );
+		$this->assertSame( '***67', $on_term['values']->site_switchboard_phone );
 
 		Settings::update( array( 'share_customer_contact' => true ) );
-		$shared = $this->assertOk( $this->run_ability( 'get-acf-fields', array( 'user_id' => $user ) ) );
+		$shared = $this->assertOk( $this->run_ability( 'get-acf-fields', array( 'term_id' => $term ) ) );
 		$this->assertSame( '+356 2123 4567', $shared['values']->site_switchboard_phone );
+		$user = self::factory()->user->create( array( 'role' => 'author' ) );
+		$this->assertWPError( $this->run_ability( 'get-acf-fields', array( 'user_id' => $user ) ), 'users are not a target' );
 		acf_remove_local_field_group( 'group_site_switchboard_pii' );
 	}
 

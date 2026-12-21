@@ -214,7 +214,7 @@ final class Inventory {
 			array(
 				'post_type'      => $types ?: array( 'post' ),
 				'post_status'    => 'any',
-				's'              => (string) $input['query'],
+				's'              => sanitize_text_field( (string) $input['query'] ),
 				'posts_per_page' => $limit,
 				'paged'          => $page,
 			)

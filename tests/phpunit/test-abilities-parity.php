@@ -406,7 +406,7 @@ class Test_Abilities_Parity extends AbilitiesTestCase {
 		$this->assertTrue( method_exists( ErrorLog::class, 'redact' ) );
 	}
 
-	public function test_acf_fields_read_write_undo_for_post_term_and_user(): void {
+	public function test_acf_fields_read_write_undo_for_post_and_term(): void {
 		$this->grant_network_power();
 		$this->assertTrue( function_exists( 'acf_add_local_field_group' ), 'ACF is installed in the test site' );
 		acf_add_local_field_group(
@@ -464,10 +464,11 @@ class Test_Abilities_Parity extends AbilitiesTestCase {
 		$this->assertTrue( Journal::undo_change( $t['change_id'] ) );
 		$this->assertFalse( metadata_exists( 'term', $term, 'subtitle' ) );
 
+		// User profiles are not a target, for an administrator either; rows from versions that allowed them are not restored.
 		$user = self::factory()->user->create( array( 'role' => 'author' ) );
-		$u    = $this->assertOk( $this->run_ability( 'update-acf-fields', array( 'user_id' => $user, 'values' => array( 'subtitle' => 'User sub' ) ) ) );
-		$this->assertSame( 'User sub', get_user_meta( $user, 'subtitle', true ) );
-		$this->assertTrue( Journal::undo_change( $u['change_id'] ) );
+		$this->assertWPError( $this->run_ability( 'update-acf-fields', array( 'user_id' => $user, 'values' => array( 'subtitle' => 'User sub' ) ) ) );
+		$this->assertWPError( $this->run_ability( 'get-acf-fields', array( 'user_id' => $user ) ) );
+		$this->assertFalse( \RebelCode\SiteSwitchboard\Abilities\CustomFieldGroups::restore( false, 'user_' . $user, array( 'subtitle' => 'x' ) ) );
 		$this->assertFalse( metadata_exists( 'user', $user, 'subtitle' ) );
 
 		$this->assertWPError( $this->run_ability( 'update-acf-fields', array( 'post_id' => $id, 'values' => array( 'not_a_field' => 'x' ) ) ) );
@@ -478,7 +479,6 @@ class Test_Abilities_Parity extends AbilitiesTestCase {
 		$this->assertDeniedFor( 'subscriber', 'update-acf-fields', array( 'post_id' => $id, 'values' => array( 'subtitle' => 'x' ) ) );
 		$this->assertDeniedFor( 'subscriber', 'list-acf-field-groups' );
 		$this->assertDeniedFor( 'author', 'update-acf-fields', array( 'term_id' => $term, 'values' => array( 'subtitle' => 'x' ) ) );
-		$this->assertDeniedFor( 'editor', 'update-acf-fields', array( 'user_id' => $this->admin_id, 'values' => array( 'subtitle' => 'x' ) ) );
 	}
 
 	public function test_acf_only_reaches_fields_of_groups_that_apply_to_the_target(): void {
@@ -691,7 +691,7 @@ class Test_Abilities_Parity extends AbilitiesTestCase {
 		$this->assertFalse( metadata_exists( 'post', $id, 'jrl_beta' ) );
 	}
 
-	public function test_acf_journal_names_real_fields_for_terms_and_users_and_undo_removes_new_ones(): void {
+	public function test_acf_journal_names_real_fields_for_terms_and_undo_removes_new_ones(): void {
 		$this->grant_network_power();
 		acf_add_local_field_group(
 			array(
@@ -703,17 +703,14 @@ class Test_Abilities_Parity extends AbilitiesTestCase {
 				),
 				'location' => array(
 					array( array( 'param' => 'taxonomy', 'operator' => '==', 'value' => 'category' ) ),
-					array( array( 'param' => 'user_form', 'operator' => '==', 'value' => 'all' ) ),
 				),
 			)
 		);
 		$term = self::factory()->category->create();
-		$user = self::factory()->user->create( array( 'role' => 'author' ) );
-		update_field( 'field_jrx_t', 'Kept', 'user_' . $user );
 
-		foreach ( array( array( 'term_id' => $term ), array( 'user_id' => $user ) ) as $target ) {
-			$selector = isset( $target['term_id'] ) ? 'term_' . $term : 'user_' . $user;
-			$before   = isset( $target['term_id'] ) ? null : 'Kept';
+		foreach ( array( array( 'term_id' => $term ) ) as $target ) {
+			$selector = 'term_' . $term;
+			$before   = null;
 			$link     = array( 'title' => 'Docs', 'url' => 'https://example.com/docs', 'target' => '' );
 			$result   = $this->assertOk( $this->run_ability( 'update-acf-fields', array_merge( $target, array( 'values' => array( 'jrx_tagline' => 'New', 'jrx_link' => $link ) ) ) ) );
 			$row      = $this->assertJournaled( $result, 'acf', 'update-acf-fields' );
@@ -727,7 +724,7 @@ class Test_Abilities_Parity extends AbilitiesTestCase {
 			$this->assertTrue( Journal::undo_change( $result['change_id'] ), $selector );
 			$this->assertSame( $before, get_field( 'jrx_tagline', $selector, false ), $selector );
 			$this->assertNull( get_field( 'jrx_link', $selector, false ), $selector );
-			list( $kind, $id ) = isset( $target['term_id'] ) ? array( 'term', $term ) : array( 'user', $user );
+			list( $kind, $id ) = array( 'term', $term );
 			$this->assertFalse( metadata_exists( $kind, $id, 'jrx_link' ), $selector . ' link did not exist before' );
 			$this->assertSame( null !== $before, metadata_exists( $kind, $id, 'jrx_tagline' ), $selector );
 		}

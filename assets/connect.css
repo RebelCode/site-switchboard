@@ -33,6 +33,9 @@
 .site-switchboard-fail .site-switchboard-badge { background: #b32d2e; }
 .site-switchboard-steps { margin: 6px 0 6px 18px; list-style: disc; }
 .site-switchboard-fixes { margin-top: 8px; }
+.site-switchboard-consent { max-width: 640px; }
+.site-switchboard-consent-destination { font-size: 1.3em; margin: 1em 0; }
+.site-switchboard-unverified { border: 1px solid #d63638; border-radius: 3px; color: #d63638; font-size: 12px; padding: 0 6px; }
 @media (max-width: 600px) {
 	.site-switchboard-code pre { padding-right: 12px; }
 	.site-switchboard-code .button { position: static; margin-top: 6px; }

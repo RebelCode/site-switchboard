@@ -9,6 +9,8 @@ use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
 use RebelCode\SiteSwitchboard\Auth\Store;
 use RebelCode\SiteSwitchboard\Safety\Context;
 use RebelCode\SiteSwitchboard\Settings;
+use WpOrg\Requests\Capability;
+use WpOrg\Requests\Transport\Curl;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -254,10 +256,10 @@ final class Media {
 			'paged'          => $page,
 		);
 		if ( ! empty( $input['mime_type'] ) ) {
-			$args['post_mime_type'] = (string) $input['mime_type'];
+			$args['post_mime_type'] = sanitize_mime_type( (string) $input['mime_type'] );
 		}
 		if ( ! empty( $input['search'] ) ) {
-			$args['s'] = (string) $input['search'];
+			$args['s'] = sanitize_text_field( (string) $input['search'] );
 		}
 		$query  = new \WP_Query( $args );
 		$fields = Support::fields( $input );
@@ -426,9 +428,10 @@ final class Media {
 
 	/**
 	 * Follows up to three redirects by hand so every hop's host is checked,
-	 * and pins each connection to the address that passed the check, so a
-	 * DNS answer that changes between check and connect can't reach an
-	 * internal service. $url ends up as the address the file came from.
+	 * and sends each hop over cURL pinned to the address that passed the
+	 * check, so a DNS answer that changes between check and connect can't
+	 * reach an internal service. Servers where that pin can't be applied
+	 * get no download at all. $url ends up as the address the file came from.
 	 *
 	 * @return array<string,mixed>|\WP_Error
 	 */
@@ -438,17 +441,12 @@ final class Media {
 			if ( ! $ips ) {
 				return Support::error( 'bad_url', __( 'Pass a public http or https URL.', 'site-switchboard' ) );
 			}
-			$host = (string) wp_parse_url( $url, PHP_URL_HOST );
-			$port = (int) ( wp_parse_url( $url, PHP_URL_PORT ) ?: ( 'https' === wp_parse_url( $url, PHP_URL_SCHEME ) ? 443 : 80 ) );
-			$pin  = static function ( $handle ) use ( $host, $port, $ips ) {
-				if ( defined( 'CURLOPT_RESOLVE' ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt
-					curl_setopt( $handle, CURLOPT_RESOLVE, array( trim( $host, '[]' ) . ':' . $port . ':' . $ips[0] ) );
-				}
-			};
-			add_action( 'http_api_curl', $pin );
-			$res = wp_safe_remote_get(
+			if ( ! self::can_pin( $url ) ) {
+				return self::unpinnable();
+			}
+			$res = self::pinned_get(
 				$url,
+				$ips,
 				array(
 					'timeout'             => 30, // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout -- streams a whole media file to disk; runs on a tool call, never on a page view.
 					'redirection'         => 0,
@@ -457,7 +455,6 @@ final class Media {
 					'limit_response_size' => $cap + 1,
 				)
 			);
-			remove_action( 'http_api_curl', $pin );
 			if ( is_wp_error( $res ) ) {
 				return $res;
 			}
@@ -472,6 +469,113 @@ final class Media {
 			$url = esc_url_raw( \WP_Http::make_absolute_url( $next, $url ), array( 'http', 'https' ) );
 		}
 		return Support::error( 'fetch_failed', __( 'The remote server redirected too many times.', 'site-switchboard' ), 502 );
+	}
+
+	private static function can_pin( string $url ): bool {
+		return defined( 'CURLOPT_RESOLVE' )
+			&& class_exists( Curl::class )
+			&& Curl::test( array( Capability::SSL => 'https' === wp_parse_url( $url, PHP_URL_SCHEME ) ) );
+	}
+
+	private static function unpinnable(): \WP_Error {
+		return Support::error( 'fetch_unsupported', __( 'This server can\'t download from a URL safely, because the download can\'t go over PHP\'s cURL extension pinned to the checked address. Upload the file instead.', 'site-switchboard' ), 501 );
+	}
+
+	/**
+	 * One request that has to go over cURL with the host resolved to $ips[0]
+	 * and no proxy. If anything switches it to another transport, or the pin
+	 * can't be set, it's stopped before it connects. Unless a pre_http_request
+	 * filter answered it without a connection, the address cURL actually
+	 * connected to must be one of $ips, or the response is thrown away.
+	 *
+	 * @param string[]            $ips
+	 * @param array<string,mixed> $args
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	private static function pinned_get( string $url, array $ips, array $args ) {
+		$host  = trim( (string) wp_parse_url( $url, PHP_URL_HOST ), '[]' );
+		$port  = (int) ( wp_parse_url( $url, PHP_URL_PORT ) ?: ( 'https' === wp_parse_url( $url, PHP_URL_SCHEME ) ? 443 : 80 ) );
+		$state = (object) array(
+			'answered' => false,
+			'sent'     => false,
+			'pinned'   => false,
+			'blocked'  => false,
+			'ip'       => '',
+		);
+
+		$answered = static function ( $pre ) use ( $state ) {
+			$state->answered = false !== $pre;
+			return $pre;
+		};
+
+		$force_curl = static function ( $request_url, $headers, $data, $type, &$options ) use ( $state ) {
+			$options['transport'] = Curl::class;
+			$state->sent          = true;
+		};
+		$pin        = static function ( $handle, $request, $request_url ) use ( $url, $host, $port, $ips, $state ) {
+			if ( $request_url !== $url ) {
+				return;
+			}
+			$address = false !== strpos( $ips[0], ':' ) ? '[' . $ips[0] . ']' : $ips[0];
+			$resolve = filter_var( $host, FILTER_VALIDATE_IP ) ? array() : array( $host . ':' . $port . ':' . $address );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt
+			$state->pinned = curl_setopt( $handle, CURLOPT_RESOLVE, $resolve ) && curl_setopt( $handle, CURLOPT_PROXY, '' );
+			if ( ! $state->pinned ) {
+				$state->blocked = true;
+				throw new \WpOrg\Requests\Exception( 'Unpinned connection refused.', 'site_switchboard_unpinned' );
+			}
+		};
+		$refuse     = static function () use ( $state ) {
+			$state->blocked = true;
+			throw new \WpOrg\Requests\Exception( 'Unpinned connection refused.', 'site_switchboard_unpinned' );
+		};
+		$connected  = static function ( $headers, $info = array() ) use ( $state ) {
+			if ( $state->pinned && '' === $state->ip && is_array( $info ) ) {
+				$state->ip = (string) ( $info['primary_ip'] ?? '' );
+			}
+		};
+
+		add_filter( 'pre_http_request', $answered, PHP_INT_MAX );
+		add_action( 'requests-requests.before_request', $force_curl, PHP_INT_MAX, 5 );
+		add_action( 'http_api_curl', $pin, PHP_INT_MAX, 3 );
+		add_action( 'requests-curl.after_request', $connected, 10, 2 );
+		add_action( 'requests-fsockopen.before_request', $refuse, PHP_INT_MIN );
+		try {
+			$res = wp_safe_remote_get( $url, $args );
+		} finally {
+			remove_filter( 'pre_http_request', $answered, PHP_INT_MAX );
+			remove_action( 'requests-requests.before_request', $force_curl, PHP_INT_MAX );
+			remove_action( 'http_api_curl', $pin, PHP_INT_MAX );
+			remove_action( 'requests-curl.after_request', $connected, 10 );
+			remove_action( 'requests-fsockopen.before_request', $refuse, PHP_INT_MIN );
+		}
+
+		if ( $state->blocked ) {
+			return self::unpinnable();
+		}
+		if ( is_wp_error( $res ) || ( $state->answered && ! $state->sent ) ) {
+			return $res;
+		}
+		if ( ! $state->pinned || ! self::ip_in( $state->ip, $ips ) ) {
+			return Support::error( 'fetch_failed', __( 'The download didn\'t connect to the address that passed the safety check, so it was discarded.', 'site-switchboard' ), 502 );
+		}
+		return $res;
+	}
+
+	/**
+	 * @param string[] $ips
+	 */
+	private static function ip_in( string $ip, array $ips ): bool {
+		$packed = '' === $ip ? false : inet_pton( trim( $ip, '[]' ) );
+		if ( false === $packed ) {
+			return false;
+		}
+		foreach ( $ips as $candidate ) {
+			if ( inet_pton( (string) $candidate ) === $packed ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

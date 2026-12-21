@@ -641,4 +641,16 @@ class Test_Doctor extends TestCase {
 		$this->assertNotNull( json_decode( $by_id['cursor']['basic'] ) );
 		$this->assertNotNull( json_decode( $by_id['vscode']['basic'] ) );
 	}
+
+	public function test_server_vars_reads_only_the_named_keys_unslashed(): void {
+		$saved                             = $_SERVER;
+		$_SERVER['HTTP_CF_VISITOR']        = '{\"scheme\":\"https\"}';
+		$_SERVER['HTTP_X_FORWARDED_PROTO'] = array( 'https' );
+		$_SERVER['HTTP_UNRELATED']         = 'leave';
+		$vars                              = Checks::server_vars( array( 'HTTP_CF_VISITOR', 'HTTP_X_FORWARDED_PROTO', 'HTTP_MISSING' ) );
+		$_SERVER                           = $saved;
+
+		$this->assertSame( array( 'HTTP_CF_VISITOR' => '{"scheme":"https"}' ), $vars );
+		$this->assertSame( 'pass', Checks::https( 'https://a.test', 'https://a.test', array( 'HTTPS' => 'on' ), false )['status'] );
+	}
 }

@@ -407,16 +407,17 @@ final class Posts {
 			return $type;
 		}
 		list( $limit, $page ) = Support::paging( $input );
+		$orderby              = sanitize_key( (string) ( $input['orderby'] ?? 'date' ) );
 		$args                 = array(
 			'post_type'      => $type,
 			'post_status'    => $input['status'] ?? 'any',
 			'posts_per_page' => $limit,
 			'paged'          => $page,
-			'orderby'        => 'id' === ( $input['orderby'] ?? '' ) ? 'ID' : ( $input['orderby'] ?? 'date' ),
-			'order'          => strtoupper( (string) ( $input['order'] ?? 'desc' ) ),
+			'orderby'        => 'id' === $orderby ? 'ID' : $orderby,
+			'order'          => strtoupper( sanitize_key( (string) ( $input['order'] ?? 'desc' ) ) ),
 		);
 		if ( ! empty( $input['search'] ) ) {
-			$args['s'] = (string) $input['search'];
+			$args['s'] = sanitize_text_field( (string) $input['search'] );
 		}
 		if ( ! empty( $input['author'] ) ) {
 			$args['author'] = (int) $input['author'];

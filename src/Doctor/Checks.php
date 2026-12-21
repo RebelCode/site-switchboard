@@ -51,7 +51,7 @@ final class Checks {
 		$results[] = self::https(
 			home_url(),
 			site_url(),
-			$_SERVER, // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			self::server_vars( array( 'HTTPS', 'SERVER_PORT', 'HTTP_X_FORWARDED_PROTO', 'HTTP_CF_VISITOR' ) ),
 			in_array( wp_get_environment_type(), array( 'local', 'development' ), true )
 		);
 
@@ -75,8 +75,22 @@ final class Checks {
 
 		return array_merge(
 			$results,
-			self::vendors( Vendors::detect( $home['headers'], $home['body'], Vendors::active_plugins(), $_SERVER ) ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+			self::vendors( Vendors::detect( $home['headers'], $home['body'], Vendors::active_plugins(), self::server_vars( array( 'HTTP_CF_RAY' ) ) ) )
 		);
+	}
+
+	/**
+	 * @param array<int,string> $keys
+	 * @return array<string,string>
+	 */
+	public static function server_vars( array $keys ): array {
+		$values = array();
+		foreach ( $keys as $key ) {
+			if ( isset( $_SERVER[ $key ] ) && is_string( $_SERVER[ $key ] ) ) {
+				$values[ $key ] = sanitize_text_field( wp_unslash( $_SERVER[ $key ] ) );
+			}
+		}
+		return $values;
 	}
 
 	/**

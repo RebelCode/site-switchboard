@@ -334,9 +334,18 @@ final class Actions {
 
 	public static function handle_export_audit(): void {
 		self::authorize( self::EXPORT_AUDIT );
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		$filters = AuditQuery::filters( $_GET );
-		$csv     = AuditQuery::csv( $filters );
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- authorize() checked the nonce.
+		$filters = AuditQuery::filters(
+			array(
+				'event'  => isset( $_GET['event'] ) ? sanitize_key( wp_unslash( $_GET['event'] ) ) : '',
+				'client' => isset( $_GET['client'] ) ? sanitize_text_field( wp_unslash( $_GET['client'] ) ) : '',
+				'user'   => isset( $_GET['user'] ) ? absint( wp_unslash( $_GET['user'] ) ) : 0,
+				'from'   => isset( $_GET['from'] ) ? sanitize_text_field( wp_unslash( $_GET['from'] ) ) : '',
+				'to'     => isset( $_GET['to'] ) ? sanitize_text_field( wp_unslash( $_GET['to'] ) ) : '',
+			)
+		);
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+		$csv = AuditQuery::csv( $filters );
 		nocache_headers();
 		header( 'Content-Type: text/csv; charset=utf-8' );
 		header( 'X-Content-Type-Options: nosniff' );

@@ -13,20 +13,20 @@ final class AuditQuery {
 	private const EXPORT_LIMIT = 50000;
 
 	/**
-	 * Clean filter values out of a request array (GET or POST).
+	 * Validate filter values the caller has already unslashed and sanitized.
 	 *
 	 * @param array<string,mixed> $source
 	 * @return array{event:string,client:string,user:int,from:string,to:string}
 	 */
 	public static function filters( array $source ): array {
 		$date = static function ( $value ): string {
-			$value = is_string( $value ) ? sanitize_text_field( wp_unslash( $value ) ) : '';
+			$value = is_string( $value ) ? sanitize_text_field( $value ) : '';
 			return preg_match( '/^\d{4}-\d{2}-\d{2}$/', $value ) ? $value : '';
 		};
 		return array(
-			'event'  => isset( $source['event'] ) ? sanitize_key( wp_unslash( (string) $source['event'] ) ) : '',
-			'client' => isset( $source['client'] ) ? sanitize_text_field( wp_unslash( (string) $source['client'] ) ) : '',
-			'user'   => isset( $source['user'] ) ? absint( wp_unslash( $source['user'] ) ) : 0,
+			'event'  => isset( $source['event'] ) ? sanitize_key( $source['event'] ) : '',
+			'client' => isset( $source['client'] ) ? sanitize_text_field( $source['client'] ) : '',
+			'user'   => isset( $source['user'] ) ? absint( $source['user'] ) : 0,
 			'from'   => $date( $source['from'] ?? '' ),
 			'to'     => $date( $source['to'] ?? '' ),
 		);

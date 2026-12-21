@@ -820,4 +820,33 @@ class Test_Approval_Links extends TestCase {
 		Mailer::flush();
 		$this->assertSame( 1, substr_count( $this->mails[1]['message'], '>Approve<' ), 'control: a short request keeps its buttons' );
 	}
+
+	public function test_request_params_reads_only_the_fields_it_uses(): void {
+		$post  = $_POST;
+		$get   = $_GET;
+		$_POST = array(
+			'k'        => "tok\\'en",
+			'decision' => 'APPROVE',
+			'_wpnonce' => array( 'x' ),
+			'other'    => 'y',
+		);
+		$_GET  = array(
+			'k'        => ' <b>t</b> ',
+			'decision' => 'approve',
+		);
+		$from_post = Endpoint::request_params( 'POST' );
+		$from_get  = Endpoint::request_params( 'GET' );
+		$_POST     = $post;
+		$_GET      = $get;
+
+		$this->assertSame(
+			array(
+				'k'        => "tok'en",
+				'decision' => 'approve',
+				'_wpnonce' => '',
+			),
+			$from_post
+		);
+		$this->assertSame( array( 'k' => 't' ), $from_get );
+	}
 }

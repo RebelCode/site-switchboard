@@ -199,15 +199,16 @@ final class BearerAuth {
 	 * pretty /wp-json/ path. Empty when the request won't reach the REST API.
 	 */
 	public static function request_route(): string {
-		// phpcs:disable WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only compared against our route; sanitizing would make it differ from what WordPress dispatches.
-		$uri  = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
+		$uri  = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- only parsed to match the route, never stored or output.
 		$path = (string) wp_parse_url( $uri, PHP_URL_PATH );
 		if ( ! self::is_front_controller( $path ) ) {
 			return '';
 		}
-		$post = isset( $_POST['rest_route'] ) ? wp_unslash( $_POST['rest_route'] ) : null;
-		$get  = isset( $_GET['rest_route'] ) ? wp_unslash( $_GET['rest_route'] ) : null;
-		// phpcs:enable
+		// Control and special characters are encoded rather than dropped, so a route carrying one still never equals ours.
+		// phpcs:disable WordPress.Security.NonceVerification -- only matched against our route, nothing is changed.
+		$post = isset( $_POST['rest_route'] ) ? filter_var( wp_unslash( $_POST['rest_route'] ), FILTER_SANITIZE_SPECIAL_CHARS ) : null;
+		$get  = isset( $_GET['rest_route'] ) ? filter_var( wp_unslash( $_GET['rest_route'] ), FILTER_SANITIZE_SPECIAL_CHARS ) : null;
+		// phpcs:enable WordPress.Security.NonceVerification
 		if ( null !== $post && null !== $get && $post !== $get ) {
 			return '';
 		}

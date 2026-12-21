@@ -104,7 +104,7 @@ final class ErrorLog {
 		// Masked as one text first, so a var_dump value on the line after its key is caught.
 		$lines = $lines ? array_map( array( __CLASS__, 'redact' ), explode( "\n", Redact::mask( implode( "\n", $lines ) ) ) ) : array();
 		if ( ! empty( $input['search'] ) ) {
-			$needle = (string) $input['search'];
+			$needle = sanitize_text_field( (string) $input['search'] );
 			$lines  = array_values(
 				array_filter(
 					$lines,
