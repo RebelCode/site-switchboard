@@ -554,26 +554,12 @@ final class Guard {
 	 */
 	private static function encode_input( array $input ): ?string {
 		// wp_json_encode() rewrites invalid UTF-8, which would make different inputs equal.
-		$json = json_encode( self::canonical( $input ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		// Arguments are read by name, so their order is free. What they hold is kept as received: a tool that walks a map takes it in that order.
+		if ( array() === array_filter( array_keys( $input ), 'is_int' ) ) {
+			ksort( $input );
+		}
+		$json = json_encode( $input ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
 		return false === $json ? null : $json;
-	}
-
-	/**
-	 * Keys are sorted so their order doesn't matter, except in an array keyed
-	 * by numbers only: that is a list to the tool, which receives it in the
-	 * order given, so another order is another call.
-	 *
-	 * @param mixed $value
-	 * @return mixed
-	 */
-	private static function canonical( $value ) {
-		if ( ! is_array( $value ) ) {
-			return $value;
-		}
-		if ( array() !== array_filter( array_keys( $value ), 'is_string' ) ) {
-			ksort( $value );
-		}
-		return array_map( array( __CLASS__, 'canonical' ), $value );
 	}
 
 	/**
