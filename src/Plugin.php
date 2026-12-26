@@ -56,7 +56,8 @@ final class Plugin {
 		Links::boot();
 		Endpoint::boot();
 
-		add_action( 'wp_before_execute_ability', array( __CLASS__, 'audit_tool_call' ), 10, 1 );
+		// Right after ExecutionGate's check, so a call it refuses isn't logged as run.
+		add_action( 'wp_before_execute_ability', array( __CLASS__, 'audit_tool_call' ), 1, 1 );
 
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			\WP_CLI::add_command( 'site-switchboard', Migration\Cli::class );
@@ -73,7 +74,7 @@ final class Plugin {
 	 * Log every ability executed during an MCP request, ours or not.
 	 */
 	public static function audit_tool_call( string $ability ): void {
-		if ( null !== Context::current() ) {
+		if ( ! ExecutionGate::take_unlogged() && null !== Context::current() ) {
 			Audit::log( 'tool_call', array( 'ability' => $ability ) );
 		}
 	}

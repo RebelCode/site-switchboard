@@ -9,8 +9,8 @@ use RebelCode\SiteSwitchboard\Admin\Menu;
 use RebelCode\SiteSwitchboard\Admin\Screens\Screens;
 use RebelCode\SiteSwitchboard\Profiles\Repository;
 use RebelCode\SiteSwitchboard\Safety\Guard;
-use RebelCode\SiteSwitchboard\Safety\Journal;
 use RebelCode\SiteSwitchboard\Safety\Preview;
+use RebelCode\SiteSwitchboard\Safety\Shown;
 use RebelCode\SiteSwitchboard\Safety\Tier;
 use RebelCode\SiteSwitchboard\Schema;
 use RebelCode\SiteSwitchboard\Settings;
@@ -197,7 +197,7 @@ final class Mailer {
 	 */
 	public static function preview_text( array $row ): string {
 		$parts   = array();
-		$preview = Preview::decode( (string) ( $row['preview'] ?? '' ) );
+		$preview = Shown::request( $row )['preview'];
 		if ( null !== $preview ) {
 			$masked  = Redact::personal( $preview, array(), true );
 			$parts[] = Preview::text( is_array( $masked ) ? $masked : null, 0 );
@@ -233,31 +233,20 @@ final class Mailer {
 	 * @param array<string,mixed> $row
 	 */
 	private static function partly_hidden( array $row ): bool {
-		$preview = Preview::decode( (string) ( $row['preview'] ?? '' ) );
-		if ( null !== $preview && Redact::personal( $preview, array(), true ) !== $preview ) {
-			return true;
-		}
-		$stored = (string) ( $row['input'] ?? '' );
-		if ( '' === $stored ) {
-			return false;
-		}
-		$decoded   = json_decode( $stored, true );
-		$value     = null === $decoded ? $stored : $decoded;
-		$truncated = false;
-		return Redact::personal( Journal::scrub( $value, $truncated, 0, 0 ), array(), true ) !== $value || $truncated;
+		$shown = Shown::request( $row );
+		return array() !== $shown['hidden']
+			|| Redact::personal( $shown['input'], array(), true ) !== $shown['input']
+			|| ( null !== $shown['preview'] && Redact::personal( $shown['preview'], array(), true ) !== $shown['preview'] );
 	}
 
 	/**
 	 * @param array<string,mixed> $row
 	 */
 	private static function input_text( array $row ): string {
-		$stored = (string) ( $row['input'] ?? '' );
-		if ( '' === $stored ) {
+		if ( '' === (string) ( $row['input'] ?? '' ) ) {
 			return '';
 		}
-		$truncated = false;
-		$decoded   = json_decode( $stored, true );
-		$clean     = Redact::personal( Journal::scrub( null === $decoded ? $stored : $decoded, $truncated, 0, 0 ), array(), true );
+		$clean = Redact::personal( Shown::request( $row )['input'], array(), true );
 		return is_string( $clean ) ? $clean : (string) wp_json_encode( $clean, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 	}
 

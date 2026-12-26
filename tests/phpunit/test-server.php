@@ -80,10 +80,11 @@ class Test_Server extends TestCase {
 		Context::on_rest_request( null, array(), new \WP_REST_Request( 'GET', '/wp/v2/posts' ) );
 		$this->assertNull( Context::current() );
 
-		Context::on_rest_request( null, array(), new \WP_REST_Request( 'POST', '/site-switchboard/mcp' ) );
+		$request = new \WP_REST_Request( 'POST', '/site-switchboard/mcp' );
+		Context::on_rest_request( null, array(), $request );
 		$this->assertNotNull( Context::current() );
 
-		Context::on_rest_response( null, array(), new \WP_REST_Request( 'POST', '/site-switchboard/mcp' ) );
+		Context::on_rest_response( null, array(), $request );
 		$this->assertNull( Context::current() );
 	}
 }

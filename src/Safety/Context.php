@@ -13,6 +13,13 @@ final class Context {
 
 	private static ?Context $current = null;
 
+	/**
+	 * The MCP requests being handled, each with the context it replaced.
+	 *
+	 * @var array<int,array{0:\WP_REST_Request,1:?Context}>
+	 */
+	private static array $replaced = array();
+
 	private string $session_id;
 	private string $client_id;
 	private int $user_id;
@@ -75,7 +82,8 @@ final class Context {
 	 */
 	public static function on_rest_request( $response, $handler, $request ) {
 		if ( $request instanceof \WP_REST_Request && Server::is_server_route( $request->get_route() ) ) {
-			self::$current = self::from_request( $request );
+			self::$replaced[] = array( $request, self::$current );
+			self::$current    = self::from_request( $request );
 		}
 		return $response;
 	}
@@ -88,7 +96,14 @@ final class Context {
 	 */
 	public static function on_rest_response( $response, $handler, $request ) {
 		if ( $request instanceof \WP_REST_Request && Server::is_server_route( $request->get_route() ) ) {
-			self::$current = null;
+			// Anything above this request on the stack belongs to a nested one that never finished.
+			for ( $i = count( self::$replaced ) - 1; $i >= 0; $i-- ) {
+				if ( self::$replaced[ $i ][0] === $request ) {
+					self::$current = self::$replaced[ $i ][1];
+					array_splice( self::$replaced, $i );
+					break;
+				}
+			}
 		}
 		return $response;
 	}

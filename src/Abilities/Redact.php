@@ -24,6 +24,8 @@ final class Redact {
 
 	private const SECRET_NAMES = '[\w-]*(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|auth(?:orization)?|access[_-]?key|private[_-]?key|client[_-]?secret|signature|salt|license[_-]?key)[\w-]*';
 
+	private const KEY_BLOCK_MAX = 65536;
+
 	private const EMAIL_TEXT = '/[A-Za-z0-9._%+\'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/';
 	private const IPV4_TEXT  = '/(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)/';
 	private const IPV6_TEXT  = '/(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])/';
@@ -34,10 +36,23 @@ final class Redact {
 	 * Masks strings shaped like credentials, whatever they are called.
 	 */
 	public static function mask( string $text ): string {
+		$text = self::mask_key_blocks( $text );
+		if ( null === $text ) {
+			return '[redacted]';
+		}
 		$rules = array(
 			'#eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*#'                 => '[redacted]',
 			'#\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}#'                             => '[redacted]',
-			'#\b(?:ghp|gho|ghs|github_pat)_[A-Za-z0-9_]{16,}#'                           => '[redacted]',
+			'#\b(?:ghp|gho|ghs|ghu|ghr|github_pat)_[A-Za-z0-9_]{16,}#'                   => '[redacted]',
+			'#\bwhsec_[A-Za-z0-9+/=]{16,}#'                                              => '[redacted]',
+			'#\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}#'                             => '[redacted]',
+			'#\b(?:npm_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|shp(?:at|ss|ca|pa)_[A-Fa-f0-9]{32})#' => '[redacted]',
+			'#\bsk-(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}#'       => '[redacted]',
+			'#(hooks\.slack\.com/services/)[A-Za-z0-9/_-]{20,}#'                          => '$1[redacted]',
+			// A block with no END line: only what a key can hold, so whatever follows it stays readable.
+			'#-----BEGIN [A-Z ]{0,30}PRIVATE KEY(?: BLOCK)?-----'
+				. '(?:(?:\s|\\\\++[rn]|<br[ \t]?/?>|&gt;|[>"\'])*+(?:Proc-Type|DEK-Info|Version|Comment|MessageID|Hash|Charset): [^\r\n\\\\<"\']{0,100}+){0,8}+'
+				. '(?:(?:\s|\\\\++[rn]|<br[ \t]?/?>|&gt;|[>"\'])*+[A-Za-z0-9+/=]{16,8192}+){0,256}+#' => '[redacted]',
 			'#\bxox[abprs]-[A-Za-z0-9-]{10,}#'                                           => '[redacted]',
 			'#\b(?:AKIA|ASIA)[A-Z0-9]{12,}#'                                             => '[redacted]',
 			'#\bAIza[A-Za-z0-9_-]{30,}#'                                                 => '[redacted]',
@@ -56,9 +71,49 @@ final class Redact {
 			'#\b[A-Za-z0-9+_-]{40,}={0,2}#'                                             => '[redacted]',
 		);
 		foreach ( $rules as $pattern => $replacement ) {
-			$text = (string) preg_replace( $pattern, $replacement, $text );
+			$text = preg_replace( $pattern, $replacement, $text );
+			// The pattern engine gave up, so nothing is known about the text.
+			if ( null === $text ) {
+				return '[redacted]';
+			}
 		}
 		return $text;
+	}
+
+	/**
+	 * Blank each private key from its BEGIN line through its END line, whatever
+	 * is between, up to KEY_BLOCK_MAX bytes. The markers are found first and
+	 * paired in one pass, so many BEGIN lines cost no backtracking.
+	 *
+	 * @return string|null Null when the markers could not be searched for.
+	 */
+	private static function mask_key_blocks( string $text ): ?string {
+		$found = preg_match_all( '#-----(BEGIN|END) [A-Z ]{0,30}PRIVATE KEY(?: BLOCK)?-----#', $text, $markers, PREG_OFFSET_CAPTURE );
+		if ( false === $found ) {
+			return null;
+		}
+		$out    = '';
+		$copied = 0;
+		$open   = array();
+		$first  = 0;
+		foreach ( $markers[0] as $i => $marker ) {
+			list( $line, $at ) = $marker;
+			if ( 'BEGIN' === $markers[1][ $i ][0] ) {
+				$open[] = $at;
+				continue;
+			}
+			$end   = $at + strlen( $line );
+			$count = count( $open );
+			while ( $first < $count && $end - $open[ $first ] > self::KEY_BLOCK_MAX ) {
+				++$first;
+			}
+			if ( $first < $count ) {
+				$out   .= substr( $text, $copied, $open[ $first ] - $copied ) . '[redacted]';
+				$copied = $end;
+				$first  = $count;
+			}
+		}
+		return $out . substr( $text, $copied );
 	}
 
 	/**

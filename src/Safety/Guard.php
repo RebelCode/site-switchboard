@@ -32,6 +32,26 @@ final class Guard {
 	private static array $reserved = array();
 
 	/**
+	 * Calls under way, one run inside another: where each one's reservations
+	 * start, and whether the call around it had been counted.
+	 *
+	 * @var array<int,array{ability:string,from:int,counted:bool}>
+	 */
+	private static array $calls = array();
+
+	/**
+	 * A call is about to be checked. end_call() with the same name ends it.
+	 */
+	public static function begin_call( string $ability, bool $nested = false ): void {
+		self::$calls[] = array(
+			'ability' => $ability,
+			'from'    => count( self::$reserved ),
+			// Only a call that is running has a count to come back to.
+			'counted' => $nested && self::$call_counted,
+		);
+	}
+
+	/**
 	 * Count one tool call of any kind toward the per-minute limit. Guard::check()
 	 * skips its own count for a call already counted here.
 	 *
@@ -51,11 +71,22 @@ final class Guard {
 
 	/**
 	 * The call is over. Allowance it reserved but never used, because it
-	 * recorded no change, goes back, so limits count changes as before.
+	 * recorded no change, goes back, so limits count changes as before. What
+	 * a call around it reserved stays. Without a name begun, everything ends.
 	 */
-	public static function end_call(): void {
-		self::$call_counted = false;
-		self::release_writes();
+	public static function end_call( string $ability = '' ): void {
+		$from    = 0;
+		$counted = false;
+		for ( $i = count( self::$calls ) - 1; $i >= 0; $i-- ) {
+			if ( self::$calls[ $i ]['ability'] === $ability ) {
+				$from        = self::$calls[ $i ]['from'];
+				$counted     = self::$calls[ $i ]['counted'];
+				self::$calls = array_slice( self::$calls, 0, $i );
+				break;
+			}
+		}
+		self::$call_counted = $counted;
+		self::release_writes( $from );
 	}
 
 	/**
@@ -271,7 +302,13 @@ final class Guard {
 		}
 		$request     = self::request_approval( $call, $session_id, $input, $encoded, $mode, $tier, $forced || $batch, $writes, $batch ? $room : null );
 		$approval_id = $request['id'];
-		$grantable   = Tier::session_grantable( $tier ) && Profiles::active_id() > 0 && '' !== $grant_key;
+		$grantable   = Tier::session_grantable( $tier ) && Profiles::active_id() > 0 && '' !== $grant_key
+			&& ! Shown::partly_hidden(
+				array(
+					'input'   => $encoded,
+					'preview' => (string) wp_json_encode( $request['preview'] ),
+				)
+			);
 		Audit::log(
 			'approval_requested',
 			array(
@@ -426,7 +463,8 @@ final class Guard {
 	 * @param array<string,mixed> $row
 	 */
 	public static function session_grantable( array $row ): bool {
-		return empty( $row['forced'] ) && (int) ( $row['writes'] ?? 1 ) <= 1 && Tier::session_grantable( (string) ( $row['tier'] ?? '' ) ) && (int) $row['profile_id'] > 0 && '' !== (string) $row['grant_key'];
+		// Nobody approves a run of edits from a request they were shown only part of.
+		return ! Shown::partly_hidden( $row ) && empty( $row['forced'] ) && (int) ( $row['writes'] ?? 1 ) <= 1 && Tier::session_grantable( (string) ( $row['tier'] ?? '' ) ) && (int) $row['profile_id'] > 0 && '' !== (string) $row['grant_key'];
 	}
 
 	public static function expire_stale(): int {
@@ -553,10 +591,13 @@ final class Guard {
 	 * @param array<string,mixed> $input
 	 */
 	private static function encode_input( array $input ): ?string {
-		$canonical = self::canonical( $input );
-		$json      = wp_json_encode( $canonical );
+		// Arguments are read by name, so their order is free. What they hold is kept as received: a tool that walks a map takes it in that order.
+		if ( array() === array_filter( array_keys( $input ), 'is_int' ) ) {
+			ksort( $input );
+		}
 		// wp_json_encode() rewrites invalid UTF-8, which would make different inputs equal.
-		return false !== $json && self::reads_back( $canonical, json_decode( $json, true ) ) ? $json : null;
+		$json = json_encode( $input ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		return false !== $json && self::reads_back( $input, json_decode( $json, true ) ) ? $json : null;
 	}
 
 	/**
@@ -580,21 +621,6 @@ final class Guard {
 		}
 		// JSON writes 10.0 as 10.
 		return is_float( $sent ) && is_int( $read ) ? (float) $read === $sent : $sent === $read;
-	}
-
-	/**
-	 * @param mixed $value
-	 * @return mixed
-	 */
-	private static function canonical( $value ) {
-		if ( ! is_array( $value ) ) {
-			return $value;
-		}
-		$is_list = array() === $value || array_keys( $value ) === range( 0, count( $value ) - 1 );
-		if ( ! $is_list ) {
-			ksort( $value );
-		}
-		return array_map( array( __CLASS__, 'canonical' ), $value );
 	}
 
 	/**

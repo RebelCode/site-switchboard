@@ -112,6 +112,17 @@ class Test_Upload_Url extends AbilitiesTestCase {
 		$this->assertSame( 'attachment', get_post_type( $response->get_data()['id'] ) );
 	}
 
+	public function test_an_upload_from_inside_an_agent_call_gives_its_context_back(): void {
+		$url = $this->create_url();
+		wp_set_current_user( $this->admin_id );
+		$context = new \RebelCode\SiteSwitchboard\Safety\Context( 'outer', 'app-password', $this->admin_id );
+		\RebelCode\SiteSwitchboard\Safety\Context::set( $context );
+
+		$this->post_file( $url, 'dot.png', (string) base64_decode( self::PNG ) );
+
+		$this->assertSame( $context, \RebelCode\SiteSwitchboard\Safety\Context::current() );
+	}
+
 	public function test_upload_url_is_refused_once_its_connection_is_revoked(): void {
 		$family = $this->connect_with_ceiling( 'editor' );
 		$url    = $this->create_url();
