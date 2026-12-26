@@ -78,7 +78,7 @@ final class ReplaceInPost {
 	/**
 	 * @return string|\WP_Error The full pattern including delimiters and flags.
 	 */
-	private static function pattern( string $find, bool $regex, bool $case_sensitive ) {
+	public static function pattern( string $find, bool $regex, bool $case_sensitive ) {
 		if ( $regex ) {
 			if ( strlen( $find ) > self::MAX_PATTERN || false !== strpos( $find, self::DELIM ) ) {
 				return Support::error( 'unsafe_pattern', __( 'The pattern is too long or contains control characters.', 'site-switchboard' ) );
@@ -225,6 +225,35 @@ final class ReplaceInPost {
 			$quantified = false;
 		}
 		return $choices > self::MAX_CHOICES || $wide > self::MAX_WIDE || ( $branches > 1 && $repeats );
+	}
+
+	/**
+	 * The matches of a pattern from pattern(), run under the backtrack limit.
+	 *
+	 * @return array<int,array{0:string,1:int}>|\WP_Error
+	 */
+	public static function regex_hits( string $pattern, string $text ) {
+		if ( strlen( $text ) > self::MAX_TEXT ) {
+			return Support::error( 'text_too_large', __( 'This field is too long for a regular expression. Use a plain find instead.', 'site-switchboard' ), 413 );
+		}
+		$limit = ini_get( 'pcre.backtrack_limit' );
+		// phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged, WordPress.PHP.IniSet.Risky
+		ini_set( 'pcre.backtrack_limit', self::BACKTRACKS );
+		try {
+			$count = preg_match_all( $pattern, $text, $found, PREG_OFFSET_CAPTURE );
+			if ( false === $count || PREG_NO_ERROR !== preg_last_error() ) {
+				return self::run_failed();
+			}
+			foreach ( $found[0] as $hit ) {
+				if ( '' === $hit[0] ) {
+					return Support::error( 'unsafe_pattern', __( 'That pattern matches empty text, so it would insert the replacement everywhere. Make it match at least one character.', 'site-switchboard' ) );
+				}
+			}
+			return $found[0];
+		} finally {
+			// phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged, WordPress.PHP.IniSet.Risky
+			ini_set( 'pcre.backtrack_limit', (string) $limit );
+		}
 	}
 
 	/**

@@ -70,6 +70,8 @@ final class Registry {
 				SiteSettings::class,
 				Inventory::class,
 				ReplaceInPost::class,
+				FindInPost::class,
+				FindInSite::class,
 				PostMeta::class,
 				Revisions::class,
 				Blocks::class,
