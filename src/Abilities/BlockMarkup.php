@@ -129,7 +129,7 @@ final class BlockMarkup {
 		if ( false === strpos( $old . $new, '<!--' ) ) {
 			return true;
 		}
-		return wp_json_encode( self::shape( parse_blocks( $old ), $attrs ) ) === wp_json_encode( self::shape( parse_blocks( $new ), $attrs ) );
+		return Write::exact( self::shape( parse_blocks( $old ), $attrs ) ) === Write::exact( self::shape( parse_blocks( $new ), $attrs ) );
 	}
 
 	/**

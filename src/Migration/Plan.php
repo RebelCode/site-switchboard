@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Migration;
 
+use RebelCode\SiteSwitchboard\Abilities\Write;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -84,6 +86,6 @@ final class Plan {
 	 * Binds a run to the plan that was reviewed: the same data hashes the same.
 	 */
 	public function digest(): string {
-		return hash( 'sha256', (string) wp_json_encode( array( $this->source_id, $this->data ) ) );
+		return hash( 'sha256', Write::exact( array( $this->source_id, $this->data ) ) );
 	}
 }

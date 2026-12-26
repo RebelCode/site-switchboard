@@ -155,6 +155,11 @@ final class Guard {
 			self::refuse( $ability, GuardException::RATE_LIMITED, __( 'Too many changes in the last minute. Wait a minute and try again.', 'site-switchboard' ) );
 		}
 
+		$encoded = self::encode_input( $input );
+		if ( null === $encoded ) {
+			self::refuse( $ability, GuardException::FORBIDDEN, __( 'The arguments of this call could not be read exactly, so it was refused and nothing was changed.', 'site-switchboard' ) );
+		}
+
 		$per_session = Profiles::limit( 'writes_per_session' );
 		$room        = PHP_INT_MAX;
 		$limits      = array();
@@ -187,7 +192,7 @@ final class Guard {
 			}
 		}
 		try {
-			self::approve_or_ask( $ability, $input, $destructive, $always_approve, $writes, $batch, $room, $limits );
+			self::approve_or_ask( $ability, $input, $encoded, $destructive, $always_approve, $writes, $batch, $room, $limits );
 		} catch ( GuardException $e ) {
 			self::release_writes( $from );
 			throw $e;
@@ -201,7 +206,7 @@ final class Guard {
 	 * @param array<int,array{bucket:string,cap:int,floor:int,ttl:int,used:int,refusal:string}> $limits
 	 * @throws GuardException When the call must wait for approval.
 	 */
-	private static function approve_or_ask( string $ability, array $input, bool $destructive, bool $always_approve, int $writes, bool $batch, int $room, array $limits ): void {
+	private static function approve_or_ask( string $ability, array $input, string $encoded, bool $destructive, bool $always_approve, int $writes, bool $batch, int $room, array $limits ): void {
 		$context    = Context::current();
 		$user_id    = $context ? $context->user_id() : get_current_user_id();
 		$client_id  = $context ? $context->client_id() : 'local';
@@ -216,8 +221,7 @@ final class Guard {
 			return;
 		}
 
-		$encoded = self::encode_input( $input );
-		$call    = array(
+		$call  = array(
 			'user_id'    => $user_id,
 			'client_id'  => $client_id,
 			'ability'    => $ability,
@@ -226,7 +230,7 @@ final class Guard {
 			'profile_id' => Profiles::active_id(),
 			'grant_key'  => $grant_key,
 		);
-		$stale   = false;
+		$stale = false;
 		if ( self::consume_approval( $call, $writes, $tier, $forced, $stale ) ) {
 			if ( $batch ) {
 				// A batch over the allowance runs in full once someone approved it.
@@ -544,11 +548,14 @@ final class Guard {
 
 	/**
 	 * Canonical JSON, so an identical repeat of the call matches its approval.
+	 * Null when JSON can't hold the input as it is, such as an infinite number.
 	 *
 	 * @param array<string,mixed> $input
 	 */
-	private static function encode_input( array $input ): string {
-		return (string) wp_json_encode( self::canonical( $input ) );
+	private static function encode_input( array $input ): ?string {
+		// wp_json_encode() rewrites invalid UTF-8, which would make different inputs equal.
+		$json = json_encode( self::canonical( $input ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		return false === $json ? null : $json;
 	}
 
 	/**
@@ -690,7 +697,8 @@ final class Guard {
 
 	/**
 	 * Requests stored before input_hash existed get it from their stored input,
-	 * which is the exact canonical JSON the hash is taken of.
+	 * which is the exact canonical JSON the hash is taken of. One without its
+	 * input can't be matched to a call, so it expires.
 	 */
 	public static function backfill_input_hashes(): int {
 		global $wpdb;
@@ -704,6 +712,11 @@ final class Guard {
 			$more = 500 === count( $rows );
 			foreach ( $rows as $row ) {
 				$last = (int) $row['id'];
+				if ( '' === (string) $row['input'] ) {
+					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+					$wpdb->update( $table, array( 'status' => self::STATUS_EXPIRED ), array( 'id' => $last ), array( '%s' ), array( '%d' ) );
+					continue;
+				}
 				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 				$done += (int) $wpdb->update( $table, array( 'input_hash' => hash( 'sha256', (string) $row['input'] ) ), array( 'id' => $last ), array( '%s' ), array( '%d' ) );
 			}

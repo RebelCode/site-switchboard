@@ -378,7 +378,7 @@ final class WooCommerceWrites {
 			$value         = $product->{'get_' . self::PRODUCT_STATE[ $key ]}( 'edit' );
 			$state[ $key ] = $value instanceof \WC_DateTime ? (string) $value->getTimestamp() : $value;
 		}
-		return (string) wp_json_encode( $state );
+		return Write::exact( $state );
 	}
 
 	/**

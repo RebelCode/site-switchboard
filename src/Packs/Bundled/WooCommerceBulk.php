@@ -422,7 +422,7 @@ final class WooCommerceBulk {
 			return $plan;
 		}
 
-		$digest = hash( 'sha256', (string) wp_json_encode( array( $ability, self::canonical( $input ), $plan['state'], $plan['missing'] ) ) );
+		$digest = hash( 'sha256', Write::exact( array( $ability, self::canonical( $input ), $plan['state'], $plan['missing'] ) ) );
 		if ( empty( $input['confirm'] ) ) {
 			return self::preview( $ability, $plan, $digest );
 		}

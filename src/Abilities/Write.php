@@ -163,10 +163,22 @@ final class Write {
 	}
 
 	/**
+	 * A string that differs whenever the value does, for comparing and hashing.
+	 * JSON where JSON can hold the value, so existing hashes keep matching.
+	 *
+	 * @param mixed $value
+	 */
+	public static function exact( $value ): string {
+		// wp_json_encode() rewrites invalid UTF-8, which would make different strings equal.
+		$json = json_encode( $value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		return false === $json ? 'serialized:' . serialize( $value ) : $json; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+	}
+
+	/**
 	 * @param mixed $value
 	 */
 	public static function hash( $value ): string {
-		return substr( hash( 'sha256', (string) wp_json_encode( $value ) ), 0, 16 );
+		return substr( hash( 'sha256', self::exact( $value ) ), 0, 16 );
 	}
 
 	/**
@@ -235,7 +247,7 @@ final class Write {
 		$result = ( $a['mutate'] )();
 		$after  = ( $a['snapshot'] )();
 		if ( is_wp_error( $result ) ) {
-			if ( wp_json_encode( $before ) !== wp_json_encode( $after ) ) {
+			if ( self::exact( $before ) !== self::exact( $after ) ) {
 				$data = (array) $result->get_error_data();
 				$result->add_data( array_merge( $data, array( 'change_id' => self::record( $name, $a['type'], $a['id'], $before, $after ) ) ), $result->get_error_code() );
 			}
@@ -354,7 +366,7 @@ final class Write {
 			}
 			return array_values( array_unique( $out ) );
 		}
-		return wp_json_encode( $before ) === wp_json_encode( $after ) ? array() : array( $path );
+		return self::exact( $before ) === self::exact( $after ) ? array() : array( $path );
 	}
 
 	/**
@@ -368,7 +380,7 @@ final class Write {
 	 * @param mixed $item
 	 */
 	public static function item_key( $item ): string {
-		return is_scalar( $item ) ? (string) $item : (string) wp_json_encode( $item );
+		return is_scalar( $item ) ? (string) $item : self::exact( $item );
 	}
 
 	/**

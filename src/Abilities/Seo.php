@@ -377,7 +377,7 @@ final class Seo {
 		if ( array() !== $aioseo ) {
 			$stored['twitter_use_og'] = $aioseo['twitter_use_og'];
 		}
-		return 'post-seo:' . $post->ID . ':' . Write::post_version( $post->ID, array() ) . ':' . wp_json_encode( $stored );
+		return 'post-seo:' . $post->ID . ':' . Write::post_version( $post->ID, array() ) . ':' . Write::exact( $stored );
 	}
 
 	/**

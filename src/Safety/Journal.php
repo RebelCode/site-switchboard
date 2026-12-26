@@ -5,6 +5,7 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Safety;
 
 use RebelCode\SiteSwitchboard\Abilities\Redact;
+use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Migration\Importer;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Schema;
@@ -212,6 +213,11 @@ final class Journal {
 			return false;
 		}
 		if ( self::BRIDGED === $change['object_type'] ) {
+			return self::refuse( self::ERROR_NOT_REVERSIBLE );
+		}
+
+		// A state that couldn't be encoded was stored empty, which would read as an object that didn't exist.
+		if ( '' === (string) $change['before'] || '' === (string) $change['after'] ) {
 			return self::refuse( self::ERROR_NOT_REVERSIBLE );
 		}
 
@@ -579,7 +585,7 @@ final class Journal {
 	 * @param mixed $value
 	 */
 	private static function hashed( $value ): string {
-		return self::HASHED . hash_hmac( 'sha256', (string) wp_json_encode( $value ), wp_salt( 'auth' ) );
+		return self::HASHED . hash_hmac( 'sha256', Write::exact( $value ), wp_salt( 'auth' ) );
 	}
 
 	/**
