@@ -6,6 +6,13 @@ class Test_Secret_Meta extends AbilitiesTestCase {
 
 	private const SECRETS = array( 'api_token', 'smtp_password', 'gateway_secret_key' );
 
+	public function set_up(): void {
+		parent::set_up();
+		// The bundled adapter reports itself as deprecated the first time it starts.
+		remove_action( 'deprecated_function_run', array( $this, 'deprecated_function_run' ) );
+		add_filter( 'pre_wp_mail', '__return_true' );
+	}
+
 	private function seed( int $id, string $type = 'post' ): void {
 		foreach ( self::SECRETS as $key ) {
 			add_metadata( $type, $id, $key, 'hush-' . $key );
