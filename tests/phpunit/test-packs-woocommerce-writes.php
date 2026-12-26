@@ -128,7 +128,8 @@ class Test_Packs_WooCommerce_Writes extends AbilitiesTestCase {
 		);
 		$product = $this->stored( $id );
 		$this->assertSame( 'Blue mug', $product->get_name() );
-		$this->assertSame( '<p>Holds 300 ml, C:\\path stays</p>x()', $product->get_description(), 'markup is cleaned and backslashes survive' );
+		// WordPress 7.2 drops what was inside the script tag as well.
+		$this->assertContains( $product->get_description(), array( '<p>Holds 300 ml, C:\\path stays</p>x()', '<p>Holds 300 ml, C:\\path stays</p>' ), 'markup is cleaned and backslashes survive' );
 		$this->assertSame( 'Short', $product->get_short_description() );
 		$this->assertSame( 'MUG-1', $product->get_sku() );
 		$this->assertSame( '19.99', $product->get_price() );

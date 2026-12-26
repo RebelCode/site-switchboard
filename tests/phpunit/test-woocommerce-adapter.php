@@ -80,6 +80,9 @@ class Test_WooCommerce_Adapter extends TestCase {
 	}
 
 	private function woo_server(): \WP_REST_Server {
+		if ( class_exists( '\Automattic\WooCommerce\Internal\MCP\McpEndpointRemoval' ) ) {
+			$this->markTestSkipped( 'WooCommerce 11.3 removed its own MCP endpoint.' );
+		}
 		$provider = wc_get_container()->get( \Automattic\WooCommerce\Internal\MCP\MCPAdapterProvider::class );
 		if ( $provider->is_initialized() && false === has_action( 'mcp_adapter_init', array( $provider, 'initialize_mcp_server' ) ) ) {
 			add_action( 'mcp_adapter_init', array( $provider, 'initialize_mcp_server' ) );
@@ -91,7 +94,15 @@ class Test_WooCommerce_Adapter extends TestCase {
 		$info = Compat::info();
 		$this->assertSame( 'site-switchboard', $info['source'] );
 		$this->assertTrue( $info['modern'] );
-		$this->assertSame( '0.7.1', $info['version'] );
+		$this->assertTrue( version_compare( $info['version'], '0.7.2', '>=' ) );
+	}
+
+	public function test_our_adapter_copy_is_new_enough_for_woocommerce_abilities(): void {
+		$notice = '\Automattic\WooCommerce\Internal\MCP\McpAdapterVersionNotice';
+		if ( ! class_exists( $notice ) ) {
+			$this->markTestSkipped( 'WooCommerce before 11.4 has no adapter version requirement.' );
+		}
+		$this->assertTrue( version_compare( \WP\MCP\Core\McpAdapter::VERSION, $notice::MIN_VERSION, '>=' ), \WP\MCP\Core\McpAdapter::VERSION . ' against ' . $notice::MIN_VERSION );
 	}
 
 	public function test_woocommerce_own_mcp_server_still_lists_and_runs_tools_on_our_adapter(): void {

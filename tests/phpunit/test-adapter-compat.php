@@ -121,7 +121,7 @@ class Test_Adapter_Compat extends TestCase {
 			$this->assertStringNotContainsString( '/woocommerce/', $file );
 			$this->assertSame( 'site-switchboard', $info['source'] );
 			$this->assertTrue( $info['modern'] );
-			$this->assertSame( '0.7.1', $info['version'] );
+			$this->assertTrue( version_compare( $info['version'], '0.7.2', '>=' ), 'WooCommerce abilities need MCP Adapter 0.7.2 or later' );
 		}
 	}
 
@@ -408,6 +408,35 @@ class Test_Adapter_Compat extends TestCase {
 
 		$this->expectException( \RebelCode\SiteSwitchboard\Safety\GuardException::class );
 		wp_get_ability( 'site-switchboard/get-site-info' )->execute( array() );
+	}
+
+	public function test_where_the_pre_execute_filter_is_missing_the_client_still_reads_why_a_call_was_refused(): void {
+		Settings::update( array( 'calls_per_minute' => 1 ) );
+		list( $server, $session ) = $this->connect();
+		remove_filter( 'wp_pre_execute_ability', array( \RebelCode\SiteSwitchboard\Safety\ExecutionGate::class, 'pre_execute' ), 1 );
+
+		$first = $this->call( $server, $session, 'site-switchboard-get-site-info' );
+		$this->assertFalse( $this->refused( $first ), (string) wp_json_encode( $first ) );
+
+		$second = $this->call( $server, $session, 'site-switchboard-get-site-info' );
+		$this->assertTrue( $this->refused( $second ), (string) wp_json_encode( $second ) );
+		$this->assertStringContainsString( 'Too many calls', $this->refusal_text( $second ) );
+	}
+
+	public function test_an_earlier_refusal_never_replaces_the_reason_of_another_call(): void {
+		Server::tools();
+		remove_filter( 'wp_pre_execute_ability', array( \RebelCode\SiteSwitchboard\Safety\ExecutionGate::class, 'pre_execute' ), 1 );
+		Settings::update( array( 'disabled_abilities' => array( 'site-switchboard/get-site-info' ) ) );
+		Gate::reset();
+		try {
+			wp_get_ability( 'site-switchboard/get-site-info' )->execute( array() );
+			$this->fail( 'the call was refused outside the adapter' );
+		} catch ( \RebelCode\SiteSwitchboard\Safety\GuardException $e ) {
+			$this->assertStringContainsString( 'turned off', $e->getMessage() );
+		}
+
+		$other = new \WP_Error( 'site_switchboard_approval_required', 'This change needs approval.', array( 'status' => 403 ) );
+		$this->assertSame( $other, apply_filters( 'mcp_adapter_tool_call_result', $other, array(), 'x', null, null ) );
 	}
 }
 

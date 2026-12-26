@@ -376,7 +376,7 @@ class Test_Profiles extends AbilitiesTestCase {
 		$render->setAccessible( true );
 		$render->invoke( null, null );
 		$html = (string) ob_get_clean();
-		$this->assertMatchesRegularExpression( '/name="approve_published_edits" value="1" checked/', $html, 'a new profile starts with it on' );
+		$this->assertMatchesRegularExpression( '/<input (?=[^>]*name="approve_published_edits")(?=[^>]*\bchecked)[^>]*>/', $html, 'a new profile starts with it on' );
 		$this->assertStringContainsString( 'Edits to published content need approval', $html );
 	}
 
@@ -451,7 +451,7 @@ class Test_Profiles extends AbilitiesTestCase {
 		$this->assertStringContainsString( 'id="site-switchboard-apppass-profile"', $html );
 		$this->assertStringContainsString( 'value="profile:' . $migrated . '"', $html );
 		$this->assertStringContainsString( 'Migrated from Easy MCP AI', $html );
-		$this->assertMatchesRegularExpression( '/<option value="preset:content-editor" selected/', $html, 'Content editor is preselected' );
+		$this->assertMatchesRegularExpression( '/<option (?=[^>]*value="preset:content-editor")(?=[^>]*\bselected)[^>]*>/', $html, 'Content editor is preselected' );
 		$this->assertStringContainsString( 'value="preset:read-only"', $html );
 		$this->assertStringNotContainsString( 'value="profile:' . $other['id'] . '"', $html );
 		$this->assertStringNotContainsString( 'Someone elses', $html );

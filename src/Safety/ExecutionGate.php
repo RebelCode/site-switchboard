@@ -24,11 +24,32 @@ final class ExecutionGate {
 
 	private static string $passed = '';
 
+	private static ?\WP_Error $refusal = null;
+
 	public static function boot(): void {
 		add_filter( 'wp_pre_execute_ability', array( __CLASS__, 'pre_execute' ), 1, 3 );
 		add_action( 'wp_before_execute_ability', array( __CLASS__, 'before_execute' ), 1, 2 );
 		add_action( 'wp_after_execute_ability', array( __CLASS__, 'after_execute' ), 99, 0 );
 		add_filter( 'wp_register_ability_args', array( __CLASS__, 'watch_failures' ), PHP_INT_MAX, 2 );
+		add_filter( 'mcp_adapter_tool_call_result', array( __CLASS__, 'restore_refusal' ), 1 );
+	}
+
+	/**
+	 * From 0.7.4 the adapter replaces the text of anything thrown during a call,
+	 * which would hide from the client why `before_execute()` refused it.
+	 *
+	 * @param mixed $result
+	 * @return mixed
+	 */
+	public static function restore_refusal( $result ) {
+		$refusal       = self::$refusal;
+		self::$refusal = null;
+		if ( null === $refusal || ! is_wp_error( $result ) ) {
+			return $result;
+		}
+		$data   = $result->get_error_data();
+		$hidden = is_array( $data ) && GuardException::class === ( $data['error_type'] ?? '' ) ? (string) ( $data['exception_message'] ?? '' ) : '';
+		return $refusal->get_error_message() === $hidden ? $refusal : $result;
 	}
 
 	/**
@@ -89,7 +110,8 @@ final class ExecutionGate {
 		$error = self::check( (string) $name, $input );
 		if ( null !== $error ) {
 			Guard::end_call();
-			$data = $error->get_error_data();
+			self::$refusal = $error;
+			$data          = $error->get_error_data();
 			throw new GuardException( substr( $error->get_error_code(), strlen( 'site_switchboard_' ) ), $error->get_error_message(), isset( $data['approval_id'] ) ? (int) $data['approval_id'] : null ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- reported to the MCP client as a JSON error, never printed as HTML.
 		}
 	}

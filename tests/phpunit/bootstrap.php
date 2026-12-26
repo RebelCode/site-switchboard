@@ -53,6 +53,8 @@ require $site_switchboard_tests_dir . '/includes/bootstrap.php';
 
 if ( class_exists( 'WC_Install' ) ) {
 	WC_Install::install();
+	// WP_Roles::add_cap() leaves the role objects as they were, so read them again with WooCommerce's capabilities.
+	wp_roles()->for_site();
 	if ( getenv( 'SITE_SWITCHBOARD_WC_STORAGE' ) && 'posts' !== getenv( 'SITE_SWITCHBOARD_WC_STORAGE' ) && function_exists( 'wc_get_container' ) ) {
 		wc_get_container()->get( \Automattic\WooCommerce\Internal\DataStores\Orders\DataSynchronizer::class )->create_database_tables();
 	}
