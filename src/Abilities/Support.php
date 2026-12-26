@@ -11,6 +11,9 @@ final class Support {
 	/** @var array<string,callable> */
 	private static array $permissions = array();
 
+	/** @var array<string,callable> Listing checks supplied for tools registered elsewhere. */
+	private static array $listing = array();
+
 	/** @var array<string,true> Abilities this plugin registered itself. */
 	private static array $owned = array();
 
@@ -19,7 +22,27 @@ final class Support {
 	 * input is given. Used to keep tools the connection can't run out of its list.
 	 */
 	public static function listable( string $ability ): bool {
-		return ! isset( self::$permissions[ $ability ] ) || true === call_user_func( self::$permissions[ $ability ], null );
+		$check = self::$permissions[ $ability ] ?? self::$listing[ $ability ] ?? null;
+		if ( null === $check ) {
+			return true;
+		}
+		try {
+			return true === call_user_func( $check, null );
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+	}
+
+	/**
+	 * Supplies the check that decides whether a tool registered elsewhere is
+	 * listed for a connection with a role ceiling. It receives null, as this
+	 * plugin's own permission callbacks do, and anything but true leaves the
+	 * tool out. A tool left out is also refused when called, so return true
+	 * unless no input would be allowed. It can't replace the check of a tool
+	 * this plugin registered itself.
+	 */
+	public static function list_permission( string $ability, callable $permission ): void {
+		self::$listing[ $ability ] = $permission;
 	}
 
 	public static function is_registered( string $ability ): bool {
