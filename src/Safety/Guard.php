@@ -32,6 +32,25 @@ final class Guard {
 	private static array $reserved = array();
 
 	/**
+	 * Calls under way, one run inside another: where each one's reservations
+	 * start, and whether the call around it had been counted.
+	 *
+	 * @var array<int,array{ability:string,from:int,counted:bool}>
+	 */
+	private static array $calls = array();
+
+	/**
+	 * A call is about to be checked. end_call() with the same name ends it.
+	 */
+	public static function begin_call( string $ability ): void {
+		self::$calls[] = array(
+			'ability' => $ability,
+			'from'    => count( self::$reserved ),
+			'counted' => self::$call_counted,
+		);
+	}
+
+	/**
 	 * Count one tool call of any kind toward the per-minute limit. Guard::check()
 	 * skips its own count for a call already counted here.
 	 *
@@ -51,11 +70,22 @@ final class Guard {
 
 	/**
 	 * The call is over. Allowance it reserved but never used, because it
-	 * recorded no change, goes back, so limits count changes as before.
+	 * recorded no change, goes back, so limits count changes as before. What
+	 * a call around it reserved stays. Without a name begun, everything ends.
 	 */
-	public static function end_call(): void {
-		self::$call_counted = false;
-		self::release_writes();
+	public static function end_call( string $ability = '' ): void {
+		$from    = 0;
+		$counted = false;
+		for ( $i = count( self::$calls ) - 1; $i >= 0; $i-- ) {
+			if ( self::$calls[ $i ]['ability'] === $ability ) {
+				$from        = self::$calls[ $i ]['from'];
+				$counted     = $i > 0 && self::$calls[ $i ]['counted'];
+				self::$calls = array_slice( self::$calls, 0, $i );
+				break;
+			}
+		}
+		self::$call_counted = $counted;
+		self::release_writes( $from );
 	}
 
 	/**

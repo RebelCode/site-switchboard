@@ -143,18 +143,18 @@ final class ExecutionGate {
 			return $args;
 		}
 		$callback                 = $args['execute_callback'];
-		$args['execute_callback'] = static function ( ...$call ) use ( $callback ) {
+		$args['execute_callback'] = static function ( ...$call ) use ( $callback, $name ) {
 			++self::$running;
 			try {
 				$result = $callback( ...$call );
 			} catch ( \Throwable $e ) {
-				Guard::release_writes();
+				Guard::end_call( (string) $name );
 				throw $e;
 			} finally {
 				--self::$running;
 			}
 			if ( is_wp_error( $result ) ) {
-				Guard::release_writes();
+				Guard::end_call( (string) $name );
 			}
 			return $result;
 		};
@@ -174,7 +174,7 @@ final class ExecutionGate {
 		}
 		$error = self::check( (string) $name, $input );
 		if ( null !== $error ) {
-			Guard::end_call();
+			Guard::end_call( (string) $name );
 			self::$passed = '';
 			return $error;
 		}
@@ -199,7 +199,7 @@ final class ExecutionGate {
 		}
 		$error = self::check( (string) $name, $input );
 		if ( null !== $error ) {
-			Guard::end_call();
+			Guard::end_call( (string) $name );
 			self::$refusal = $error;
 			$data          = $error->get_error_data();
 			throw new GuardException( substr( $error->get_error_code(), strlen( 'site_switchboard_' ) ), $error->get_error_message(), isset( $data['approval_id'] ) ? (int) $data['approval_id'] : null ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- reported to the MCP client as a JSON error, never printed as HTML.
@@ -214,7 +214,7 @@ final class ExecutionGate {
 			self::$inner_running = '';
 			return;
 		}
-		Guard::end_call();
+		Guard::end_call( (string) $name );
 		self::$passed = '';
 	}
 
@@ -227,6 +227,7 @@ final class ExecutionGate {
 		}
 
 		$args = is_array( $input ) ? $input : array();
+		Guard::begin_call( $ability );
 		try {
 			Guard::count_call( $ability );
 		} catch ( GuardException $e ) {
