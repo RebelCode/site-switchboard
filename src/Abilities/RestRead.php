@@ -293,21 +293,24 @@ final class RestRead {
 	/**
 	 * Withholds what get-post-meta withholds by name, in the meta, acf and
 	 * meta_data parts of a response: such a field is left out, and such a key
-	 * inside another field keeps its place with its value replaced.
+	 * inside another field keeps its place with its value replaced. Keys that
+	 * are internal to WordPress or a plugin are left out of meta_data too.
 	 *
 	 * @param mixed $data
+	 * @param bool  $posts Whether the items of this response are posts, such as products or coupons.
 	 * @return mixed
 	 */
-	private static function strip_secret_fields( $data ) {
+	private static function strip_secret_fields( $data, bool $posts = false ) {
 		if ( $data instanceof \stdClass ) {
-			return (object) self::strip_secret_fields( (array) $data );
+			return (object) self::strip_secret_fields( (array) $data, $posts );
 		}
 		if ( ! is_array( $data ) ) {
 			return $data;
 		}
 		foreach ( $data as $key => $value ) {
 			if ( 'meta_data' === $key && is_array( $value ) ) {
-				$data[ $key ] = self::named_entries( $value );
+				$post         = $posts && isset( $data['id'] ) ? get_post( (int) $data['id'] ) : null;
+				$data[ $key ] = self::named_entries( $value, $post );
 			} elseif ( ( 'meta' === $key || 'acf' === $key ) && ( is_array( $value ) || $value instanceof \stdClass ) ) {
 				$fields = (array) $value;
 				foreach ( $fields as $name => $field ) {
@@ -319,28 +322,43 @@ final class RestRead {
 				}
 				$data[ $key ] = is_array( $value ) ? $fields : (object) $fields;
 			} else {
-				$data[ $key ] = self::strip_secret_fields( $value );
+				$data[ $key ] = self::strip_secret_fields( $value, $posts );
 			}
 		}
 		return $data;
 	}
 
 	/**
-	 * WooCommerce lists custom fields as key and value entries.
+	 * WooCommerce lists custom fields as key and value entries, some with a
+	 * display_key and display_value that say the same again. The keys are held
+	 * to what get-post-meta allows.
 	 *
 	 * @param array<int|string,mixed> $entries
+	 * @param \WP_Post|null           $post    The post they belong to, when they belong to one.
 	 * @return array<int,array<string,mixed>>
 	 */
-	private static function named_entries( array $entries ): array {
+	private static function named_entries( array $entries, ?\WP_Post $post ): array {
 		$out = array();
 		foreach ( $entries as $entry ) {
 			$entry = $entry instanceof \JsonSerializable ? $entry->jsonSerialize() : (array) $entry;
-			if ( isset( $entry['key'] ) && ! PostMeta::looks_secret( (string) $entry['key'] ) ) {
-				if ( isset( $entry['value'] ) ) {
-					$entry['value'] = PostMeta::withhold_secrets( $entry['value'], (string) $entry['key'] );
-				}
-				$out[] = $entry;
+			if ( ! isset( $entry['key'] ) ) {
+				continue;
 			}
+			$key    = (string) $entry['key'];
+			$label  = is_string( $entry['display_key'] ?? null ) ? str_replace( ' ', '_', $entry['display_key'] ) : '';
+			$closed = $post ? null !== PostMeta::key_problem( $key, $post ) : is_protected_meta( $key, 'post' );
+			if ( $closed || PostMeta::looks_secret( $key ) || PostMeta::looks_secret( $label ) ) {
+				continue;
+			}
+			$hidden = PostMeta::holds_secrets( $entry['value'] ?? null, $key );
+			foreach ( array_diff( array_keys( $entry ), array( 'id', 'key' ) ) as $part ) {
+				$entry[ $part ] = PostMeta::withhold_secrets( $entry[ $part ], $key );
+			}
+			// Text made from the value can spell out what was withheld from it.
+			if ( $hidden && is_string( $entry['display_value'] ?? null ) ) {
+				$entry['display_value'] = PostMeta::WITHHELD;
+			}
+			$out[] = $entry;
 		}
 		return $out;
 	}
@@ -375,7 +393,8 @@ final class RestRead {
 		}
 		$status  = $response->get_status();
 		$users   = 1 === preg_match( '#^/wp/v2/users(?:/|$)#i', $route );
-		$body    = self::strip_secret_fields( self::strip_links( rest_get_server()->response_to_data( $response, false ) ) );
+		$posts   = 1 === preg_match( '#^/wc(?:-analytics)?/(?:v\d+/)?(?:products|coupons)(?:/|$)#i', $route );
+		$body    = self::strip_secret_fields( self::strip_links( rest_get_server()->response_to_data( $response, false ) ), $posts );
 		$data    = Redact::personal( $body, $users ? array( 'name' ) : array(), false, $users ? array( 'slug', 'link', 'nickname' ) : array() );
 		$encoded = (string) wp_json_encode( $data );
 

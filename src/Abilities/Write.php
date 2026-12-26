@@ -377,10 +377,13 @@ final class Write {
 	}
 
 	/**
+	 * Equal for two list items that are the same. 5 and "5" are, and a string
+	 * is never the same as an array or object, whatever it spells.
+	 *
 	 * @param mixed $item
 	 */
 	public static function item_key( $item ): string {
-		return is_scalar( $item ) ? (string) $item : self::exact( $item );
+		return is_scalar( $item ) ? '=' . $item : '{' . self::exact( $item );
 	}
 
 	/**

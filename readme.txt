@@ -124,6 +124,7 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 * Arguments that can't be stored exactly are refused.
 * The Approvals screen says when part of a request is hidden, and can show it.
 * Secret-named custom fields are withheld from post lists, single posts, field reads, search and REST reads, at any depth.
+* REST reads show the same internal custom fields that field reads do.
 * Tools from add-ons can show a preview and set their own permission for listing.
 
 = 0.4.6 =

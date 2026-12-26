@@ -24,6 +24,13 @@ class Test_Nested_Secrets extends AbilitiesTestCase {
 		'url' => 'visible',
 	);
 
+	public function set_up(): void {
+		parent::set_up();
+		// The bundled adapter reports itself as deprecated the first time it starts.
+		remove_action( 'deprecated_function_run', array( $this, 'deprecated_function_run' ) );
+		add_filter( 'pre_wp_mail', '__return_true' );
+	}
+
 	private function seeded(): int {
 		$id = self::factory()->post->create( array( 'post_status' => 'draft' ) );
 		add_post_meta( $id, 'mailer', self::MAILER );
@@ -94,6 +101,102 @@ class Test_Nested_Secrets extends AbilitiesTestCase {
 			$out = $this->assertOk( $this->run_ability( 'rest-read', array( 'route' => '/wp/v2/posts/' . $id ) ) );
 			$this->assert_withheld( $out['data'] );
 			$this->assertSame( PostMeta::WITHHELD, ( (array) $out['data']['box']['meta_data'][0]['value'] )['key'] );
+		} finally {
+			unset( $GLOBALS['wp_rest_additional_fields']['post']['box'] );
+		}
+	}
+
+	public function test_rest_read_leaves_internal_keys_out_of_woocommerce_meta_data(): void {
+		if ( ! class_exists( 'WooCommerce' ) ) {
+			$this->markTestSkipped( 'WooCommerce is not installed.' );
+		}
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'Lamp' );
+		$product->set_status( 'publish' );
+		$product->update_meta_data( '_internal_note', 'hidden-internal' );
+		$product->update_meta_data( '_shown_note', 'visible-allowed' );
+		$product->update_meta_data( 'note', 'visible-plain' );
+		$product->save();
+		$order = wc_create_order();
+		$order->update_meta_data( '_internal_note', 'hidden-internal' );
+		$order->update_meta_data( 'note', 'visible-plain' );
+		$order->save();
+		$allow = static function ( array $keys ): array {
+			return array_merge( $keys, array( '_shown_note' ) );
+		};
+		add_filter( 'site_switchboard_post_meta_allowed_keys', $allow );
+		add_filter( 'site_switchboard_rest_read_route_allowed', '__return_true' );
+		$this->fresh_rest_server();
+		foreach ( array( '/wc/v3/products', '/wc/v3/products/' . $product->get_id(), '/wc/v3/orders/' . $order->get_id() ) as $route ) {
+			$out  = $this->assertOk( $this->run_ability( 'rest-read', array( 'route' => $route ) ) );
+			$json = (string) wp_json_encode( $out['data'] );
+			$this->assertSame( 200, $out['status'], $route );
+			$this->assertStringContainsString( 'visible-plain', $json, $route );
+			$this->assertStringNotContainsString( 'hidden-internal', $json, $route );
+			$this->assertStringNotContainsString( '_internal_note', $json, $route );
+			$this->assertSame( false === strpos( $route, 'orders' ), false !== strpos( $json, 'visible-allowed' ), $route );
+		}
+	}
+
+	public function test_json_text_of_a_stored_row_never_matches_it(): void {
+		$right = (string) wp_json_encode( self::ROWS[0] );
+		$wrong = str_replace( 'hush-row', 'guess', $right );
+		foreach ( array( $right, $wrong ) as $guess ) {
+			foreach ( array( 'add', 'remove', 'set' ) as $op ) {
+				$id     = $this->seeded();
+				$result = $this->run_ability(
+					'update-post-meta',
+					array(
+						'post_id'         => $id,
+						'meta_changes'    => array( 'rows' => array( $op => array( $guess ) ) ),
+						'confirm_replace' => true,
+					)
+				);
+				$rows = 'add' === $op ? array_merge( self::ROWS, array( $guess ) ) : self::ROWS;
+				$this->assertSame( $rows, get_post_meta( $id, 'rows', true ), $op );
+				// set is refused whatever it holds; add and remove answer alike for a right and a wrong guess.
+				$this->assertSame( 'set' === $op, is_wp_error( $result ), $op );
+			}
+		}
+	}
+
+	public function test_rest_read_withholds_every_part_of_a_meta_data_entry(): void {
+		$id = self::factory()->post->create();
+		$this->fresh_rest_server();
+		register_rest_field(
+			'post',
+			'box',
+			array(
+				'get_callback' => static function () {
+					return array(
+						'meta_data' => array(
+							array(
+								'key'           => 'api',
+								'value'         => array( 'key' => 'hush-value' ),
+								'display_key'   => 'api',
+								'display_value' => 'key: hush-rendered',
+							),
+							array(
+								'key'           => 'mailer',
+								'value'         => 'visible',
+								'display_value' => array( 'smtp_password' => 'hush-display' ),
+							),
+							array(
+								'key'           => 'field_7',
+								'value'         => 'hush-labelled',
+								'display_key'   => 'API Key',
+								'display_value' => 'hush-labelled',
+							),
+						),
+					);
+				},
+			)
+		);
+		try {
+			$out  = $this->assertOk( $this->run_ability( 'rest-read', array( 'route' => '/wp/v2/posts/' . $id ) ) );
+			$json = (string) wp_json_encode( $out['data']['box'] );
+			$this->assertStringNotContainsString( 'hush-', $json );
+			$this->assertStringContainsString( 'visible', $json );
 		} finally {
 			unset( $GLOBALS['wp_rest_additional_fields']['post']['box'] );
 		}
