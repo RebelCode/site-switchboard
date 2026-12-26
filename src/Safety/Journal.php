@@ -218,15 +218,32 @@ final class Journal {
 	 */
 	private static function names_secret( string $name, $item ): bool {
 		$words = self::words( $name );
-		if ( count( $words ) > 5 ) {
+		// More than a few spaced words is a sentence, not a name.
+		if ( count( $words ) > 5 && 1 === preg_match( '/\s/', trim( $name ) ) ) {
 			return false;
 		}
 		$clear = array_diff( self::SECRET_WORDS, array( 'key', 'auth', 'card' ) );
 		if ( array_intersect( array_merge( $words, array( implode( '', $words ) ) ), $clear ) ) {
 			return true;
 		}
+		if ( array_intersect( $words, array( 'card', 'auth' ) ) && self::is_credential_shaped( $item ) ) {
+			return true;
+		}
 		return 1 === preg_match( '/(?:^| )(?:api|secret|private|license|licence|access|client|auth|encryption|signing|webhook|consumer|master) ?key(?: |$)/', implode( ' ', $words ) )
 			|| self::is_secret_shaped( $name, $item );
+	}
+
+	/**
+	 * A card number, or a long token.
+	 *
+	 * @param mixed $item
+	 */
+	private static function is_credential_shaped( $item ): bool {
+		if ( ! is_string( $item ) && ! is_int( $item ) ) {
+			return false;
+		}
+		return 1 === preg_match( '/^\d{12,19}$/', str_replace( array( ' ', '-' ), '', (string) $item ) )
+			|| 1 === preg_match( '#^(?=.*(?:\d|[a-z][A-Z]))[A-Za-z0-9+/=_.~-]{20,}$#', (string) $item );
 	}
 
 	/**

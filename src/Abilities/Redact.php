@@ -43,35 +43,32 @@ final class Redact {
 			'#\b(?:npm_[A-Za-z0-9]{36}|glpat-[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|shp(?:at|ss|ca|pa)_[A-Fa-f0-9]{32})#' => '[redacted]',
 			'#\bsk-(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}#'       => '[redacted]',
 			'#(hooks\.slack\.com/services/)[A-Za-z0-9/_-]{20,}#'                          => '$1[redacted]',
-			'#-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)#s' => '[redacted]',
+			// Only what a key can hold: its encryption headers and lines of base64, so whatever follows it stays readable.
+			'#-----BEGIN [A-Z ]{0,30}PRIVATE KEY(?: BLOCK)?-----'
+				. '(?:(?:\s|\\\\[rn])*+(?:Proc-Type: \d,[A-Z-]{1,32}+|DEK-Info: [A-Z0-9-]{1,32}+,[A-F0-9]{1,64}+)){0,2}+'
+				. '(?:(?:\s|\\\\[rn])*+[A-Za-z0-9+/=]{16,8192}+){0,256}+'
+				. '(?:(?:(?:\s|\\\\[rn])*+[A-Za-z0-9+/=]{1,15}+)?+(?:\s|\\\\[rn])*+-----END [A-Z ]{0,30}PRIVATE KEY(?: BLOCK)?-----)?+#' => '[redacted]',
 			'#\bxox[abprs]-[A-Za-z0-9-]{10,}#'                                           => '[redacted]',
 			'#\b(?:AKIA|ASIA)[A-Z0-9]{12,}#'                                             => '[redacted]',
 			'#\bAIza[A-Za-z0-9_-]{30,}#'                                                 => '[redacted]',
 			'#(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}#'                                    => 'Bearer [redacted]',
-			// Encoded credentials carry digits or mixed case, which "basic understanding" doesn't.
-			'#\b((?i:basic))\s+(?=[A-Za-z0-9+/=]*[0-9+/=]|(?:[A-Za-z]*?[a-z][A-Z]){2})[A-Za-z0-9+/=]{12,}#' => '$1 [redacted]',
+			'#(?i)\b(basic)\s+[A-Za-z0-9+/=]{12,}#'                                      => '$1 [redacted]',
 			'#(?i)(://[^/\s:@]+:)[^@\s/]+@#'                                             => '$1[redacted]@',
 			'#(?i)(\[(["\']?)' . self::SECRET_NAMES . '\2\]\s*=>[ \t]*)(?!Array\s*$|[\w\\\\]+ Object\s*$)[^\r\n]+#m' => '$1[redacted]',
 			'#(?i)(\[(["\'])' . self::SECRET_NAMES . '\2\]\s*=>\s*string\(\d+\)\s*")[^\r\n]*#' => '$1[redacted]"',
 			'#\$[PH]\$[./0-9A-Za-z]{31}#'                                               => '[redacted]',
 			'#(?:\$wp)?\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{53}#'                           => '[redacted]',
 			'#\$argon2(?:id|i|d)\$[^\s"\',]+#'                                           => '[redacted]',
-			'#(?i)\b(token|bearer|basic)(\s*[:=]?\s+)(?!\[redacted\])(?=[^\s"\',;)]*\d|[^\s"\',;)]{20})[^\s"\',;)]{4,}#' => '$1$2[redacted]',
+			'#(?i)\b(token|bearer|basic)(\s*[:=]?\s+)(?!\[redacted\])[^\s"\',;)]{4,}#'   => '$1$2[redacted]',
 			'#(?i)((?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|auth(?:orization)?|access[_-]?key|private[_-]?key|client[_-]?secret|signature|salt|license[_-]?key)["\']?\s*[:=]>?\s*["\']?)[^\s"\',;&)]+#' => '$1[redacted]',
 			'#(?i)([?&](?:key|token|password|secret|api_key|apikey|access_token|auth)=)[^&\s]+#' => '$1[redacted]',
 			'#\b[A-Fa-f0-9]{32,}\b#'                                                     => '[redacted]',
+			'#\b[A-Za-z0-9+_-]{40,}={0,2}#'                                             => '[redacted]',
 		);
 		foreach ( $rules as $pattern => $replacement ) {
 			$text = (string) preg_replace( $pattern, $replacement, $text );
 		}
-		// Any other long unbroken run, except one made of words and short numbers, such as a post slug.
-		return (string) preg_replace_callback(
-			'#\b[A-Za-z0-9+_-]{40,}={0,2}#',
-			static function ( $found ) {
-				return 1 === preg_match( '#^(?:[a-z]{1,20}|\d{1,4})(?:[-_](?:[a-z]{1,20}|\d{1,4})){3,}$#', $found[0] ) ? $found[0] : '[redacted]';
-			},
-			$text
-		);
+		return $text;
 	}
 
 	/**
