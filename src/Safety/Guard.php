@@ -553,9 +553,33 @@ final class Guard {
 	 * @param array<string,mixed> $input
 	 */
 	private static function encode_input( array $input ): ?string {
+		$canonical = self::canonical( $input );
+		$json      = wp_json_encode( $canonical );
 		// wp_json_encode() rewrites invalid UTF-8, which would make different inputs equal.
-		$json = json_encode( self::canonical( $input ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
-		return false === $json ? null : $json;
+		return false !== $json && self::reads_back( $canonical, json_decode( $json, true ) ) ? $json : null;
+	}
+
+	/**
+	 * @param mixed $sent
+	 * @param mixed $read
+	 */
+	private static function reads_back( $sent, $read ): bool {
+		if ( is_object( $sent ) ) {
+			$sent = get_object_vars( $sent );
+		}
+		if ( is_array( $sent ) ) {
+			if ( ! is_array( $read ) || array_keys( $sent ) !== array_keys( $read ) ) {
+				return false;
+			}
+			foreach ( $sent as $key => $value ) {
+				if ( ! self::reads_back( $value, $read[ $key ] ) ) {
+					return false;
+				}
+			}
+			return true;
+		}
+		// JSON writes 10.0 as 10.
+		return is_float( $sent ) && is_int( $read ) ? (float) $read === $sent : $sent === $read;
 	}
 
 	/**

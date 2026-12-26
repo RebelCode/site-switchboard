@@ -81,6 +81,51 @@ class Test_Unstorable_Arguments extends AbilitiesTestCase {
 		$this->assertSame( '', get_post_meta( $post_id, 'score', true ) );
 	}
 
+	public function test_an_overflowing_number_sent_as_text_is_refused_over_rest(): void {
+		$this->require_approval();
+		$product = new \WC_Product_Simple();
+		$product->set_regular_price( '5' );
+		$product->set_status( 'publish' );
+		$product->save();
+		$server  = $this->fresh_rest_server();
+		$session = $this->mcp_session( $server );
+		$call    = function ( array $more ) use ( $server, $session, $product ) {
+			Guard::end_call();
+			return $this->mcp_rpc(
+				$server,
+				'tools/call',
+				array(
+					'name'      => 'site-switchboard-bulk-update-prices',
+					'arguments' => array(
+						'product_ids' => array( $product->get_id() ),
+						'mode'        => 'set',
+						'value'       => '1e999',
+					) + $more,
+				),
+				$session
+			)['data'];
+		};
+		$preview = $call( array() );
+		$token   = $preview['result']['structuredContent']['token'] ?? 'none';
+		$result = wp_json_encode(
+			$call(
+				array(
+					'confirm' => true,
+					'token'   => $token,
+				)
+			)
+		);
+		$this->assertStringContainsString( 'could not be read exactly', (string) $result );
+		$this->assertSame( 0, $this->count_rows( 'approvals' ) );
+		$this->assertSame( '5', wc_get_product( $product->get_id() )->get_regular_price( 'edit' ) );
+	}
+
+	public function test_a_whole_number_sent_as_a_float_is_still_accepted(): void {
+		Guard::end_call();
+		Guard::check( 'site-switchboard/update-post', array( 'n' => 10.0, 'o' => new \stdClass(), 'l' => array( 1.5, null, true ) ), false );
+		$this->assertTrue( true );
+	}
+
 	public function test_stored_requests_without_their_input_cannot_be_claimed(): void {
 		global $wpdb;
 		$wpdb->insert(
