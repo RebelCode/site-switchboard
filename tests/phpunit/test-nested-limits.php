@@ -128,6 +128,17 @@ class Test_Nested_Limits extends AddonTestCase {
 		$this->assertSame( 1, $this->used() );
 	}
 
+	public function test_the_tool_is_not_counted_again_after_an_ability_it_ran(): void {
+		Settings::update( array( 'calls_per_minute' => 2 ) );
+		$this->nested = static function () {
+			wp_get_ability( self::INNER )->execute( array() );
+			// The tool call and the one it ran are the two allowed.
+			Guard::check( self::TOOL, array( 'n' => 2 ), false );
+		};
+
+		$this->call_tool();
+	}
+
 	public function test_a_reservation_that_led_to_no_change_is_still_given_back(): void {
 		$this->register_tool(
 			'site-switchboard/shop-idle',

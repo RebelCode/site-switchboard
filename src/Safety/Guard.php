@@ -42,11 +42,12 @@ final class Guard {
 	/**
 	 * A call is about to be checked. end_call() with the same name ends it.
 	 */
-	public static function begin_call( string $ability ): void {
+	public static function begin_call( string $ability, bool $nested = false ): void {
 		self::$calls[] = array(
 			'ability' => $ability,
 			'from'    => count( self::$reserved ),
-			'counted' => self::$call_counted,
+			// Only a call that is running has a count to come back to.
+			'counted' => $nested && self::$call_counted,
 		);
 	}
 
@@ -79,7 +80,7 @@ final class Guard {
 		for ( $i = count( self::$calls ) - 1; $i >= 0; $i-- ) {
 			if ( self::$calls[ $i ]['ability'] === $ability ) {
 				$from        = self::$calls[ $i ]['from'];
-				$counted     = $i > 0 && self::$calls[ $i ]['counted'];
+				$counted     = self::$calls[ $i ]['counted'];
 				self::$calls = array_slice( self::$calls, 0, $i );
 				break;
 			}

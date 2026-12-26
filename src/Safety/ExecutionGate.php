@@ -227,7 +227,7 @@ final class ExecutionGate {
 		}
 
 		$args = is_array( $input ) ? $input : array();
-		Guard::begin_call( $ability );
+		Guard::begin_call( $ability, self::$running > 0 );
 		try {
 			Guard::count_call( $ability );
 		} catch ( GuardException $e ) {
