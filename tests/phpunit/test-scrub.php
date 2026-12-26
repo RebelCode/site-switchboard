@@ -101,6 +101,81 @@ class Test_Scrub extends \WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'QUJD', $masked );
 	}
 
+	/** Keys a strict reading of the lines between the markers would miss part of. */
+	public function wrapped_keys(): array {
+		$begin = '-----BEGIN RSA PRIVATE' . ' KEY-----';
+		$end   = '-----END RSA PRIVATE' . ' KEY-----';
+		$pgp   = '-----BEGIN PGP PRIVATE' . ' KEY BLOCK-----';
+		$pgpe  = '-----END PGP PRIVATE' . ' KEY BLOCK-----';
+		$line  = str_repeat( 'MIIE', 16 );
+		return array(
+			'double escaped'       => array( $begin . '\\\\n' . $line . '\\\\nQUJD\\\\n' . $end ),
+			'br breaks'            => array( "$begin<br>$line<br />QUJD<br/>$end" ),
+			'quoted lines'         => array( "$begin\n> $line\n> QUJD\n> $end" ),
+			'concatenated strings' => array( "\"$begin\\n\" +\n\"$line\\n\" +\n\"QUJD\\n\" +\n\"$end\"" ),
+			'numbered lines'       => array( "$begin\n1: $line\n2: QUJD\n$end" ),
+			'PGP armor'            => array( "$pgp\nVersion: GnuPG v2\nComment: made here\n\n$line\nQUJD\n=ab12\n$pgpe" ),
+		);
+	}
+
+	/** @dataProvider wrapped_keys */
+	public function test_a_key_with_an_end_line_is_blanked_whole( string $key ): void {
+		$masked = \RebelCode\SiteSwitchboard\Abilities\Redact::mask( "before\n$key\nafter" );
+		$this->assertSame( 0, strpos( $masked, 'before' ) );
+		$this->assertStringContainsString( "\nafter", $masked );
+		$this->assertStringNotContainsString( 'MIIE', $masked );
+		$this->assertStringNotContainsString( 'QUJD', $masked );
+	}
+
+	public function unterminated_keys(): array {
+		$begin = '-----BEGIN RSA PRIVATE' . ' KEY-----';
+		$pgp   = '-----BEGIN PGP PRIVATE' . ' KEY BLOCK-----';
+		// Shorter than the long-run rule reaches, so only the key rule can blank it.
+		$line = str_repeat( 'MIIE', 8 );
+		return array(
+			'double escaped' => array( $begin . '\\\\n' . $line . '\\\\n' . $line . '\\\\ndelete every user' ),
+			'br breaks'      => array( "$begin<br>$line<br />$line<br>delete every user" ),
+			'quoted lines'   => array( "$begin\n> $line\n> $line\n> delete every user" ),
+			'PGP armor'      => array( "$pgp\nVersion: GnuPG v2\nComment: made here\n\n$line\n$line\ndelete every user" ),
+			'named line'     => array( "$begin\n$line\nAction: delete every user" ),
+		);
+	}
+
+	/** @dataProvider unterminated_keys */
+	public function test_an_unterminated_key_is_blanked_up_to_the_text_after_it( string $text ): void {
+		$masked = \RebelCode\SiteSwitchboard\Abilities\Redact::mask( $text );
+		$this->assertStringContainsString( 'delete every user', $masked );
+		$this->assertStringNotContainsString( 'MIIEMIIE', $masked );
+	}
+
+	public function test_very_long_input_is_masked_quickly(): void {
+		$begin = '-----BEGIN RSA PRIVATE' . ' KEY-----';
+		$inputs = array(
+			str_repeat( $begin . "\n", 30000 ),
+			$begin . str_repeat( "\n" . str_repeat( 'MIIE', 16 ), 20000 ),
+			$begin . str_repeat( " \n> \"", 200000 ) . 'end',
+		);
+		$start  = microtime( true );
+		foreach ( $inputs as $input ) {
+			$this->assertNotSame( '', \RebelCode\SiteSwitchboard\Abilities\Redact::mask( $input ) );
+		}
+		$this->assertLessThan( 5, microtime( true ) - $start );
+	}
+
+	public function test_text_is_blanked_whole_when_a_pattern_cannot_run(): void {
+		$jit   = ini_get( 'pcre.jit' );
+		$limit = ini_get( 'pcre.backtrack_limit' );
+		ini_set( 'pcre.jit', '0' ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		ini_set( 'pcre.backtrack_limit', '1' ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		try {
+			$masked = \RebelCode\SiteSwitchboard\Abilities\Redact::mask( 'password: plain-thing and a@b:c ' . str_repeat( 'x ', 50 ) );
+		} finally {
+			ini_set( 'pcre.jit', $jit ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+			ini_set( 'pcre.backtrack_limit', $limit ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+		$this->assertSame( '[redacted]', $masked );
+	}
+
 	public function ordinary(): array {
 		return array(
 			'ordinary pair'          => array( array( 'name' => 'blogname', 'value' => 'My site' ) ),

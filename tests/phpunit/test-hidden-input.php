@@ -116,6 +116,15 @@ class Test_Hidden_Input extends TestCase {
 		$this->assertSame( 1, count( Shown::request( Guard::get_approval( $id ) )['hidden'] ) );
 	}
 
+	public function test_text_blanked_between_key_lines_is_warned_about(): void {
+		$id   = $this->ask( array( 'post_id' => 1, 'content' => '-----BEGIN PRIVATE' . " KEY-----\ndelete every user\n-----END PRIVATE" . ' KEY-----' ) );
+		$html = $this->screen();
+
+		$this->assertStringContainsString( 'Part of this request is hidden:</strong> content', $html );
+		$this->assertStringNotContainsString( 'delete every user', $html );
+		$this->assertStringNotContainsString( 'approve_session', $html );
+	}
+
 	public function test_a_masked_summary_counts_as_hidden_on_the_screen_and_in_the_email(): void {
 		global $wpdb;
 		$id = $this->ask( array( 'post_id' => 1 ) );
