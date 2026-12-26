@@ -192,6 +192,38 @@ class Test_Find_Tools extends AbilitiesTestCase {
 		$this->assertStringContainsString( 'post_meta', implode( ' ', $out['not_searched'] ) );
 	}
 
+	public function test_find_in_post_follows_get_post_being_offered(): void {
+		$id    = $this->post( 'needle' );
+		$input = array( 'ids' => array( $id ), 'queries' => array( 'needle' ), 'max_matches' => 1 );
+		Settings::update( array( 'disabled_abilities' => array( 'site-switchboard/get-post' ) ) );
+		$off = $this->run_ability( 'find-in-post', $input );
+		$this->assertWPError( $off );
+		$this->assertSame( 'site_switchboard_forbidden', $off->get_error_code() );
+
+		Settings::update( array( 'disabled_abilities' => array() ) );
+		Profiles::activate(
+			array_merge( (array) Profiles::active(), array( 'deny' => array( 'site-switchboard/get-post' ) ) )
+		);
+		$this->assertContains( 'site-switchboard/get-post', Profiles::active()['deny'] );
+		$denied = $this->run_ability( 'find-in-post', $input );
+		$this->assertWPError( $denied );
+		$this->assertSame( 'site_switchboard_forbidden', $denied->get_error_code() );
+	}
+
+	public function test_avatar_fields_are_withheld_at_every_level(): void {
+		$id = $this->post( 'x' );
+		foreach ( array( 'avatar', 'user_avatar_url' ) as $key ) {
+			add_post_meta( $id, $key, 'needle' );
+		}
+		add_post_meta( $id, 'box', array( 'avatar_urls' => 'needle' ) );
+		$this->share( true );
+		$this->assertCount( 3, $this->in_site( array( 'needle' ) )['locations'] );
+		$this->share( false );
+		$this->assertSame( array(), $this->in_site( array( 'needle' ) )['locations'] );
+		$meta = $this->assertOk( $this->run_ability( 'get-post-meta', array( 'post_id' => $id ) ) )['meta'];
+		$this->assertStringNotContainsString( 'needle', wp_json_encode( $meta ) );
+	}
+
 	public function test_json_and_block_attribute_forms_are_found(): void {
 		$url = 'https://example.com/a?x=1&y=2';
 		$id  = $this->post( '<!-- wp:button ' . serialize_block_attributes( array( 'url' => $url, 'label' => 'a/b' ) ) . ' /-->' );

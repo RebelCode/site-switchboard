@@ -111,6 +111,17 @@ final class Redact {
 		return $spans;
 	}
 
+	/**
+	 * Whether personal() removes or masks what is filed under this key.
+	 */
+	public static function withholds_key( string $key ): bool {
+		return self::is_avatar_key( $key ) || self::is_contact_meta_key( $key );
+	}
+
+	private static function is_avatar_key( string $key ): bool {
+		return 1 === preg_match( self::AVATAR_KEY, strtolower( ltrim( $key, '_' ) ) );
+	}
+
 	public static function is_contact_meta_key( string $key ): bool {
 		return '' !== self::kind( $key, array(), array() );
 	}
@@ -200,7 +211,7 @@ final class Redact {
 		}
 		if ( is_array( $data ) ) {
 			foreach ( $data as $key => $value ) {
-				if ( is_string( $key ) && 1 === preg_match( self::AVATAR_KEY, strtolower( ltrim( $key, '_' ) ) ) ) {
+				if ( is_string( $key ) && self::is_avatar_key( $key ) ) {
 					unset( $data[ $key ] );
 					continue;
 				}

@@ -4,6 +4,9 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Abilities;
 
+use RebelCode\SiteSwitchboard\Profiles\Profiles;
+use RebelCode\SiteSwitchboard\Settings;
+
 defined( 'ABSPATH' ) || exit;
 
 final class Support {
@@ -32,6 +35,15 @@ final class Support {
 	 */
 	public static function owns( string $ability ): bool {
 		return isset( self::$owned[ $ability ] );
+	}
+
+	/**
+	 * Whether the connection may use a tool: a search must not open what the
+	 * owner turned off for the tool that reads it.
+	 */
+	public static function offered( string $name ): bool {
+		$ability = Registry::PREFIX . $name;
+		return Profiles::allows( $ability ) && ! in_array( $ability, (array) Settings::get( 'disabled_abilities' ), true );
 	}
 
 	/**

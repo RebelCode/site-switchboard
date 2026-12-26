@@ -72,6 +72,9 @@ final class FindInPost {
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function execute( $input = null ) {
+		if ( ! Support::offered( 'get-post' ) ) {
+			return Support::error( 'forbidden', __( 'Reading posts is turned off for this connection.', 'site-switchboard' ), 403 );
+		}
 		$input = Support::arr( $input );
 		$ids   = array_values( array_unique( array_map( 'intval', (array) ( $input['ids'] ?? array() ) ) ) );
 		if ( ! $ids || count( $ids ) > self::MAX_POSTS ) {

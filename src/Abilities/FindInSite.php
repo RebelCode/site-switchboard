@@ -4,9 +4,6 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Abilities;
 
-use RebelCode\SiteSwitchboard\Profiles\Profiles;
-use RebelCode\SiteSwitchboard\Settings;
-
 defined( 'ABSPATH' ) || exit;
 
 final class FindInSite {
@@ -96,24 +93,15 @@ final class FindInSite {
 			'post_meta' => 'get-post-meta',
 			'terms'     => 'list-terms',
 		) as $source => $reader ) {
-			if ( ! self::offered( $reader ) ) {
+			if ( ! Support::offered( $reader ) ) {
 				$off[] = $source;
 			}
 		}
-		if ( $request['revisions'] && ! self::offered( 'list-revisions' ) ) {
+		if ( $request['revisions'] && ! Support::offered( 'list-revisions' ) ) {
 			$request['revisions'] = false;
 		}
 
 		return self::scan( $request, $at, $hash, $off );
-	}
-
-	/**
-	 * Whether the connection may use the tool that reads a source, so search
-	 * doesn't open what the owner turned off.
-	 */
-	private static function offered( string $tool ): bool {
-		$ability = Registry::PREFIX . $tool;
-		return Profiles::allows( $ability ) && ! in_array( $ability, (array) Settings::get( 'disabled_abilities' ), true );
 	}
 
 	/**
@@ -315,7 +303,7 @@ final class FindInSite {
 		if ( null !== PostMeta::key_problem( $key, $owner ) ) {
 			return array();
 		}
-		if ( ! Redact::shares_contact_details() && Redact::is_contact_meta_key( $key ) ) {
+		if ( ! Redact::shares_contact_details() && Redact::withholds_key( $key ) ) {
 			return array();
 		}
 		return self::entry( $where + array( 'meta_key' => $key ), self::strings( $meta->meta_value ), $patterns, $request ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- an output row, not a query.
@@ -363,7 +351,7 @@ final class FindInSite {
 		}
 		$out = array();
 		foreach ( $value as $key => $item ) {
-			if ( is_string( $key ) && ( PostMeta::looks_secret( $key ) || ( ! Redact::shares_contact_details() && ( Redact::is_contact_meta_key( $key ) || false !== stripos( $key, 'avatar' ) ) ) ) ) {
+			if ( is_string( $key ) && ( PostMeta::looks_secret( $key ) || ( ! Redact::shares_contact_details() && Redact::withholds_key( $key ) ) ) ) {
 				continue;
 			}
 			$out = array_merge( $out, self::strings( $item ) );
