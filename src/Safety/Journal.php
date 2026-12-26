@@ -177,15 +177,85 @@ final class Journal {
 			$truncated = true;
 			return '[…]';
 		}
+		$paired = self::paired_secrets( $value );
 		foreach ( $value as $key => $item ) {
-			$value[ $key ] = is_string( $key ) && self::is_secret_key( $key ) && null !== $item && '' !== $item ? '[redacted]' : self::scrub( $item, $truncated, $depth + 1, $max_string );
+			$secret        = isset( $paired[ $key ] ) || ( is_string( $key ) && ( self::is_secret_key( $key ) || self::is_secret_shaped( $key, $item ) ) && null !== $item && '' !== $item );
+			$value[ $key ] = $secret ? '[redacted]' : self::scrub( $item, $truncated, $depth + 1, $max_string );
 		}
 		return $value;
 	}
 
+	/**
+	 * The values to blank in a pair such as {"option":"smtp_password","value":"…"},
+	 * where the secret is named by a sibling rather than by its own key.
+	 *
+	 * @param array<mixed> $pair
+	 * @return array<string,true> Keys of $pair.
+	 */
+	private static function paired_secrets( array $pair ): array {
+		$secrets = array();
+		foreach ( array( 'value', 'option_value', 'meta_value' ) as $key ) {
+			$item = $pair[ $key ] ?? null;
+			// An on/off setting about passwords or tokens holds nothing secret.
+			if ( null === $item || is_bool( $item ) || ( is_scalar( $item ) && in_array( strtolower( (string) $item ), array( '', '0', '1', 'yes', 'no', 'on', 'off', 'true', 'false' ), true ) ) ) {
+				continue;
+			}
+			foreach ( array( 'name', 'key', 'option', 'option_name', 'meta_key', 'setting' ) as $label ) {
+				if ( isset( $pair[ $label ] ) && is_string( $pair[ $label ] ) && self::names_secret( $pair[ $label ], $item ) ) {
+					$secrets[ $key ] = true;
+					break;
+				}
+			}
+		}
+		return $secrets;
+	}
+
+	/**
+	 * Stricter than is_secret_key(): a name given as data is often ordinary
+	 * text, so "key" counts only next to a word that makes it a credential.
+	 *
+	 * @param mixed $item The value the name belongs to.
+	 */
+	private static function names_secret( string $name, $item ): bool {
+		$words = self::words( $name );
+		if ( count( $words ) > 5 ) {
+			return false;
+		}
+		$clear = array_diff( self::SECRET_WORDS, array( 'key', 'auth', 'card' ) );
+		if ( array_intersect( array_merge( $words, array( implode( '', $words ) ) ), $clear ) ) {
+			return true;
+		}
+		return 1 === preg_match( '/(?:^| )(?:api|secret|private|license|licence|access|client|auth|encryption|signing|webhook|consumer|master) ?key(?: |$)/', implode( ' ', $words ) )
+			|| self::is_secret_shaped( $name, $item );
+	}
+
+	/**
+	 * Names too common to blank on their own, which count when the value has
+	 * the shape of a secret: a grouped licence key, or a PIN.
+	 *
+	 * @param mixed $item
+	 */
+	private static function is_secret_shaped( string $name, $item ): bool {
+		if ( ! is_string( $item ) && ! is_int( $item ) ) {
+			return false;
+		}
+		$words = self::words( $name );
+		if ( array_intersect( $words, array( 'license', 'licence' ) ) ) {
+			return 1 === preg_match( '/^(?=.*\d)[A-Za-z0-9]{4,}(?:-[A-Za-z0-9]{4,}){2,}$/', (string) $item );
+		}
+		return in_array( 'pin', $words, true ) && 1 === preg_match( '/^\d{4,8}$/', (string) $item );
+	}
+
+	/**
+	 * @return array<int,string> The lowercase words of a snake_case, camelCase or spaced name.
+	 */
+	private static function words( string $name ): array {
+		$words = preg_split( '/[^a-z0-9]+/', strtolower( (string) preg_replace( '/([a-z0-9])([A-Z])/', '$1_$2', $name ) ), -1, PREG_SPLIT_NO_EMPTY );
+		return is_array( $words ) ? $words : array();
+	}
+
 	private static function is_secret_key( string $key ): bool {
-		$words = preg_split( '/[^a-z0-9]+/', strtolower( (string) preg_replace( '/([a-z0-9])([A-Z])/', '$1_$2', $key ) ), -1, PREG_SPLIT_NO_EMPTY );
-		$words = is_array( $words ) ? $words : array();
+		$words = self::words( $key );
 		return (bool) array_intersect( array_merge( $words, array( implode( '', $words ) ) ), self::SECRET_WORDS );
 	}
 
