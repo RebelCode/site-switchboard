@@ -193,6 +193,26 @@ final class CustomFieldGroups {
 		return $out;
 	}
 
+	/**
+	 * Names of the fields nested in this one, by field key: stored group,
+	 * repeater and flexible content values are filed under the keys.
+	 *
+	 * @param array<string,mixed> $field
+	 * @return array<string,string>
+	 */
+	private static function sub_names( array $field ): array {
+		$subs = (array) ( $field['sub_fields'] ?? array() );
+		foreach ( (array) ( $field['layouts'] ?? array() ) as $layout ) {
+			$subs = array_merge( $subs, (array) ( $layout['sub_fields'] ?? array() ) );
+		}
+		$out = array();
+		foreach ( $subs as $sub ) {
+			$out[ (string) $sub['key'] ] = (string) $sub['name'];
+			$out                        += self::sub_names( $sub );
+		}
+		return $out;
+	}
+
 	private static function can_edit_field( string $selector, string $name ): bool {
 		list( $kind, $id ) = self::split( $selector );
 		if ( 'post' === $kind ) {
@@ -262,6 +282,9 @@ final class CustomFieldGroups {
 					$values[ $name ] = $field['value'] ?? null;
 				}
 			}
+		}
+		foreach ( $values as $name => $value ) {
+			$values[ $name ] = PostMeta::withhold_secrets( $value, (string) $name, self::sub_names( $allowed[ $name ] ) );
 		}
 		return array(
 			'target'  => $selector,
@@ -347,6 +370,13 @@ final class CustomFieldGroups {
 			}
 		}
 
+		foreach ( $values as $name => $value ) {
+			$field = $defined[ $name ];
+			if ( PostMeta::has_marker( $value ) || PostMeta::holds_secrets( get_field( $field['key'], $selector, false ), (string) $name, self::sub_names( $field ) ) ) {
+				return PostMeta::withheld_error( (string) $name );
+			}
+		}
+
 		$deleting = in_array( null, $values, true );
 		foreach ( $changes as $name => $spec ) {
 			if ( array_key_exists( $name, $values ) ) {
@@ -354,6 +384,9 @@ final class CustomFieldGroups {
 				return Support::error( 'bad_list_change', sprintf( __( '"%s" is in both values and field_changes.', 'site-switchboard' ), (string) $name ) );
 			}
 			$now = get_field( $defined[ $name ]['key'], $selector, false );
+			if ( PostMeta::patch_hits_withheld( $now, $spec, (string) $name, self::sub_names( $defined[ $name ] ) ) ) {
+				return PostMeta::withheld_error( (string) $name );
+			}
 			$new = Write::list_patch( is_array( $now ) ? $now : ( null === $now || '' === $now || false === $now ? array() : array( $now ) ), $spec, ! empty( $input['confirm_replace'] ), (string) $name );
 			if ( is_wp_error( $new ) ) {
 				return $new;

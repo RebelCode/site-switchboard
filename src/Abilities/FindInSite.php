@@ -411,7 +411,7 @@ final class FindInSite {
 		if ( ! Redact::shares_contact_details() && Redact::withholds_key( $key ) ) {
 			return array();
 		}
-		return self::entry( $where + array( 'meta_key' => $key ), self::strings( maybe_unserialize( $meta->meta_value ) ), $patterns, $request ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- an output row, not a query.
+		return self::entry( $where + array( 'meta_key' => $key ), self::strings( maybe_unserialize( $meta->meta_value ), $key ), $patterns, $request ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- an output row, not a query.
 	}
 
 	/**
@@ -447,7 +447,7 @@ final class FindInSite {
 	 * @param mixed $value
 	 * @return array<int,string>
 	 */
-	private static function strings( $value ): array {
+	private static function strings( $value, string $name = '' ): array {
 		if ( is_object( $value ) ) {
 			$value = get_object_vars( $value );
 		}
@@ -456,10 +456,10 @@ final class FindInSite {
 		}
 		$out = array();
 		foreach ( $value as $key => $item ) {
-			if ( is_string( $key ) && ( PostMeta::looks_secret( $key ) || ( ! Redact::shares_contact_details() && Redact::withholds_key( $key ) ) ) ) {
+			if ( is_string( $key ) && ( PostMeta::secret_under( $name, $key ) || ( ! Redact::shares_contact_details() && Redact::withholds_key( $key ) ) ) ) {
 				continue;
 			}
-			$out = array_merge( $out, self::strings( $item ) );
+			$out = array_merge( $out, self::strings( $item, is_int( $key ) ? $name : $key ) );
 		}
 		return $out;
 	}

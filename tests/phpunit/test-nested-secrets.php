@@ -1,0 +1,203 @@
+<?php
+
+namespace RebelCode\SiteSwitchboard\Tests;
+
+use RebelCode\SiteSwitchboard\Abilities\PostMeta;
+
+class Test_Nested_Secrets extends AbilitiesTestCase {
+
+	private const MAILER = array(
+		'host'          => 'visible.example.com',
+		'smtp_password' => 'hush-mailer',
+	);
+
+	private const ROWS = array(
+		array(
+			'name'  => 'first',
+			'login' => array( 'password' => 'hush-row' ),
+		),
+		array( 'name' => 'second' ),
+	);
+
+	private const API = array(
+		'key' => 'hush-api',
+		'url' => 'visible',
+	);
+
+	private function seeded(): int {
+		$id = self::factory()->post->create( array( 'post_status' => 'draft' ) );
+		add_post_meta( $id, 'mailer', self::MAILER );
+		add_post_meta( $id, 'rows', self::ROWS );
+		add_post_meta( $id, 'api', (object) self::API );
+		add_post_meta( $id, 'api_0_key', 'hush-flat' );
+		add_post_meta( $id, 'note_line', 'visible' );
+		return $id;
+	}
+
+	private function assert_withheld( $data, string $where = '' ): void {
+		$json = (string) wp_json_encode( $data );
+		$this->assertStringNotContainsString( 'hush-', $json, $where );
+		$this->assertStringContainsString( PostMeta::WITHHELD, $json, $where );
+		foreach ( array( 'visible.example.com', 'smtp_password', 'second' ) as $shape ) {
+			$this->assertStringContainsString( $shape, $json, $where );
+		}
+	}
+
+	private function assert_refused( int $id, array $input, string $ability = 'update-post-meta' ): void {
+		$before  = get_post_meta( $id );
+		$changes = $this->count_rows( 'changes' );
+		$result  = $this->run_ability( $ability, array( 'post_id' => $id ) + $input );
+		$this->assertWPError( $result, (string) wp_json_encode( $input ) );
+		$this->assertSame( 'site_switchboard_withheld_value', $result->get_error_code(), (string) wp_json_encode( $input ) );
+		$this->assertStringContainsString( 'Nothing was changed', $result->get_error_message() );
+		$this->assertEquals( $before, get_post_meta( $id ) );
+		$this->assertSame( $changes, $this->count_rows( 'changes' ) );
+	}
+
+	public function test_post_reads_withhold_nested_secret_names(): void {
+		$id = $this->seeded();
+
+		$meta = $this->assertOk( $this->run_ability( 'get-post-meta', array( 'post_id' => $id ) ) );
+		$one  = $this->assertOk( $this->run_ability( 'get-post', array( 'post_id' => $id, 'fields' => array( 'meta' ) ) ) );
+		$list = $this->assertOk( $this->run_ability( 'list-posts', array( 'status' => 'draft', 'fields' => array( 'id', 'meta' ) ) ) );
+
+		$this->assert_withheld( $meta, 'get-post-meta' );
+		$this->assert_withheld( $one, 'get-post' );
+		$this->assert_withheld( $list, 'list-posts' );
+	}
+
+	public function test_rest_read_withholds_nested_secret_names(): void {
+		$id = self::factory()->post->create();
+		$this->fresh_rest_server();
+		register_rest_field(
+			'post',
+			'box',
+			array(
+				'get_callback' => static function () {
+					return array(
+						'acf'       => array(
+							'mailer' => self::MAILER,
+							'rows'   => self::ROWS,
+							'api'    => (object) self::API,
+						),
+						'meta_data' => array(
+							array(
+								'key'   => 'api',
+								'value' => self::API,
+							),
+						),
+					);
+				},
+			)
+		);
+		try {
+			$out = $this->assertOk( $this->run_ability( 'rest-read', array( 'route' => '/wp/v2/posts/' . $id ) ) );
+			$this->assert_withheld( $out['data'] );
+			$this->assertSame( PostMeta::WITHHELD, ( (array) $out['data']['box']['meta_data'][0]['value'] )['key'] );
+		} finally {
+			unset( $GLOBALS['wp_rest_additional_fields']['post']['box'] );
+		}
+	}
+
+	public function test_find_in_site_leaves_out_joined_names(): void {
+		$this->seeded();
+		foreach ( array( 'hush-api', 'hush-flat', 'hush-row', 'hush-mailer' ) as $needle ) {
+			$out = $this->assertOk( $this->run_ability( 'find-in-site', array( 'queries' => array( $needle ) ) ) );
+			$this->assertSame( array(), $out['locations'], $needle );
+		}
+		$out = $this->assertOk( $this->run_ability( 'find-in-site', array( 'queries' => array( 'visible' ) ) ) );
+		$this->assertNotEmpty( $out['locations'] );
+	}
+
+	public function test_writes_over_a_withheld_part_are_refused(): void {
+		$id = $this->seeded();
+		foreach (
+			array(
+				array( 'meta' => array( 'mailer' => array( 'host' => 'new' ) ) ),
+				array( 'meta' => array( 'mailer' => array( 'host' => 'new', 'smtp_password' => PostMeta::WITHHELD ) ) ),
+				array( 'meta' => array( 'mailer' => null ) ),
+				array( 'meta' => array( 'mailer' => 'text' ) ),
+				array( 'meta' => array( 'api' => array( 'url' => 'new' ) ) ),
+				array( 'meta' => array( 'note_line' => 'x ' . PostMeta::WITHHELD ) ),
+				array( 'meta_changes' => array( 'mailer' => array( 'add' => array( 'x' ) ) ) ),
+				array( 'meta_changes' => array( 'rows' => array( 'set' => array( array( 'name' => 'second' ) ) ) ), 'confirm_replace' => true ),
+				array( 'meta_changes' => array( 'rows' => array( 'add' => array( self::ROWS[0] ) ) ) ),
+				array( 'meta_changes' => array( 'rows' => array( 'remove' => array( self::ROWS[0] ) ) ) ),
+				array( 'meta_changes' => array( 'rows' => array( 'add' => array( array( 'name' => PostMeta::WITHHELD ) ) ) ) ),
+			) as $input
+		) {
+			$this->assert_refused( $id, $input );
+		}
+		$this->assert_refused( $id, array( 'meta' => array( 'mailer' => array( 'host' => 'new' ) ) ), 'update-post' );
+		$this->assert_refused( $id, array( 'meta_changes' => array( 'rows' => array( 'set' => array() ) ), 'confirm_replace' => true ), 'update-post' );
+	}
+
+	public function test_a_list_change_that_leaves_the_withheld_part_alone_works(): void {
+		$id = $this->seeded();
+		$this->assertOk( $this->run_ability( 'update-post-meta', array( 'post_id' => $id, 'meta_changes' => array( 'rows' => array( 'add' => array( array( 'name' => 'third' ) ), 'remove' => array( self::ROWS[1] ) ) ) ) ) );
+		$this->assertSame( array( self::ROWS[0], array( 'name' => 'third' ) ), get_post_meta( $id, 'rows', true ) );
+	}
+
+	public function test_create_post_does_not_store_the_marker(): void {
+		$before = wp_count_posts()->draft;
+		$result = $this->run_ability( 'create-post', array( 'title' => 'Copy', 'meta' => array( 'mailer' => array( 'smtp_password' => PostMeta::WITHHELD ) ) ) );
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_withheld_value', $result->get_error_code() );
+		wp_cache_delete( _count_posts_cache_key(), 'counts' );
+		$this->assertEquals( $before, wp_count_posts()->draft );
+	}
+
+	public function test_acf_group_values_are_withheld_and_kept(): void {
+		$sub = static function ( string $name, string $type = 'text', array $more = array() ) {
+			return array(
+				'key'   => 'field_nested_' . $name,
+				'label' => $name,
+				'name'  => $name,
+				'type'  => $type,
+			) + $more;
+		};
+		acf_add_local_field_group(
+			array(
+				'key'      => 'group_nested_secrets',
+				'title'    => 'Nested',
+				'fields'   => array(
+					$sub( 'mailer', 'group', array( 'sub_fields' => array( $sub( 'host' ), $sub( 'smtp_password' ) ) ) ),
+					$sub( 'api', 'group', array( 'sub_fields' => array( $sub( 'key' ) ) ) ),
+				),
+				'location' => array( array( array( 'param' => 'post_type', 'operator' => '==', 'value' => 'post' ) ) ),
+			)
+		);
+		try {
+			$id = self::factory()->post->create( array( 'post_status' => 'draft' ) );
+			update_field(
+				'field_nested_mailer',
+				array(
+					'field_nested_host'          => 'visible.example.com',
+					'field_nested_smtp_password' => 'hush-acf',
+				),
+				$id
+			);
+			update_field( 'field_nested_api', array( 'field_nested_key' => 'hush-acf-api' ), $id );
+
+			foreach ( array( false, true ) as $format ) {
+				$out  = $this->assertOk( $this->run_ability( 'get-acf-fields', array( 'post_id' => $id, 'format' => $format ) ) );
+				$json = (string) wp_json_encode( $out );
+				$this->assertStringNotContainsString( 'hush-', $json );
+				$this->assertStringContainsString( 'visible.example.com', $json );
+				$this->assertSame( 2, substr_count( $json, PostMeta::WITHHELD ) );
+			}
+			$this->assert_refused( $id, array( 'values' => array( 'mailer' => array( 'host' => 'new' ) ) ), 'update-acf-fields' );
+			$this->assert_refused( $id, array( 'values' => array( 'mailer' => null ) ), 'update-acf-fields' );
+			$this->assert_refused( $id, array( 'values' => array( 'api' => array( 'key' => PostMeta::WITHHELD ) ) ), 'update-acf-fields' );
+			$this->assert_refused( $id, array( 'field_changes' => array( 'mailer' => array( 'add' => array( 'x' ) ) ) ), 'update-acf-fields' );
+		} finally {
+			acf_remove_local_field_group( 'group_nested_secrets' );
+		}
+	}
+
+	public function test_repeater_rows_under_field_keys_are_withheld(): void {
+		$rows = array( array( 'field_a' => 'hush-row', 'field_b' => 'visible' ) );
+		$out  = PostMeta::withhold_secrets( $rows, 'api', array( 'field_a' => 'key', 'field_b' => 'url' ) );
+		$this->assertSame( array( array( 'field_a' => PostMeta::WITHHELD, 'field_b' => 'visible' ) ), $out );
+	}
+}

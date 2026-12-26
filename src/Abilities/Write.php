@@ -477,6 +477,9 @@ final class Write {
 			if ( $error ) {
 				return $error;
 			}
+			if ( PostMeta::has_marker( $value ) || PostMeta::holds_secrets( get_post_meta( $post->ID, $key, false ), $key ) ) {
+				return PostMeta::withheld_error( $key );
+			}
 			if ( null === $value ) {
 				$plan['delete'][] = $key;
 				continue;
@@ -514,7 +517,10 @@ final class Write {
 				/* translators: %s: meta key */
 				return Support::error( 'bad_meta_type', sprintf( __( '"%s" takes a single value. Only fields registered as an array or object, or that already hold a list, take a list.', 'site-switchboard' ), $key ) );
 			}
-			$now  = get_post_meta( $post->ID, $key, true );
+			$now = get_post_meta( $post->ID, $key, true );
+			if ( PostMeta::patch_hits_withheld( $now, $spec, $key ) ) {
+				return PostMeta::withheld_error( $key );
+			}
 			$list = is_array( $now ) ? $now : ( '' === $now || null === $now ? array() : array( $now ) );
 			$new  = self::list_patch( $list, $spec, $confirm, $key );
 			if ( is_wp_error( $new ) ) {

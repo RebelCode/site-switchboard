@@ -332,7 +332,8 @@ final class Posts {
 		$out = array();
 		foreach ( (array) get_post_meta( $post_id ) as $key => $values ) {
 			if ( ! is_protected_meta( $key, 'post' ) && ! PostMeta::looks_secret( (string) $key ) ) {
-				$out[ $key ] = count( $values ) > 1 ? array_map( 'maybe_unserialize', $values ) : maybe_unserialize( $values[0] );
+				$value       = count( $values ) > 1 ? array_map( 'maybe_unserialize', $values ) : maybe_unserialize( $values[0] );
+				$out[ $key ] = PostMeta::withhold_secrets( $value, (string) $key );
 			}
 		}
 		return $out;

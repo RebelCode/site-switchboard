@@ -291,9 +291,9 @@ final class RestRead {
 	}
 
 	/**
-	 * Leaves out the custom fields get-post-meta withholds for their name, in
-	 * the meta, acf and meta_data parts of a response. As there, what a field
-	 * with an ordinary name holds is returned whole.
+	 * Withholds what get-post-meta withholds by name, in the meta, acf and
+	 * meta_data parts of a response: such a field is left out, and such a key
+	 * inside another field keeps its place with its value replaced.
 	 *
 	 * @param mixed $data
 	 * @return mixed
@@ -310,9 +310,11 @@ final class RestRead {
 				$data[ $key ] = self::named_entries( $value );
 			} elseif ( ( 'meta' === $key || 'acf' === $key ) && ( is_array( $value ) || $value instanceof \stdClass ) ) {
 				$fields = (array) $value;
-				foreach ( array_keys( $fields ) as $name ) {
+				foreach ( $fields as $name => $field ) {
 					if ( PostMeta::looks_secret( (string) $name ) ) {
 						unset( $fields[ $name ] );
+					} else {
+						$fields[ $name ] = PostMeta::withhold_secrets( $field, (string) $name );
 					}
 				}
 				$data[ $key ] = is_array( $value ) ? $fields : (object) $fields;
@@ -334,6 +336,9 @@ final class RestRead {
 		foreach ( $entries as $entry ) {
 			$entry = $entry instanceof \JsonSerializable ? $entry->jsonSerialize() : (array) $entry;
 			if ( isset( $entry['key'] ) && ! PostMeta::looks_secret( (string) $entry['key'] ) ) {
+				if ( isset( $entry['value'] ) ) {
+					$entry['value'] = PostMeta::withhold_secrets( $entry['value'], (string) $entry['key'] );
+				}
 				$out[] = $entry;
 			}
 		}
