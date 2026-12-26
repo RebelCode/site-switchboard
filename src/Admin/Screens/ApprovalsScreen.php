@@ -8,6 +8,7 @@ use RebelCode\SiteSwitchboard\Profiles\Repository;
 use RebelCode\SiteSwitchboard\Safety\ApprovalMode;
 use RebelCode\SiteSwitchboard\Safety\Grants;
 use RebelCode\SiteSwitchboard\Safety\Guard;
+use RebelCode\SiteSwitchboard\Safety\Journal;
 use RebelCode\SiteSwitchboard\Safety\Preview;
 use RebelCode\SiteSwitchboard\Safety\Tier;
 use RebelCode\SiteSwitchboard\Schema;
@@ -89,11 +90,12 @@ final class ApprovalsScreen {
 				echo ' <span class="site-switchboard-badge site-switchboard-badge-' . esc_attr( Tier::LOW === $row['tier'] ? 'write' : 'destructive' ) . '">' . esc_html( $tier ) . '</span>';
 			}
 			echo '</p>';
+			$input   = self::without_secrets( json_decode( (string) $row['input'], true ) );
 			$preview = Preview::decode( (string) ( $row['preview'] ?? '' ) );
 			if ( null !== $preview ) {
-				self::preview( $preview );
+				self::preview( self::without_secrets( $preview ) );
 			} else {
-				echo '<p class="site-switchboard-summary">' . esc_html( Screens::summarize( (string) $row['input'] ) ) . '</p>';
+				echo '<p class="site-switchboard-summary">' . esc_html( Screens::summarize( $input ) ) . '</p>';
 			}
 			echo '<p class="site-switchboard-muted">' . esc_html( Screens::client_label( (string) $row['client_id'], (int) $row['user_id'] ) );
 			$user = Screens::user_label( (int) $row['user_id'] );
@@ -106,12 +108,23 @@ final class ApprovalsScreen {
 				echo ' &middot; ' . esc_html( sprintf( __( 'Expires in %s', 'site-switchboard' ), human_time_diff( time(), time() + max( 60, $left ) ) ) );
 			}
 			echo '</p>';
-			echo '<details class="site-switchboard-raw"><summary>' . esc_html__( 'Full input', 'site-switchboard' ) . '</summary><pre>' . esc_html( Diff::pretty( json_decode( (string) $row['input'], true ) ) ) . '</pre></details>';
+			echo '<details class="site-switchboard-raw"><summary>' . esc_html__( 'Full input', 'site-switchboard' ) . '</summary><pre>' . esc_html( Diff::pretty( $input ) ) . '</pre></details>';
 			echo '<div class="site-switchboard-card-actions">';
 			self::decide_form( $row );
 			echo '</div></div>';
 		}
 		echo '</div>';
+	}
+
+	/**
+	 * What the owner is shown of a stored request: whole, with secrets blanked.
+	 *
+	 * @param mixed $value
+	 * @return mixed
+	 */
+	private static function without_secrets( $value ) {
+		$truncated = false;
+		return Journal::scrub( $value, $truncated, 0, 0 );
 	}
 
 	/**
@@ -199,7 +212,7 @@ final class ApprovalsScreen {
 			echo '<tr>';
 			echo '<td data-label="' . esc_attr__( 'Requested', 'site-switchboard' ) . '">' . wp_kses_post( Screens::time_html( (string) $row['created_at'] ) ) . '</td>';
 			echo '<td data-label="' . esc_attr__( 'Tool', 'site-switchboard' ) . '">' . wp_kses_post( Screens::tool_html( (string) $row['ability'] ) ) . '</td>';
-			echo '<td data-label="' . esc_attr__( 'Input', 'site-switchboard' ) . '">' . esc_html( Screens::summarize( (string) $row['input'], 40, 3 ) ) . '</td>';
+			echo '<td data-label="' . esc_attr__( 'Input', 'site-switchboard' ) . '">' . esc_html( Screens::summarize( self::without_secrets( json_decode( (string) $row['input'], true ) ), 40, 3 ) ) . '</td>';
 			echo '<td data-label="' . esc_attr__( 'Client', 'site-switchboard' ) . '">' . esc_html( Screens::client_label( (string) $row['client_id'], (int) $row['user_id'] ) ) . '</td>';
 			echo '<td data-label="' . esc_attr__( 'Result', 'site-switchboard' ) . '"><span class="site-switchboard-badge site-switchboard-badge-' . esc_attr( $status ) . '">' . esc_html( $labels[ $status ] ?? $status ) . '</span>' . ( Guard::SCOPE_SESSION === ( $row['scope'] ?? '' ) && Guard::STATUS_REJECTED !== $status ? ' <span class="site-switchboard-muted">' . esc_html__( 'with low-risk edits for the session', 'site-switchboard' ) . '</span>' : '' ) . '</td>';
 			$by = ! empty( $row['decided_by'] ) ? Screens::user_label( (int) $row['decided_by'] ) : '';
