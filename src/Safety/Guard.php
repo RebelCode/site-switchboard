@@ -559,6 +559,10 @@ final class Guard {
 	}
 
 	/**
+	 * Keys are sorted so their order doesn't matter, except in an array keyed
+	 * by numbers only: that is a list to the tool, which receives it in the
+	 * order given, so another order is another call.
+	 *
 	 * @param mixed $value
 	 * @return mixed
 	 */
@@ -566,8 +570,7 @@ final class Guard {
 		if ( ! is_array( $value ) ) {
 			return $value;
 		}
-		$is_list = array() === $value || array_keys( $value ) === range( 0, count( $value ) - 1 );
-		if ( ! $is_list ) {
+		if ( array() !== array_filter( array_keys( $value ), 'is_string' ) ) {
 			ksort( $value );
 		}
 		return array_map( array( __CLASS__, 'canonical' ), $value );
