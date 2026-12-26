@@ -4,12 +4,12 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Admin\Screens;
 
+use RebelCode\SiteSwitchboard\Admin\Menu;
 use RebelCode\SiteSwitchboard\Profiles\Repository;
 use RebelCode\SiteSwitchboard\Safety\ApprovalMode;
 use RebelCode\SiteSwitchboard\Safety\Grants;
 use RebelCode\SiteSwitchboard\Safety\Guard;
-use RebelCode\SiteSwitchboard\Safety\Journal;
-use RebelCode\SiteSwitchboard\Safety\Preview;
+use RebelCode\SiteSwitchboard\Safety\Shown;
 use RebelCode\SiteSwitchboard\Safety\Tier;
 use RebelCode\SiteSwitchboard\Schema;
 use RebelCode\SiteSwitchboard\Settings;
@@ -90,10 +90,12 @@ final class ApprovalsScreen {
 				echo ' <span class="site-switchboard-badge site-switchboard-badge-' . esc_attr( Tier::LOW === $row['tier'] ? 'write' : 'destructive' ) . '">' . esc_html( $tier ) . '</span>';
 			}
 			echo '</p>';
-			$input   = self::without_secrets( json_decode( (string) $row['input'], true ) );
-			$preview = Preview::decode( (string) ( $row['preview'] ?? '' ) );
+			$shown    = Shown::request( $row );
+			$revealed = $shown['hidden'] && self::reveal_asked( (int) $row['id'] );
+			$input    = $revealed ? $shown['raw_input'] : $shown['input'];
+			$preview  = $revealed ? $shown['raw_preview'] : $shown['preview'];
 			if ( null !== $preview ) {
-				self::preview( self::without_secrets( $preview ) );
+				self::preview( $preview );
 			} else {
 				echo '<p class="site-switchboard-summary">' . esc_html( Screens::summarize( $input ) ) . '</p>';
 			}
@@ -108,7 +110,17 @@ final class ApprovalsScreen {
 				echo ' &middot; ' . esc_html( sprintf( __( 'Expires in %s', 'site-switchboard' ), human_time_diff( time(), time() + max( 60, $left ) ) ) );
 			}
 			echo '</p>';
-			echo '<details class="site-switchboard-raw"><summary>' . esc_html__( 'Full input', 'site-switchboard' ) . '</summary><pre>' . esc_html( Diff::pretty( $input ) ) . '</pre></details>';
+			if ( ! $shown['hidden'] ) {
+				$label = __( 'Full input', 'site-switchboard' );
+			} elseif ( $revealed ) {
+				$label = __( 'Full input, hidden values shown', 'site-switchboard' );
+			} else {
+				$label = __( 'Input, partly hidden', 'site-switchboard' );
+			}
+			echo '<details class="site-switchboard-raw"' . ( $revealed ? ' open' : '' ) . '><summary>' . esc_html( $label ) . '</summary><pre>' . esc_html( Diff::pretty( $input ) ) . '</pre></details>';
+			if ( $shown['hidden'] ) {
+				self::hidden_warning( (int) $row['id'], $shown['hidden'], $revealed );
+			}
 			echo '<div class="site-switchboard-card-actions">';
 			self::decide_form( $row );
 			echo '</div></div>';
@@ -117,14 +129,39 @@ final class ApprovalsScreen {
 	}
 
 	/**
-	 * What the owner is shown of a stored request: whole, with secrets blanked.
-	 *
-	 * @param mixed $value
-	 * @return mixed
+	 * Whether this page load is the one the owner asked to see a request's
+	 * hidden values on. Raw values are never in the page otherwise.
 	 */
-	private static function without_secrets( $value ) {
-		$truncated = false;
-		return Journal::scrub( $value, $truncated, 0, 0 );
+	private static function reveal_asked( int $approval_id ): bool {
+		$asked = isset( $_GET['site_switchboard_reveal'] ) ? absint( wp_unslash( $_GET['site_switchboard_reveal'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- verified below.
+		$nonce = isset( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ) : '';
+		return $asked === $approval_id && current_user_can( Menu::CAPABILITY ) && false !== wp_verify_nonce( $nonce, 'site_switchboard_reveal_' . $approval_id );
+	}
+
+	/**
+	 * @param array<int,string> $hidden
+	 */
+	private static function hidden_warning( int $approval_id, array $hidden, bool $revealed ): void {
+		$named = implode( '; ', array_slice( $hidden, 0, 10 ) );
+		if ( count( $hidden ) > 10 ) {
+			/* translators: %d: how many more hidden parts there are */
+			$named .= '; ' . sprintf( __( 'and %d more', 'site-switchboard' ), count( $hidden ) - 10 );
+		}
+		echo '<div class="site-switchboard-hidden" role="alert"><p><strong>';
+		echo esc_html( $revealed ? __( 'Hidden values are shown above, for this page load only:', 'site-switchboard' ) : __( 'Part of this request is hidden:', 'site-switchboard' ) );
+		echo '</strong> ' . esc_html( $named ) . '</p>';
+		if ( ! $revealed ) {
+			$url = Screens::url(
+				'approvals',
+				array(
+					'site_switchboard_reveal'    => $approval_id,
+					'site_switchboard_highlight' => $approval_id,
+					'_wpnonce'                   => wp_create_nonce( 'site_switchboard_reveal_' . $approval_id ),
+				)
+			);
+			echo '<p><a href="' . esc_url( $url . '#site-switchboard-approval-' . $approval_id ) . '">' . esc_html__( 'Show hidden values', 'site-switchboard' ) . '</a></p>';
+		}
+		echo '</div>';
 	}
 
 	/**
@@ -212,7 +249,7 @@ final class ApprovalsScreen {
 			echo '<tr>';
 			echo '<td data-label="' . esc_attr__( 'Requested', 'site-switchboard' ) . '">' . wp_kses_post( Screens::time_html( (string) $row['created_at'] ) ) . '</td>';
 			echo '<td data-label="' . esc_attr__( 'Tool', 'site-switchboard' ) . '">' . wp_kses_post( Screens::tool_html( (string) $row['ability'] ) ) . '</td>';
-			echo '<td data-label="' . esc_attr__( 'Input', 'site-switchboard' ) . '">' . esc_html( Screens::summarize( self::without_secrets( json_decode( (string) $row['input'], true ) ), 40, 3 ) ) . '</td>';
+			echo '<td data-label="' . esc_attr__( 'Input', 'site-switchboard' ) . '">' . esc_html( Screens::summarize( Shown::request( $row )['input'], 40, 3 ) ) . '</td>';
 			echo '<td data-label="' . esc_attr__( 'Client', 'site-switchboard' ) . '">' . esc_html( Screens::client_label( (string) $row['client_id'], (int) $row['user_id'] ) ) . '</td>';
 			echo '<td data-label="' . esc_attr__( 'Result', 'site-switchboard' ) . '"><span class="site-switchboard-badge site-switchboard-badge-' . esc_attr( $status ) . '">' . esc_html( $labels[ $status ] ?? $status ) . '</span>' . ( Guard::SCOPE_SESSION === ( $row['scope'] ?? '' ) && Guard::STATUS_REJECTED !== $status ? ' <span class="site-switchboard-muted">' . esc_html__( 'with low-risk edits for the session', 'site-switchboard' ) . '</span>' : '' ) . '</td>';
 			$by = ! empty( $row['decided_by'] ) ? Screens::user_label( (int) $row['decided_by'] ) : '';

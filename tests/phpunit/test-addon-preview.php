@@ -54,7 +54,7 @@ class Test_Addon_Preview extends AddonTestCase {
 		$id    = $this->ask( $input );
 
 		$card = $this->screen();
-		$this->assertStringContainsString( 'Full input', $card );
+		$this->assertStringContainsString( 'Input, partly hidden', $card );
 		$this->assertStringContainsString( 'main-store', $card );
 		$this->assertStringNotContainsString( 'plain-thing', $card );
 

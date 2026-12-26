@@ -271,7 +271,13 @@ final class Guard {
 		}
 		$request     = self::request_approval( $call, $session_id, $input, $encoded, $mode, $tier, $forced || $batch, $writes, $batch ? $room : null );
 		$approval_id = $request['id'];
-		$grantable   = Tier::session_grantable( $tier ) && Profiles::active_id() > 0 && '' !== $grant_key;
+		$grantable   = Tier::session_grantable( $tier ) && Profiles::active_id() > 0 && '' !== $grant_key
+			&& ! Shown::partly_hidden(
+				array(
+					'input'   => $encoded,
+					'preview' => (string) wp_json_encode( $request['preview'] ),
+				)
+			);
 		Audit::log(
 			'approval_requested',
 			array(
@@ -426,7 +432,8 @@ final class Guard {
 	 * @param array<string,mixed> $row
 	 */
 	public static function session_grantable( array $row ): bool {
-		return empty( $row['forced'] ) && (int) ( $row['writes'] ?? 1 ) <= 1 && Tier::session_grantable( (string) ( $row['tier'] ?? '' ) ) && (int) $row['profile_id'] > 0 && '' !== (string) $row['grant_key'];
+		// Nobody approves a run of edits from a request they were shown only part of.
+		return ! Shown::partly_hidden( $row ) && empty( $row['forced'] ) && (int) ( $row['writes'] ?? 1 ) <= 1 && Tier::session_grantable( (string) ( $row['tier'] ?? '' ) ) && (int) $row['profile_id'] > 0 && '' !== (string) $row['grant_key'];
 	}
 
 	public static function expire_stale(): int {
