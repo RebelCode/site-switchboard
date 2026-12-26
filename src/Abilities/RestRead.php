@@ -291,6 +291,56 @@ final class RestRead {
 	}
 
 	/**
+	 * Leaves out the custom fields get-post-meta withholds for their name, in
+	 * the meta, acf and meta_data parts of a response. As there, what a field
+	 * with an ordinary name holds is returned whole.
+	 *
+	 * @param mixed $data
+	 * @return mixed
+	 */
+	private static function strip_secret_fields( $data ) {
+		if ( $data instanceof \stdClass ) {
+			return (object) self::strip_secret_fields( (array) $data );
+		}
+		if ( ! is_array( $data ) ) {
+			return $data;
+		}
+		foreach ( $data as $key => $value ) {
+			if ( 'meta_data' === $key && is_array( $value ) ) {
+				$data[ $key ] = self::named_entries( $value );
+			} elseif ( ( 'meta' === $key || 'acf' === $key ) && ( is_array( $value ) || $value instanceof \stdClass ) ) {
+				$fields = (array) $value;
+				foreach ( array_keys( $fields ) as $name ) {
+					if ( PostMeta::looks_secret( (string) $name ) ) {
+						unset( $fields[ $name ] );
+					}
+				}
+				$data[ $key ] = is_array( $value ) ? $fields : (object) $fields;
+			} else {
+				$data[ $key ] = self::strip_secret_fields( $value );
+			}
+		}
+		return $data;
+	}
+
+	/**
+	 * WooCommerce lists custom fields as key and value entries.
+	 *
+	 * @param array<int|string,mixed> $entries
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function named_entries( array $entries ): array {
+		$out = array();
+		foreach ( $entries as $entry ) {
+			$entry = $entry instanceof \JsonSerializable ? $entry->jsonSerialize() : (array) $entry;
+			if ( isset( $entry['key'] ) && ! PostMeta::looks_secret( (string) $entry['key'] ) ) {
+				$out[] = $entry;
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * @param mixed $input
 	 * @return array<string,mixed>|\WP_Error
 	 */
@@ -320,7 +370,8 @@ final class RestRead {
 		}
 		$status  = $response->get_status();
 		$users   = 1 === preg_match( '#^/wp/v2/users(?:/|$)#i', $route );
-		$data    = Redact::personal( self::strip_links( rest_get_server()->response_to_data( $response, false ) ), $users ? array( 'name' ) : array(), false, $users ? array( 'slug', 'link', 'nickname' ) : array() );
+		$body    = self::strip_secret_fields( self::strip_links( rest_get_server()->response_to_data( $response, false ) ) );
+		$data    = Redact::personal( $body, $users ? array( 'name' ) : array(), false, $users ? array( 'slug', 'link', 'nickname' ) : array() );
 		$encoded = (string) wp_json_encode( $data );
 
 		if ( strlen( $encoded ) > self::MAX_BYTES ) {

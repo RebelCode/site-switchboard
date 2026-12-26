@@ -331,7 +331,7 @@ final class Posts {
 	private static function public_meta( int $post_id ): array {
 		$out = array();
 		foreach ( (array) get_post_meta( $post_id ) as $key => $values ) {
-			if ( ! is_protected_meta( $key, 'post' ) ) {
+			if ( ! is_protected_meta( $key, 'post' ) && ! PostMeta::looks_secret( (string) $key ) ) {
 				$out[ $key ] = count( $values ) > 1 ? array_map( 'maybe_unserialize', $values ) : maybe_unserialize( $values[0] );
 			}
 		}

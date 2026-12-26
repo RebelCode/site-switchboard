@@ -121,6 +121,7 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 * New: find-in-post counts and locates text in up to 20 posts, with the block each match is in.
 * New: find-in-site finds where text appears across posts, custom fields and terms, including inside block settings.
 * Calls with arguments that can't be stored exactly are refused.
+* Secret-named custom fields are left out of post lists, single posts and REST reads.
 
 = 0.4.6 =
 * Ships MCP Adapter 0.7.4, the version WooCommerce 11.4 needs for its abilities.
