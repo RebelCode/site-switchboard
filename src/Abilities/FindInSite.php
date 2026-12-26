@@ -12,6 +12,10 @@ final class FindInSite {
 	private const MAX_SNIPPETS = 3;
 	private const CONTEXT      = 60;
 
+	private const CHUNK           = 200;
+	private const SMALLEST_WINDOW = 200;
+	private const STEP_SECONDS    = 0.5;
+
 	public static function register(): void {
 		Support::register(
 			'find-in-site',
@@ -119,14 +123,15 @@ final class FindInSite {
 		/**
 		 * How much one find-in-site call does before it hands back a cursor.
 		 *
-		 * @param array{seconds:int|float,bytes:int,window:int} $limits Time, reply size and rows per step.
+		 * @param array{seconds:int|float,bytes:int,window:int,max_window?:int} $limits Time, reply size, rows in the first step and in the largest one.
 		 */
 		$limits   = (array) apply_filters(
 			'site_switchboard_find_limits',
 			array(
-				'seconds' => 5,
-				'bytes'   => 30000,
-				'window'  => 200,
+				'seconds'    => 5,
+				'bytes'      => 30000,
+				'window'     => 1000,
+				'max_window' => 20000,
 			)
 		);
 		$patterns = array();
@@ -134,6 +139,9 @@ final class FindInSite {
 			$patterns[] = TextMatch::pattern( $query, $request['case'] );
 		}
 		$deadline  = microtime( true ) + (float) $limits['seconds'];
+		$window    = max( 1, (int) $limits['window'] );
+		$largest   = max( $window, (int) ( $limits['max_window'] ?? $window ) );
+		$smallest  = min( $window, self::SMALLEST_WINDOW );
 		$locations = array();
 		$bytes     = 0;
 		$next      = null;
@@ -145,27 +153,30 @@ final class FindInSite {
 			if ( in_array( $name, $off, true ) ) {
 				continue;
 			}
-			$upto = self::window_end( $name, $after, max( 1, (int) $limits['window'] ) );
+			$upto = self::window_end( $name, $after, $window );
 			while ( $upto > $after ) {
-				foreach ( self::matching_ids( $name, $after, $upto, $request ) as $id ) {
-					$found = self::locate( $name, $id, $patterns, $request );
-					if ( ! $found ) {
-						continue;
+				$started = microtime( true );
+				foreach ( array_chunk( self::matching_ids( $name, $after, $upto, $request ), self::CHUNK ) as $ids ) {
+					foreach ( self::locate( $name, $ids, $patterns, $request ) as $id => $found ) {
+						$size = strlen( (string) wp_json_encode( $found ) );
+						if ( $locations && $bytes + $size > (int) $limits['bytes'] ) {
+							$next = array( $source, $id - 1 );
+							break 4;
+						}
+						$bytes    += $size;
+						$locations = array_merge( $locations, $found );
 					}
-					$size = strlen( (string) wp_json_encode( $found ) );
-					if ( $locations && $bytes + $size > (int) $limits['bytes'] ) {
-						$next = array( $source, $id - 1 );
-						break 3;
-					}
-					$bytes    += $size;
-					$locations = array_merge( $locations, $found );
 				}
 				$after = $upto;
-				if ( microtime( true ) >= $deadline ) {
+				$now   = microtime( true );
+				if ( $now >= $deadline ) {
 					$next = array( $source, $after );
 					break 2;
 				}
-				$upto = self::window_end( $name, $after, max( 1, (int) $limits['window'] ) );
+				// Aim for steps short enough that the last one can't overrun the deadline by much.
+				$scale  = min( 4, max( 0.25, self::STEP_SECONDS / max( 0.001, $now - $started ) ) );
+				$window = (int) min( $largest, max( $smallest, $window * $scale ) );
+				$upto   = self::window_end( $name, $after, $window );
 			}
 		}
 
@@ -176,6 +187,7 @@ final class FindInSite {
 		);
 		if ( ! Redact::shares_contact_details() ) {
 			$skipped[] = __( 'email and IP addresses and contact fields', 'site-switchboard' );
+			$skipped[] = __( 'fields that could not be read as text', 'site-switchboard' );
 		}
 		if ( ! $request['revisions'] ) {
 			$skipped[] = __( 'revisions', 'site-switchboard' );
@@ -238,6 +250,22 @@ final class FindInSite {
 			}
 			$only   = ' AND r.post_type IN (' . implode( ',', array_fill( 0, count( $types ), '%s' ) ) . ')';
 			$values = array_merge( $values, $types );
+		} elseif ( 'post_meta' === $source ) {
+			$types = $request['types'];
+			if ( $request['revisions'] ) {
+				$types[] = 'revision';
+			}
+			if ( ! $types ) {
+				return array();
+			}
+			$from  .= " INNER JOIN {$wpdb->posts} p ON p.ID = r.post_id";
+			$only   = ' AND p.post_type IN (' . implode( ',', array_fill( 0, count( $types ), '%s' ) ) . ')';
+			$values = array_merge( $values, $types );
+			$keys   = self::possible_keys( $request['types'] );
+			if ( $keys ) {
+				$only  .= ' AND (' . $keys[0] . ')';
+				$values = array_merge( $values, $keys[1] );
+			}
 		} elseif ( 'terms' === $source ) {
 			$from    = "{$table} r INNER JOIN {$wpdb->terms} t ON t.term_id = r.term_id";
 			$columns = array( 't.name', 'r.description' );
@@ -245,11 +273,19 @@ final class FindInSite {
 		$like = $request['case'] ? ' LIKE BINARY %s' : ' LIKE %s';
 		$ors  = array();
 		foreach ( $request['queries'] as $query ) {
-			foreach ( TextMatch::forms( $query ) as $form ) {
-				foreach ( $columns as $name ) {
-					$ors[]    = $name . $like;
+			$forms  = TextMatch::forms( $query );
+			$common = count( $forms ) > 1 ? TextMatch::unchanged_run( $query ) : '';
+			foreach ( $columns as $name ) {
+				$any = array();
+				if ( '' !== $common ) {
+					$values[] = '%' . $wpdb->esc_like( $common ) . '%';
+				}
+				foreach ( $forms as $form ) {
+					$any[]    = $name . $like;
 					$values[] = '%' . $wpdb->esc_like( $form ) . '%';
 				}
+				$any   = '(' . implode( ' OR ', $any ) . ')';
+				$ors[] = '' === $common ? $any : '(' . $name . $like . ' AND ' . $any . ')';
 			}
 		}
 		$sql = "SELECT r.{$column} FROM {$from} WHERE r.{$column} > %d AND r.{$column} <= %d{$only} AND (" . implode( ' OR ', $ors ) . ") ORDER BY r.{$column}";
@@ -258,16 +294,85 @@ final class FindInSite {
 	}
 
 	/**
+	 * A condition that leaves out custom fields PostMeta::key_problem() can
+	 * never allow, so their rows aren't read at all. It only narrows: every
+	 * row that gets through is still checked there.
+	 *
+	 * @param array<int,string> $types
+	 * @return array{0:string,1:array<int,string>}|null Null when another plugin decides which keys are internal.
+	 */
+	private static function possible_keys( array $types ): ?array {
+		global $wpdb;
+		if ( has_filter( 'is_protected_meta' ) || has_filter( 'site_switchboard_post_meta_allowed_keys' ) ) {
+			return null;
+		}
+		$registered = get_registered_meta_keys( 'post' );
+		foreach ( $types as $type ) {
+			$registered = array_merge( $registered, get_registered_meta_keys( 'post', $type ) );
+		}
+		$sql    = 'r.meta_key NOT LIKE %s OR r.meta_key LIKE %s';
+		$values = array( $wpdb->esc_like( '_' ) . '%', $wpdb->esc_like( '_katina_' ) . '%' );
+		$shown  = array();
+		foreach ( $registered as $key => $args ) {
+			if ( ! empty( $args['show_in_rest'] ) ) {
+				$shown[] = (string) $key;
+			}
+		}
+		if ( $shown ) {
+			$sql   .= ' OR r.meta_key IN (' . implode( ',', array_fill( 0, count( $shown ), '%s' ) ) . ')';
+			$values = array_merge( $values, $shown );
+		}
+		return array( $sql, $values );
+	}
+
+	/**
+	 * Locations for a batch of rows, keyed by row ID and in ID order.
+	 *
+	 * @param array<int,int>      $ids
+	 * @param array<int,string>   $patterns
+	 * @param array<string,mixed> $request
+	 * @return array<int,array<int,array<string,mixed>>>
+	 */
+	private static function locate( string $source, array $ids, array $patterns, array $request ): array {
+		global $wpdb;
+		$out = array();
+		if ( 'terms' === $source ) {
+			foreach ( $ids as $id ) {
+				$out[ $id ] = self::locate_term( $id, $patterns, $request );
+			}
+			return array_filter( $out );
+		}
+		$rows  = array_fill_keys( $ids, null );
+		$posts = $ids;
+		if ( 'post_meta' === $source ) {
+			$in = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare
+			$found = (array) $wpdb->get_results( $wpdb->prepare( "SELECT meta_id, post_id, meta_key, meta_value FROM {$wpdb->postmeta} WHERE meta_id IN ({$in})", $ids ) );
+			foreach ( $found as $meta ) {
+				$rows[ (int) $meta->meta_id ] = $meta;
+			}
+			$posts = array_values( array_unique( array_map( 'intval', wp_list_pluck( $found, 'post_id' ) ) ) );
+		}
+		_prime_post_caches( $posts, false, false );
+		if ( $request['revisions'] ) {
+			_prime_post_caches( array_values( array_filter( array_map( 'wp_get_post_parent_id', $posts ) ) ), false, false );
+		}
+		foreach ( $rows as $id => $meta ) {
+			$out[ $id ] = self::locate_row( $source, $id, $meta, $patterns, $request );
+		}
+		// A large site would otherwise hold every post it looked at.
+		wp_cache_delete_multiple( $posts, 'posts' );
+		return array_filter( $out );
+	}
+
+	/**
+	 * @param object|null         $meta     The custom field row, for the post_meta source.
 	 * @param array<int,string>   $patterns
 	 * @param array<string,mixed> $request
 	 * @return array<int,array<string,mixed>>
 	 */
-	private static function locate( string $source, int $id, array $patterns, array $request ): array {
-		if ( 'terms' === $source ) {
-			return self::locate_term( $id, $patterns, $request );
-		}
-		$meta = 'post_meta' === $source ? get_metadata_by_mid( 'post', $id ) : null;
-		if ( 'post_meta' === $source && ! is_object( $meta ) ) {
+	private static function locate_row( string $source, int $id, $meta, array $patterns, array $request ): array {
+		if ( 'post_meta' === $source && null === $meta ) {
 			return array();
 		}
 		$post = get_post( 'posts' === $source ? $id : (int) $meta->post_id );
@@ -306,7 +411,7 @@ final class FindInSite {
 		if ( ! Redact::shares_contact_details() && Redact::withholds_key( $key ) ) {
 			return array();
 		}
-		return self::entry( $where + array( 'meta_key' => $key ), self::strings( $meta->meta_value ), $patterns, $request ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- an output row, not a query.
+		return self::entry( $where + array( 'meta_key' => $key ), self::strings( maybe_unserialize( $meta->meta_value ) ), $patterns, $request ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- an output row, not a query.
 	}
 
 	/**
@@ -393,7 +498,9 @@ final class FindInSite {
 				}
 			}
 		}
-		if ( ! $failed && 0 === array_sum( $counts ) ) {
+		// The row is only here because its stored text matched, so naming a field
+		// that can't be checked for hidden addresses could confirm one.
+		if ( $failed ? ! Redact::shares_contact_details() : 0 === array_sum( $counts ) ) {
 			return array();
 		}
 		$where['counts'] = $counts;

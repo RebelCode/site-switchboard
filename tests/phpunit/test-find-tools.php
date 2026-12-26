@@ -224,6 +224,66 @@ class Test_Find_Tools extends AbilitiesTestCase {
 		$this->assertStringNotContainsString( 'needle', wp_json_encode( $meta ) );
 	}
 
+	public function test_a_field_that_cannot_be_checked_does_not_confirm_a_hidden_address(): void {
+		$id = $this->post( 'x' );
+		add_post_meta( $id, 'notes', 'hidden@needle.example x@' . str_repeat( 'a.', 30000 ) . '1' );
+		$jit   = ini_set( 'pcre.jit', '0' );
+		$limit = ini_set( 'pcre.backtrack_limit', '5000' );
+		try {
+			$this->share( true );
+			$this->assertCount( 1, $this->in_site( array( 'needle' ) )['locations'] );
+			$this->share( false );
+			$masked = $this->in_site( array( 'needle' ) );
+		} finally {
+			ini_set( 'pcre.jit', $jit );
+			ini_set( 'pcre.backtrack_limit', $limit );
+		}
+		$this->assertSame( array(), $masked['locations'] );
+		$this->assertTrue( $masked['complete'] );
+	}
+
+	public function test_narrowing_rows_in_sql_keeps_every_internal_key_that_may_be_read(): void {
+		$id = $this->post( 'x' );
+		register_post_meta(
+			'post',
+			'_shown_note',
+			array(
+				'show_in_rest' => true,
+				'single'       => true,
+				'type'         => 'string',
+			)
+		);
+		add_post_meta( $id, '_shown_note', 'needle' );
+		add_post_meta( $id, '_internal_note', 'needle' );
+		$keys = function (): array {
+			return wp_list_pluck( $this->in_site( array( 'needle' ), array( 'sources' => array( 'post_meta' ) ) )['locations'], 'meta_key' );
+		};
+		try {
+			$this->assertSame( array( '_shown_note' ), $keys() );
+			add_filter(
+				'site_switchboard_post_meta_allowed_keys',
+				static function ( array $allowed ): array {
+					$allowed[] = '_internal_note';
+					return $allowed;
+				}
+			);
+			$this->assertSame( array( '_shown_note', '_internal_note' ), $keys() );
+			remove_all_filters( 'site_switchboard_post_meta_allowed_keys' );
+			add_filter(
+				'is_protected_meta',
+				static function ( bool $protected_key, string $key ): bool {
+					return '_internal_note' === $key ? false : $protected_key;
+				},
+				10,
+				2
+			);
+			$this->assertSame( array( '_shown_note', '_internal_note' ), $keys() );
+		} finally {
+			remove_all_filters( 'is_protected_meta' );
+			unregister_post_meta( 'post', '_shown_note' );
+		}
+	}
+
 	public function test_json_and_block_attribute_forms_are_found(): void {
 		$url = 'https://example.com/a?x=1&y=2';
 		$id  = $this->post( '<!-- wp:button ' . serialize_block_attributes( array( 'url' => $url, 'label' => 'a/b' ) ) . ' /-->' );
@@ -299,6 +359,14 @@ class Test_Find_Tools extends AbilitiesTestCase {
 		return array(
 			'full reply' => array( array( 'seconds' => 30, 'bytes' => 150, 'window' => 200 ) ),
 			'out of time' => array( array( 'seconds' => 0, 'bytes' => 30000, 'window' => 3 ) ),
+			'growing'     => array(
+				array(
+					'seconds'    => 30,
+					'bytes'      => 150,
+					'window'     => 2,
+					'max_window' => 1000,
+				),
+			),
 		);
 	}
 

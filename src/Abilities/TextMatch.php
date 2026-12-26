@@ -68,6 +68,21 @@ final class TextMatch {
 		return $forms;
 	}
 
+	/**
+	 * The longest stretch of a query that every stored form keeps as it is, so
+	 * the database can rule most rows out with one comparison.
+	 */
+	public static function unchanged_run( string $query ): string {
+		preg_match_all( '/[A-Za-z0-9 _.,:;()]{3,}/', $query, $found );
+		$longest = '';
+		foreach ( $found[0] as $run ) {
+			if ( strlen( $run ) > strlen( $longest ) ) {
+				$longest = $run;
+			}
+		}
+		return $longest;
+	}
+
 	public static function pattern( string $query, bool $case_sensitive ): string {
 		$parts = array();
 		foreach ( self::forms( $query ) as $form ) {
