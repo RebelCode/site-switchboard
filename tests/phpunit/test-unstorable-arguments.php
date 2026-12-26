@@ -149,7 +149,7 @@ class Test_Unstorable_Arguments extends AbilitiesTestCase {
 		$this->assertSame( array( 'a' ), Write::changed_fields( array( 'a' => INF ), array( 'a' => -INF ) ) );
 		$this->assertNotSame( Write::item_key( array( INF, 1 ) ), Write::item_key( array( INF, 2 ) ) );
 		$this->assertFalse( BlockMarkup::keeps_structure( '<!-- wp:a {"n":1e999} /-->', '<!-- wp:b {"n":1e999} /-->', true ) );
-		$this->assertSame( substr( hash( 'sha256', wp_json_encode( array( 'a' => 1.5, 'b' => 'x/y' ) ) ), 0, 16 ), Write::hash( array( 'a' => 1.5, 'b' => 'x/y' ) ) );
+		$this->assertSame( substr( hash_hmac( 'sha256', wp_json_encode( array( 'a' => 1.5, 'b' => 'x/y' ) ), wp_salt( 'auth' ) ), 0, 16 ), Write::hash( array( 'a' => 1.5, 'b' => 'x/y' ) ) );
 		$id = self::factory()->post->create();
 		add_post_meta( $id, 'api_token', array( 'a', INF ) );
 		$before = Journal::snapshot_post( $id )['meta']['api_token'];

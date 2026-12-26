@@ -175,10 +175,13 @@ final class Write {
 	}
 
 	/**
+	 * A short version of a value, for agents to hold. Keyed with the site's
+	 * salt, so a withheld part of the value can't be guessed from it.
+	 *
 	 * @param mixed $value
 	 */
 	public static function hash( $value ): string {
-		return substr( hash( 'sha256', self::exact( $value ) ), 0, 16 );
+		return substr( hash_hmac( 'sha256', self::exact( $value ), wp_salt( 'auth' ) ), 0, 16 );
 	}
 
 	/**

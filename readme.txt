@@ -125,6 +125,7 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 * The Approvals screen says when part of a request is hidden, and can show it.
 * Secret-named custom fields are withheld from post lists, single posts, field reads, search and REST reads, at any depth.
 * REST reads show the same internal custom fields that field reads do.
+* Version numbers are tied to the site. Read an item again before saving a change you prepared before the update; a waiting approval may be asked for again.
 * Tools from add-ons can show a preview and set their own permission for listing.
 
 = 0.4.6 =

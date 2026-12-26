@@ -221,7 +221,7 @@ final class FindInSite {
 	private static function window_end( string $source, int $after, int $size ): int {
 		global $wpdb;
 		list( $table, $column ) = self::table( $source );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- table and column are fixed $wpdb names, every value is a placeholder.
 		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT MAX(x.id) FROM ( SELECT {$column} AS id FROM {$table} WHERE {$column} > %d ORDER BY {$column} LIMIT %d ) x", $after, $size ) );
 	}
 
@@ -289,7 +289,7 @@ final class FindInSite {
 			}
 		}
 		$sql = "SELECT r.{$column} FROM {$from} WHERE r.{$column} > %d AND r.{$column} <= %d{$only} AND (" . implode( ' OR ', $ors ) . ") ORDER BY r.{$column}";
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- table and column names come from $wpdb, every value is a placeholder.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- table and column names come from $wpdb, every value is a placeholder.
 		return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( $sql, $values ) ) );
 	}
 

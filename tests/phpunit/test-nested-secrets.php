@@ -2,7 +2,13 @@
 
 namespace RebelCode\SiteSwitchboard\Tests;
 
+use RebelCode\SiteSwitchboard\Abilities\CustomFieldGroups;
 use RebelCode\SiteSwitchboard\Abilities\PostMeta;
+use RebelCode\SiteSwitchboard\Abilities\Write;
+use RebelCode\SiteSwitchboard\Safety\Guard;
+use RebelCode\SiteSwitchboard\Safety\GuardException;
+use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Schema;
 
 class Test_Nested_Secrets extends AbilitiesTestCase {
 
@@ -202,6 +208,64 @@ class Test_Nested_Secrets extends AbilitiesTestCase {
 		}
 	}
 
+	public function test_a_post_version_cannot_be_rebuilt_without_the_site_salt(): void {
+		$id      = $this->seeded();
+		$version = $this->assertOk( $this->run_ability( 'get-post-meta', array( 'post_id' => $id ) ) )['version'];
+		$this->assertNotSame( $this->unkeyed( array( get_post( $id )->post_modified_gmt, Journal::snapshot_post( $id ) ) ), $version );
+		$this->assertSame( $version, Write::post_version( $id ) );
+	}
+
+	public function test_an_approval_bound_to_an_earlier_version_form_is_asked_again(): void {
+		global $wpdb;
+		$this->require_approval();
+		$id    = $this->seeded();
+		$input = array(
+			'post_id' => $id,
+			'title'   => 'Next',
+		);
+		$ask   = static function () use ( $input ): ?GuardException {
+			try {
+				Guard::check( 'site-switchboard/update-post', $input, true );
+			} catch ( GuardException $e ) {
+				return $e;
+			}
+			return null;
+		};
+		$first = (int) $ask()->approval_id();
+		Guard::decide( $first, Guard::STATUS_APPROVED, $this->admin_id );
+		// What the earlier form was for a change of title: the columns that call touches.
+		$fields = Journal::snapshot_post( $id )['fields'];
+		$touched = array();
+		foreach ( array( 'post_status', 'post_password', 'post_type', 'post_parent', 'post_title' ) as $column ) {
+			$touched[ $column ] = $fields[ $column ] ?? null;
+		}
+		$earlier = $this->unkeyed(
+			array(
+				get_post( $id )->post_modified_gmt,
+				array(
+					'fields' => $touched,
+					'meta'   => array(),
+					'terms'  => array(),
+				),
+			)
+		);
+		$current = Write::post_version( $id, $input );
+		$stored  = Guard::get_approval( $first )['state_version'];
+		$this->assertSame( hash( 'sha256', 'post:' . $id . ':' . $current ), $stored );
+		$wpdb->update( Schema::table( 'approvals' ), array( 'state_version' => hash( 'sha256', 'post:' . $id . ':' . $earlier ) ), array( 'id' => $first ) );
+
+		$again = $ask();
+
+		$this->assertNotNull( $again );
+		$this->assertNotSame( $first, (int) $again->approval_id() );
+		Guard::decide( (int) $again->approval_id(), Guard::STATUS_APPROVED, $this->admin_id );
+		$this->assertNull( $ask(), 'the new approval runs' );
+	}
+
+	private function unkeyed( $value ): string {
+		return substr( hash( 'sha256', Write::exact( $value ) ), 0, 16 );
+	}
+
 	public function test_find_in_site_leaves_out_joined_names(): void {
 		$this->seeded();
 		foreach ( array( 'hush-api', 'hush-flat', 'hush-row', 'hush-mailer' ) as $needle ) {
@@ -288,6 +352,7 @@ class Test_Nested_Secrets extends AbilitiesTestCase {
 				$this->assertStringNotContainsString( 'hush-', $json );
 				$this->assertStringContainsString( 'visible.example.com', $json );
 				$this->assertSame( 2, substr_count( $json, PostMeta::WITHHELD ) );
+				$this->assertNotSame( $this->unkeyed( CustomFieldGroups::snapshot( (string) $id, array( 'mailer', 'api' ) ) ), $out['version'] );
 			}
 			$this->assert_refused( $id, array( 'values' => array( 'mailer' => array( 'host' => 'new' ) ) ), 'update-acf-fields' );
 			$this->assert_refused( $id, array( 'values' => array( 'mailer' => null ) ), 'update-acf-fields' );
