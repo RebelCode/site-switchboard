@@ -11,6 +11,9 @@ defined( 'ABSPATH' ) || exit;
 
 final class Menus {
 
+	/** Term meta holding when create-menu made a menu. */
+	private const CREATED_META = '_site_switchboard_created';
+
 	public static function register(): void {
 		$item = array(
 			'title'       => array( 'type' => 'string' ),
@@ -322,6 +325,7 @@ final class Menus {
 		if ( is_wp_error( $id ) ) {
 			return $id;
 		}
+		add_term_meta( (int) $id, self::CREATED_META, time(), true );
 		return array(
 			'id'        => (int) $id,
 			'name'      => $name,
@@ -548,7 +552,9 @@ final class Menus {
 	}
 
 	/**
-	 * Whether visitors see this menu: it sits in a theme location or in a Navigation Menu widget.
+	 * Whether visitors may see this menu. A block or a page builder can show any
+	 * menu, so only one that create-menu made within the last hour, and that no
+	 * theme location or Navigation Menu widget uses, is taken as unseen.
 	 */
 	private static function is_live( int $menu_id ): bool {
 		if ( in_array( $menu_id, array_map( 'intval', get_nav_menu_locations() ), true ) ) {
@@ -559,7 +565,7 @@ final class Menus {
 				return true;
 			}
 		}
-		return false;
+		return (int) get_term_meta( $menu_id, self::CREATED_META, true ) < time() - HOUR_IN_SECONDS;
 	}
 
 	/**

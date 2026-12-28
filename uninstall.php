@@ -42,6 +42,9 @@ $site_switchboard_uninstall_site = static function () use ( $wpdb ): void {
 	wp_cache_delete( 'alloptions', 'options' );
 	wp_cache_delete( 'notoptions', 'options' );
 
+	// When create-menu made each menu.
+	delete_metadata( 'term', 0, '_site_switchboard_created', '', true );
+
 	wp_clear_scheduled_hook( 'site_switchboard_prune_audit' );
 	wp_clear_scheduled_hook( 'site_switchboard_weekly_digest' );
 	wp_clear_scheduled_hook( 'site_switchboard_approval_mail' );

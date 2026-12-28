@@ -154,4 +154,27 @@ class Test_Menu_Setup extends SiteBuildingTestCase {
 		$this->assertDeniedFor( 'editor', 'create-menu', array( 'name' => 'x' ) );
 		$this->assertDeniedFor( 'editor', 'set-menu-location', array( 'location' => 'primary', 'menu_id' => $menu ) );
 	}
+
+	public function test_a_menu_no_location_uses_waits_unless_create_menu_just_made_it(): void {
+		$this->require_approval();
+		$add = array( 'title' => 'Shop', 'url' => 'https://example.com/shop' );
+		$this->preview_of( $this->run_ability( 'add-menu-item', array( 'menu_id' => wp_create_nav_menu( 'In a block' ) ) + $add ) );
+
+		$made = $this->assertOk( $this->run_ability( 'create-menu', array( 'name' => 'Fresh' ) ) );
+		$item = $this->assertOk( $this->run_ability( 'add-menu-item', array( 'menu_id' => $made['id'] ) + $add ) )['id'];
+		$this->assertOk( $this->run_ability( 'update-menu-item', array( 'menu_item_id' => $item, 'title' => 'Store' ) ) );
+
+		update_term_meta( $made['id'], '_site_switchboard_created', time() - HOUR_IN_SECONDS - 1 );
+		$this->preview_of( $this->run_ability( 'add-menu-item', array( 'menu_id' => $made['id'] ) + $add ) );
+		$this->preview_of( $this->run_ability( 'update-menu-item', array( 'menu_item_id' => $item, 'title' => 'Sale' ) ) );
+	}
+
+	public function test_undoing_create_menu_removes_the_time_it_was_made(): void {
+		global $wpdb;
+		$made  = $this->assertOk( $this->run_ability( 'create-menu', array( 'name' => 'Fresh' ) ) );
+		$count = $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->termmeta} WHERE meta_key = '_site_switchboard_created' AND term_id = %d", $made['id'] );
+		$this->assertSame( '1', $wpdb->get_var( $count ) );
+		$this->undo( $made );
+		$this->assertSame( '0', $wpdb->get_var( $count ) );
+	}
 }
