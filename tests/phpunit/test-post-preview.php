@@ -55,10 +55,10 @@ class Test_Post_Preview extends SiteBuildingTestCase {
 		$this->assertStringNotContainsString( 'plain words', $code );
 	}
 
-	public function test_a_restore_that_changes_only_a_secret_says_so(): void {
+	public function test_a_restore_that_changes_a_secret_says_so(): void {
 		register_post_meta( 'page', 'service', array( 'type' => 'object', 'single' => true, 'revisions_enabled' => true ) );
-		$service = static function ( string $key ): array {
-			return array( 'name' => 'Maps', 'api_key' => $key );
+		$service = static function ( string $key, string $name = 'Maps' ): array {
+			return array( 'name' => $name, 'account' => array( 'api_key' => $key ) );
 		};
 		update_post_meta( $this->post, 'service', $service( 'first words' ) );
 		wp_update_post( array( 'ID' => $this->post, 'post_title' => 'Opening hours', 'post_content' => 'New hours' ) );
@@ -74,6 +74,18 @@ class Test_Post_Preview extends SiteBuildingTestCase {
 		$this->assertSame( 1, substr_count( $card['code'], 'Changes in a part that is hidden here' ) );
 		$this->assertStringNotContainsString( ' words', $card['code'] );
 		$this->assertNotContains( 'The same as the post has now.', array_column( $card['facts'], 'value' ) );
+
+		foreach ( array( 'second words' => 1, 'first words' => 0 ) as $key => $notes ) {
+			update_post_meta( $this->post, 'service', $service( $key, 'Mail' ) );
+			$code = $this->card( 'restore-revision', array( 'revision_id' => $revision ) )['code'];
+			$this->assertStringContainsString( '"name": "Mail"', $code );
+			$this->assertSame( $notes, substr_count( $code, 'Changes in a part that is hidden here' ), 'next to a change that shows, with ' . $key );
+		}
+
+		delete_post_meta( $this->post, 'service' );
+		$code = $this->card( 'restore-revision', array( 'revision_id' => $revision ) )['code'];
+		$this->assertStringContainsString( "=== service\n--- before (none)\n+++ after\n", $code );
+		$this->assertStringNotContainsString( ' words', $code );
 	}
 
 	public function test_trashing_names_the_post_and_its_status(): void {

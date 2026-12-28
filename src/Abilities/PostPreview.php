@@ -122,7 +122,7 @@ final class PostPreview {
 	}
 
 	/**
-	 * A field before and after, saying so when only a secret in it differs.
+	 * A field before and after, saying so when a secret in it differs.
 	 *
 	 * @param mixed $now
 	 * @param mixed $then
@@ -130,10 +130,32 @@ final class PostPreview {
 	private static function field( string $key, $now, $then ): string {
 		$seen  = array( PostMeta::withhold_secrets( $now, $key ), PostMeta::withhold_secrets( $then, $key ) );
 		$texts = array_map( array( GlobalStyles::class, 'whole' ), $seen );
-		if ( $texts[0] === $texts[1] && array( $now, $then ) !== $seen && Write::exact( $now ) !== Write::exact( $then ) ) {
+		if ( ! in_array( null, $texts, true ) && Write::exact( self::hidden_parts( $now, $seen[0] ) ) !== Write::exact( self::hidden_parts( $then, $seen[1] ) ) ) {
 			$texts[1] .= "\n" . __( 'Changes in a part that is hidden here', 'site-switchboard' );
 		}
 		return ChangeText::section( $key, $texts[0], $texts[1] );
+	}
+
+	/**
+	 * What withhold_secrets() took out of a value, each part in its place.
+	 *
+	 * @param mixed $value
+	 * @param mixed $seen The value after withhold_secrets().
+	 * @return array<int|string,mixed>
+	 */
+	private static function hidden_parts( $value, $seen ): array {
+		$value = $value instanceof \JsonSerializable ? $value->jsonSerialize() : $value;
+		$seen  = $seen instanceof \JsonSerializable ? $seen->jsonSerialize() : $seen;
+		$value = is_object( $value ) ? get_object_vars( $value ) : $value;
+		$seen  = is_object( $seen ) ? get_object_vars( $seen ) : $seen;
+		if ( ! is_array( $value ) || ! is_array( $seen ) ) {
+			return $value === $seen ? array() : array( $value );
+		}
+		$parts = array();
+		foreach ( $value as $key => $item ) {
+			$parts[ $key ] = self::hidden_parts( $item, $seen[ $key ] ?? null );
+		}
+		return array_filter( $parts );
 	}
 
 	/**
