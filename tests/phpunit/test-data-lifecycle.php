@@ -209,6 +209,8 @@ class Test_Data_Lifecycle extends TestCase {
 		update_option( 'site_switchboard_cache_probe_lazy', 'lazy', false );
 		\RebelCode\SiteSwitchboard\Abilities\SiteGuide::save( array( 'guide' => 'Built on blocks' ) );
 		update_user_meta( $this->admin_id, 'site_switchboard_cache_probe', 'meta' );
+		$menu = wp_create_nav_menu( 'Made by an agent' );
+		add_term_meta( $menu, '_site_switchboard_created', time(), true );
 		$this->assertSame( 'lazy', get_option( 'site_switchboard_cache_probe_lazy' ) );
 		$this->assertSame( 'meta', get_user_meta( $this->admin_id, 'site_switchboard_cache_probe', true ) );
 		wp_cache_set( 'keep', 'kept', 'site_switchboard_test_other' );
@@ -233,6 +235,7 @@ class Test_Data_Lifecycle extends TestCase {
 		$this->assertFalse( get_option( 'site_switchboard_cache_probe_lazy' ) );
 		$this->assertFalse( get_option( \RebelCode\SiteSwitchboard\Abilities\SiteGuide::OPTION ), 'the site guide is gone' );
 		$this->assertSame( '', get_user_meta( $this->admin_id, 'site_switchboard_cache_probe', true ) );
+		$this->assertSame( '', get_term_meta( $menu, '_site_switchboard_created', true ) );
 		$this->assertSame( 'kept', wp_cache_get( 'keep', 'site_switchboard_test_other' ), 'other cache entries survive' );
 		$this->assertSame( array(), $ours, 'our block is gone from the file the doctor writes' );
 		$this->assertSame( array( 'RewriteBase /' ), $theirs );
