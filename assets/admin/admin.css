@@ -117,6 +117,7 @@
 .site-switchboard-migrate-form fieldset { display: flex; flex-wrap: wrap; gap: 8px 20px; border: 0; margin: 0; padding: 0; }
 .site-switchboard-steps { margin: 8px 0 12px 20px; }
 .site-switchboard-migrate-cols { gap: 0 32px; }
+.site-switchboard-migrate-cols > div:empty { display: none; }
 .site-switchboard-migrate-cols .site-switchboard-steps { margin-top: 12px; }
 .site-switchboard-migrate-notice form { margin: 0; }
 
