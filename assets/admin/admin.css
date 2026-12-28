@@ -159,6 +159,8 @@
 @media (max-width: 782px) {
 	.site-switchboard-wrap .button { display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; }
 }
+/* Code keeps its own reading direction on a right-to-left site. */
+.site-switchboard-raw pre, .site-switchboard-preview-code, .site-switchboard-diff table.diff td, .site-switchboard-field-value { unicode-bidi: plaintext; }
 .site-switchboard-run-banner form { margin: 0 0 8px; }
 .site-switchboard-run-panel { max-width: 640px; margin: 12px 0 16px; }
 .site-switchboard-run-abilities { display: grid; gap: 4px; max-height: 220px; overflow: auto; padding: 8px 0; }
