@@ -353,7 +353,8 @@ final class Posts {
 		$clauses = array();
 		foreach ( $types as $type ) {
 			$object = get_post_type_object( $type );
-			if ( ! $object instanceof \WP_Post_Type || ! current_user_can( $object->cap->edit_posts ) ) {
+			// Without map_meta_cap a type has no per-post capabilities, so nobody's right to edit one can be checked. Elementor's floating buttons are one.
+			if ( ! $object instanceof \WP_Post_Type || ! isset( $object->cap->edit_published_posts ) || ! current_user_can( $object->cap->edit_posts ) ) {
 				continue;
 			}
 			$hidden = current_user_can( $object->cap->edit_published_posts ) ? array() : array( 'publish', 'future' );

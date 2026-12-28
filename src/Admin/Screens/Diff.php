@@ -6,6 +6,7 @@ namespace RebelCode\SiteSwitchboard\Admin\Screens;
 
 use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Migration\Importer;
+use RebelCode\SiteSwitchboard\Packs\Bundled\Elementor;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Journal;
 
@@ -29,6 +30,9 @@ final class Diff {
 				return self::post( $before, $after );
 			case 'option':
 				return self::option( (string) $change['object_id'], $before, $after );
+			case Elementor::PAGE_TYPE:
+			case Elementor::KIT_TYPE:
+				return self::elementor( $before, $after );
 			case Importer::READ_ONLY:
 				return self::imported( $before, $after );
 			case Journal::BRIDGED:
@@ -169,6 +173,22 @@ final class Diff {
 			$html .= self::note( __( 'Option did not exist before.', 'site-switchboard' ) );
 		}
 		return $html . self::field_row( $name, $old, $new );
+	}
+
+	/**
+	 * @param mixed $before
+	 * @param mixed $after
+	 */
+	private static function elementor( $before, $after ): string {
+		$change = Elementor::history( (array) $before, (array) $after );
+		$html   = '';
+		foreach ( $change['lines'] as $line ) {
+			$html .= self::note( $line );
+		}
+		if ( $change['before'] || $change['after'] ) {
+			$html .= self::field_row( __( 'Settings', 'site-switchboard' ), $change['before'] ? self::pretty( $change['before'] ) : '', $change['after'] ? self::pretty( $change['after'] ) : '' );
+		}
+		return '' !== $html ? $html : self::note( __( 'No visible difference.', 'site-switchboard' ) );
 	}
 
 	/**

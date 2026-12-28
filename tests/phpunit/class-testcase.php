@@ -10,6 +10,18 @@ abstract class TestCase extends \WP_UnitTestCase {
 
 	protected int $admin_id = 0;
 
+	/**
+	 * WordPress deletes all posts after each class, Elementor's site style
+	 * among them, and without one its hook on the site title throws.
+	 */
+	public static function set_up_before_class(): void {
+		parent::set_up_before_class();
+		if ( class_exists( '\\Elementor\\Core\\Kits\\Manager' ) ) {
+			delete_option( \Elementor\Core\Kits\Manager::OPTION_ACTIVE );
+			\Elementor\Core\Kits\Manager::create_default_kit();
+		}
+	}
+
 	public function set_up(): void {
 		parent::set_up();
 		global $wpdb;

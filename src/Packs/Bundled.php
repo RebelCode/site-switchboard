@@ -12,6 +12,7 @@ use RebelCode\SiteSwitchboard\Abilities\Seo;
 use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Abilities\Templates;
 use RebelCode\SiteSwitchboard\Abilities\TermSeo;
+use RebelCode\SiteSwitchboard\Packs\Bundled\Elementor;
 use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerce;
 
 defined( 'ABSPATH' ) || exit;
@@ -29,5 +30,6 @@ final class Bundled {
 		Packs::register( 'global-styles', GlobalStyles::pack() );
 		Packs::register( 'menu-setup', Menus::pack() );
 		Packs::register( 'yoast-terms', TermSeo::pack() );
+		Packs::register( 'elementor', Elementor::pack() );
 	}
 }

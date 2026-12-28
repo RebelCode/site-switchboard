@@ -1,0 +1,929 @@
+<?php
+
+declare( strict_types=1 );
+
+namespace RebelCode\SiteSwitchboard\Packs\Bundled;
+
+use Elementor\Core\Frontend\Performance;
+use Elementor\Modules\NestedElements\Base\Widget_Nested_Base;
+use Elementor\Plugin;
+use Elementor\User;
+use RebelCode\SiteSwitchboard\Abilities\PostMeta;
+use RebelCode\SiteSwitchboard\Abilities\Redact;
+use RebelCode\SiteSwitchboard\Abilities\Support;
+use RebelCode\SiteSwitchboard\Abilities\Write;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * The settings of one Elementor element: what may be read, what may be
+ * written, and what a change does in words.
+ */
+final class ElementorSettings {
+
+	/** Ends a string that was shortened for reading, so it can't be saved back over the full one. */
+	public const CUT = '[cut: ask for this setting by name]';
+
+	private const DYNAMIC    = '__dynamic__';
+	private const GLOBALS    = '__globals__';
+	private const DEVICES    = '/_(?:widescreen|laptop|tablet_extra|tablet|mobile_extra|mobile)$/';
+	private const NO_VALUE   = array( 'section', 'tab', 'tabs', 'raw_html', 'heading', 'divider', 'button', 'alert', 'notice', 'deprecated_notice' );
+	private const ONE_VALUE  = array( 'text', 'textarea', 'wysiwyg', 'code', 'number', 'color', 'select', 'choose', 'switcher', 'font', 'date_time' );
+	private const HTML       = array( 'html', 'wp-widget-custom_html' );
+	private const TYPOGRAPHY = '/^(.*)_(?:font_family|font_size|font_weight|text_transform|font_style|text_decoration|line_height|letter_spacing|word_spacing)(?:_[a-z_]+)?$/';
+
+	/**
+	 * A registered element or widget type, or null.
+	 *
+	 * @return \Elementor\Element_Base|null
+	 */
+	public static function type( string $name ) {
+		$type = '' === $name ? null : ( Plugin::$instance->elements_manager->get_element_types( $name ) ?? Plugin::$instance->widgets_manager->get_widget_types( $name ) );
+		return is_object( $type ) ? $type : null;
+	}
+
+	/**
+	 * Elementor's newer elements keep typed values and their own styles
+	 * instead of controls.
+	 *
+	 * @param object $type
+	 */
+	public static function is_typed( $type ): bool {
+		return method_exists( $type, 'get_props_schema' );
+	}
+
+	/**
+	 * Widgets such as tabs whose children belong one to one to the items in their settings.
+	 */
+	public static function is_nested( string $name ): bool {
+		$type = self::type( $name );
+		return $type instanceof Widget_Nested_Base;
+	}
+
+	/**
+	 * @return array<string,array<string,mixed>>
+	 */
+	public static function controls( string $name ): array {
+		$type = self::type( $name );
+		if ( null === $type || self::is_typed( $type ) ) {
+			return array();
+		}
+		// Outside the editor Elementor keeps style controls apart and leaves them out unless asked.
+		$split = is_callable( array( Performance::class, 'set_use_style_controls' ) );
+		if ( $split ) {
+			Performance::set_use_style_controls( true );
+		}
+		try {
+			$stack = $type->get_stack();
+		} finally {
+			if ( $split ) {
+				Performance::set_use_style_controls( false );
+			}
+		}
+		return (array) $stack['controls'] + (array) ( $stack['style_controls'] ?? array() );
+	}
+
+	/**
+	 * @param array<string,mixed> $control
+	 */
+	public static function takes_value( array $control ): bool {
+		return ! in_array( (string) ( $control['type'] ?? '' ), self::NO_VALUE, true );
+	}
+
+	/**
+	 * @param array<string,array<string,mixed>> $controls
+	 * @return array<string,mixed>|null
+	 */
+	private static function control( array $controls, string $key ): ?array {
+		$control = $controls[ $key ] ?? null;
+		if ( null === $control && 1 === preg_match( self::DEVICES, $key ) ) {
+			$control = $controls[ (string) preg_replace( self::DEVICES, '', $key ) ] ?? null;
+			$control = isset( $control['responsive'] ) ? $control : null;
+		}
+		return null !== $control && self::takes_value( $control ) ? $control : null;
+	}
+
+	/**
+	 * Settings as an agent may see them: dynamic tags spelled out, secrets
+	 * withheld and contact details masked.
+	 *
+	 * @param array<string,mixed> $settings
+	 * @return array<string,mixed>
+	 */
+	public static function mask( array $settings ): array {
+		$settings = self::withhold_webhooks( (array) PostMeta::withhold_secrets( self::spell_out_dynamic( $settings ) ) );
+		return (array) Redact::personal( $settings, array(), true );
+	}
+
+	/**
+	 * @param array<mixed> $settings
+	 * @return array<mixed>
+	 */
+	private static function spell_out_dynamic( array $settings ): array {
+		foreach ( $settings as $key => $value ) {
+			if ( ! is_array( $value ) ) {
+				continue;
+			}
+			if ( self::DYNAMIC !== $key ) {
+				$settings[ $key ] = self::spell_out_dynamic( $value );
+				continue;
+			}
+			foreach ( $value as $name => $tag ) {
+				$data                      = is_string( $tag ) ? Plugin::$instance->dynamic_tags->tag_text_to_tag_data( $tag ) : null;
+				$settings[ $key ][ $name ] = array(
+					'tag'      => (string) ( $data['name'] ?? '' ),
+					'settings' => (array) ( $data['settings'] ?? array() ),
+				);
+			}
+		}
+		return $settings;
+	}
+
+	/**
+	 * A webhook address lets whoever holds it post to it, so it is a secret
+	 * even though its name doesn't say so.
+	 *
+	 * @param array<mixed> $settings
+	 * @return array<mixed>
+	 */
+	private static function withhold_webhooks( array $settings ): array {
+		foreach ( $settings as $key => $value ) {
+			if ( is_array( $value ) ) {
+				$settings[ $key ] = self::withhold_webhooks( $value );
+			} elseif ( is_string( $key ) && is_string( $value ) && false !== stripos( $key, 'webhook' ) && ! in_array( $value, array( '', 'yes', 'no' ), true ) ) {
+				$settings[ $key ] = PostMeta::WITHHELD;
+			}
+		}
+		return $settings;
+	}
+
+	/**
+	 * Works out a settings change without saving it.
+	 *
+	 * @param string              $name     Element or widget type.
+	 * @param array<string,mixed> $settings What is stored now.
+	 * @param array<string,mixed> $patch    Settings to change. Null removes one, an object is merged, a list replaces.
+	 * @return array{settings:array<string,mixed>,keys:array<int,string>,lines:array<int,string>,whole:array<int,string>,masked:bool}|\WP_Error
+	 */
+	public static function change( string $name, array $settings, array $patch ) {
+		$type = self::type( $name );
+		if ( null === $type ) {
+			return self::unknown_type( $name );
+		}
+		if ( self::is_typed( $type ) ) {
+			return self::typed_error( $name );
+		}
+		if ( in_array( $name, self::HTML, true ) && ! self::may_place_code( $name ) ) {
+			return self::code_error( $name );
+		}
+		if ( self::contains( $patch, self::CUT ) ) {
+			return Support::error( 'cut_value', __( 'A value was shortened when you read it, so saving it would lose the rest. Read that setting by name first. Nothing was changed.', 'site-switchboard' ), 409 );
+		}
+		if ( PostMeta::has_marker( $patch ) ) {
+			return PostMeta::withheld_error( $name );
+		}
+
+		$controls = self::controls( $name );
+		$new      = $settings;
+		$special  = array_intersect_key( $patch, array_flip( array( self::DYNAMIC, self::GLOBALS ) ) );
+		foreach ( array_diff_key( $patch, $special ) as $key => $value ) {
+			$key     = (string) $key;
+			$control = self::control( $controls, $key );
+			if ( null === $control ) {
+				/* translators: 1: setting name, 2: element type */
+				return Support::error( 'unknown_setting', sprintf( __( '"%1$s" is not a setting of %2$s. Read its settings with get-elementor-widget. Nothing was changed.', 'site-switchboard' ), $key, $name ) );
+			}
+			if ( null !== $value && ! empty( $settings[ self::DYNAMIC ][ $key ] ) ) {
+				/* translators: %s: setting name */
+				return Support::error( 'dynamic_setting', sprintf( __( '"%s" is filled in by a dynamic tag, so a fixed value would not show. Remove the tag first by passing __dynamic__ with this setting set to null. Nothing was changed.', 'site-switchboard' ), $key ), 409 );
+			}
+			$error = self::check( $name, $key, $control, $value );
+			if ( $error ) {
+				return $error;
+			}
+			$merged = self::merge( $settings[ $key ] ?? null, $value, $control, $key );
+			if ( is_wp_error( $merged ) ) {
+				return $merged;
+			}
+			if ( null === $merged ) {
+				unset( $new[ $key ] );
+				continue;
+			}
+			$new[ $key ] = $merged;
+			$new         = self::release_global( $new, $key );
+		}
+		foreach ( $special as $kind => $entries ) {
+			$result = self::DYNAMIC === $kind ? self::change_dynamic( $new, $entries, $controls ) : self::change_globals( $new, $entries, $controls );
+			if ( is_wp_error( $result ) ) {
+				return $result;
+			}
+			$new = $result;
+		}
+
+		$keys = self::changed_keys( $settings, $new );
+		$was  = self::mask( $settings );
+		$old  = self::spell_out_dynamic( $settings );
+		$now  = self::spell_out_dynamic( $new );
+		foreach ( $keys as $key ) {
+			if ( self::hits_masked( $old[ $key ] ?? null, $was[ $key ] ?? null, $now[ $key ] ?? null ) ) {
+				return PostMeta::withheld_error( $key );
+			}
+		}
+		if ( Redact::adds_masked( (string) wp_json_encode( $new ), (string) wp_json_encode( $settings ) ) ) {
+			return Redact::masked_write_error();
+		}
+		$shown = self::mask( $new );
+		return array(
+			'settings' => $new,
+			'keys'     => $keys,
+			'lines'    => self::describe( $name, $controls, $keys, $was, $shown ),
+			'whole'    => self::describe( $name, $controls, $keys, $was, $shown, true ),
+			'masked'   => self::hides( $settings, $keys ) || self::hides( $new, $keys ),
+		);
+	}
+
+	/**
+	 * @param array<mixed> $old
+	 * @param array<mixed> $new
+	 * @return array<int,string>
+	 */
+	public static function changed_keys( array $old, array $new ): array {
+		$keys = array();
+		foreach ( array_unique( array_merge( array_keys( $old ), array_keys( $new ) ) ) as $key ) {
+			if ( ( $old[ $key ] ?? null ) !== ( $new[ $key ] ?? null ) ) {
+				$keys[] = (string) $key;
+			}
+		}
+		return $keys;
+	}
+
+	/**
+	 * Whether part of these settings is withheld or masked when a person reads them.
+	 *
+	 * @param array<string,mixed> $settings
+	 * @param array<int,string>   $keys
+	 */
+	public static function hides( array $settings, array $keys ): bool {
+		$settings = self::spell_out_dynamic( array_intersect_key( $settings, array_flip( $keys ) ) );
+		foreach ( self::mask( $settings ) as $key => $value ) {
+			if ( $value !== $settings[ $key ] || self::raw( $value ) !== self::raw( $value, false ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a change would replace or drop a withheld value, or store what
+	 * a masked one looked like.
+	 *
+	 * @param mixed $old
+	 * @param mixed $seen The old value as an agent sees it.
+	 * @param mixed $new
+	 */
+	private static function hits_masked( $old, $seen, $new ): bool {
+		if ( $old === $seen ) {
+			return false;
+		}
+		if ( ! is_array( $old ) || ! is_array( $seen ) ) {
+			return PostMeta::WITHHELD === $seen ? $new !== $old : $new === $seen;
+		}
+		$new  = self::by_id( is_array( $new ) ? $new : array() );
+		$seen = self::by_id( $seen );
+		foreach ( self::by_id( $old ) as $key => $item ) {
+			if ( array_key_exists( $key, $seen ) && self::hits_masked( $item, $seen[ $key ], $new[ $key ] ?? null ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A repeater's items keyed by their _id, so moving one doesn't look like changing it.
+	 *
+	 * @param array<mixed> $items
+	 * @return array<mixed>
+	 */
+	private static function by_id( array $items ): array {
+		$ids = array_column( $items, '_id' );
+		return $ids && count( $ids ) === count( $items ) && count( array_unique( $ids ) ) === count( $ids ) ? array_combine( $ids, $items ) : $items;
+	}
+
+	/**
+	 * @param mixed               $old
+	 * @param mixed               $value
+	 * @param array<string,mixed> $control
+	 * @return mixed|\WP_Error
+	 */
+	private static function merge( $old, $value, array $control, string $key ) {
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+		$is_map = array() !== $value && array_keys( $value ) !== range( 0, count( $value ) - 1 );
+		if ( isset( $control['fields'] ) ) {
+			if ( ! $is_map ) {
+				return self::with_ids( $value );
+			}
+			$items = self::by_id( is_array( $old ) ? $old : array() );
+			foreach ( $value as $id => $fields ) {
+				if ( ! isset( $items[ $id ]['_id'] ) ) {
+					/* translators: 1: item id, 2: setting name */
+					return Support::error( 'unknown_item', sprintf( __( 'There is no item "%1$s" in "%2$s". Use the _id of an item, or pass the whole list. Nothing was changed.', 'site-switchboard' ), $id, $key ), 404 );
+				}
+				if ( null === $fields ) {
+					unset( $items[ $id ] );
+					continue;
+				}
+				$items[ $id ] = self::merge_map( $items[ $id ], (array) $fields );
+			}
+			return array_values( $items );
+		}
+		return $is_map && is_array( $old ) ? self::merge_map( $old, $value ) : $value;
+	}
+
+	/**
+	 * @param array<mixed> $old
+	 * @param array<mixed> $patch
+	 * @return array<mixed>
+	 */
+	private static function merge_map( array $old, array $patch ): array {
+		foreach ( $patch as $key => $value ) {
+			if ( null === $value ) {
+				unset( $old[ $key ] );
+				continue;
+			}
+			$deeper      = is_array( $value ) && is_string( key( $value ) ) && isset( $old[ $key ] ) && is_array( $old[ $key ] );
+			$old[ $key ] = $deeper ? self::merge_map( $old[ $key ], $value ) : $value;
+		}
+		return $old;
+	}
+
+	/**
+	 * @param array<int,mixed> $items
+	 * @return array<int,mixed>
+	 */
+	private static function with_ids( array $items ): array {
+		foreach ( $items as $index => $item ) {
+			if ( is_array( $item ) && empty( $item['_id'] ) ) {
+				$items[ $index ]['_id'] = ElementorTree::new_id();
+			}
+		}
+		return $items;
+	}
+
+	/**
+	 * A fixed value only shows once the site-wide style on the same setting is let go.
+	 *
+	 * @param array<string,mixed> $settings
+	 * @return array<string,mixed>
+	 */
+	private static function release_global( array $settings, string $key ): array {
+		$linked = array( $key );
+		if ( 1 === preg_match( self::TYPOGRAPHY, $key, $match ) ) {
+			$linked[] = $match[1] . '_typography';
+		}
+		foreach ( $linked as $name ) {
+			if ( ! empty( $settings[ self::GLOBALS ][ $name ] ) ) {
+				$settings[ self::GLOBALS ][ $name ] = '';
+			}
+		}
+		return $settings;
+	}
+
+	/**
+	 * @param array<string,mixed>               $settings
+	 * @param mixed                             $entries
+	 * @param array<string,array<string,mixed>> $controls
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	private static function change_globals( array $settings, $entries, array $controls ) {
+		foreach ( is_array( $entries ) ? $entries : array() as $key => $value ) {
+			$key = (string) $key;
+			if ( null === $value || '' === $value ) {
+				unset( $settings[ self::GLOBALS ][ $key ] );
+				continue;
+			}
+			if ( null === self::control( $controls, $key ) || ! is_string( $value ) || 1 !== preg_match( '#^globals/(?:colors|typography)\?id=[A-Za-z0-9_-]+$#', $value ) ) {
+				/* translators: %s: setting name */
+				return Support::error( 'bad_global', sprintf( __( '"%s" can only point to a site colour or font, written as globals/colors?id=primary or globals/typography?id=primary, on a setting this element has. Nothing was changed.', 'site-switchboard' ), $key ) );
+			}
+			$settings[ self::GLOBALS ][ $key ] = $value;
+		}
+		if ( empty( $settings[ self::GLOBALS ] ) ) {
+			unset( $settings[ self::GLOBALS ] );
+		}
+		return $settings;
+	}
+
+	/**
+	 * @param array<string,mixed>               $settings
+	 * @param mixed                             $entries
+	 * @param array<string,array<string,mixed>> $controls
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	private static function change_dynamic( array $settings, $entries, array $controls ) {
+		foreach ( is_array( $entries ) ? $entries : array() as $key => $value ) {
+			$key = (string) $key;
+			if ( null === $value ) {
+				unset( $settings[ self::DYNAMIC ][ $key ] );
+				continue;
+			}
+			if ( ! self::may_place_code() ) {
+				return self::code_error( $key );
+			}
+			$tag  = is_array( $value ) ? (string) ( $value['tag'] ?? '' ) : '';
+			$args = is_array( $value ) ? Support::arr( $value['settings'] ?? array() ) : array();
+			if ( null === self::control( $controls, $key ) || ! Plugin::$instance->dynamic_tags->get_tag_info( $tag ) ) {
+				/* translators: 1: setting name, 2: dynamic tag name */
+				return Support::error( 'bad_dynamic', sprintf( __( '"%1$s" cannot be filled by the dynamic tag "%2$s": the setting or the tag does not exist here. Nothing was changed.', 'site-switchboard' ), $key, $tag ) );
+			}
+			$reason = self::unsafe( $args, $key, false, true );
+			if ( null !== $reason ) {
+				return self::unsafe_error( $key, $reason );
+			}
+			$settings[ self::DYNAMIC ][ $key ] = Plugin::$instance->dynamic_tags->tag_data_to_tag_text( ElementorTree::new_id(), $tag, $args );
+		}
+		if ( empty( $settings[ self::DYNAMIC ] ) ) {
+			unset( $settings[ self::DYNAMIC ] );
+		}
+		return $settings;
+	}
+
+	/**
+	 * Whether a value may be stored in a setting.
+	 *
+	 * @param array<string,mixed> $control
+	 * @param mixed               $value
+	 */
+	private static function check( string $name, string $key, array $control, $value ): ?\WP_Error {
+		if ( null === $value ) {
+			return null;
+		}
+		$kind = (string) ( $control['type'] ?? '' );
+		if ( isset( $control['fields'] ) ) {
+			return self::check_items( $name, $key, (array) $control['fields'], $value );
+		}
+		$is_list = is_array( $value );
+		if ( ( $is_list && in_array( $kind, self::ONE_VALUE, true ) ) || ( ! $is_list && is_array( $control['default'] ?? null ) ) ) {
+			/* translators: 1: setting name, 2: control type, 3: example value */
+			return Support::error( 'bad_value', sprintf( __( 'That value does not fit "%1$s" (%2$s). Its default looks like this: %3$s. Nothing was changed.', 'site-switchboard' ), $key, $kind, (string) wp_json_encode( self::default_of( $key, $control ) ) ) );
+		}
+		$options = $control['options'] ?? null;
+		if ( in_array( $kind, array( 'select', 'choose' ), true ) && is_array( $options ) && $options && empty( $control['groups'] ) && '' !== $value && ! isset( $options[ is_scalar( $value ) ? (string) $value : '' ] ) ) {
+			/* translators: 1: setting name, 2: accepted values */
+			return Support::error( 'bad_value', sprintf( __( '"%1$s" accepts: %2$s. Nothing was changed.', 'site-switchboard' ), $key, implode( ', ', array_filter( array_map( 'strval', array_keys( $options ) ), 'strlen' ) ) ) );
+		}
+		$empty = '' === $value || array() === $value;
+		$may   = self::may_place_code( $name );
+		if ( ! $empty && ! $may && self::is_code( $name, $key, $kind ) ) {
+			return self::code_error( $key );
+		}
+		$reason = self::unsafe( $value, $key, ! empty( $control['selectors'] ), $may );
+		return null === $reason ? null : self::unsafe_error( $key, $reason );
+	}
+
+	/**
+	 * @param array<mixed> $fields
+	 * @param mixed        $value
+	 */
+	private static function check_items( string $name, string $key, array $fields, $value ): ?\WP_Error {
+		$controls = self::by_name( $fields );
+		foreach ( is_array( $value ) ? $value : array( $value ) as $item ) {
+			if ( null === $item ) {
+				continue;
+			}
+			if ( ! is_array( $item ) ) {
+				/* translators: %s: setting name */
+				return Support::error( 'bad_value', sprintf( __( '"%s" takes a list of objects, or an object of item _id to the fields to change. Nothing was changed.', 'site-switchboard' ), $key ) );
+			}
+			foreach ( $item as $field => $field_value ) {
+				if ( '_id' === $field && is_scalar( $field_value ) && 1 === preg_match( '/^[A-Za-z0-9_-]{1,40}$/', (string) $field_value ) ) {
+					continue;
+				}
+				$control = self::control( $controls, (string) $field );
+				if ( null === $control ) {
+					/* translators: 1: field name, 2: setting name, 3: accepted field names */
+					return Support::error( 'unknown_setting', sprintf( __( '"%1$s" is not a field of the items in "%2$s". Fields: %3$s. Nothing was changed.', 'site-switchboard' ), $field, $key, implode( ', ', array_keys( array_filter( $controls, array( __CLASS__, 'takes_value' ) ) ) ) ) );
+				}
+				$error = self::check( $name, (string) $field, $control, $field_value );
+				if ( $error ) {
+					return $error;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The fields of a repeater's items, keyed by the name an item stores them under.
+	 *
+	 * @param array<mixed> $fields
+	 * @return array<string,array<string,mixed>>
+	 */
+	private static function by_name( array $fields ): array {
+		$controls = array();
+		foreach ( $fields as $id => $field ) {
+			$controls[ (string) ( $field['name'] ?? $id ) ] = (array) $field;
+		}
+		return $controls;
+	}
+
+	/**
+	 * A setting's default as an agent may see it. A widget can fill one in
+	 * from the site, such as the administrator's address in a form.
+	 *
+	 * @param array<string,mixed> $control
+	 * @return mixed
+	 */
+	public static function default_of( string $key, array $control ) {
+		return self::mask( array( $key => $control['default'] ?? '' ) )[ $key ];
+	}
+
+	/**
+	 * Settings that put code or raw attributes on the page.
+	 */
+	private static function is_code( string $name, string $key, string $kind ): bool {
+		return 'code' === $kind || in_array( $key, array( 'custom_css', '_attributes', 'custom_attributes' ), true ) || ( in_array( $name, self::HTML, true ) && in_array( $key, array( 'html', 'wp' ), true ) );
+	}
+
+	/**
+	 * Why a value can't be stored, or null. Script addresses are never
+	 * accepted; markup and styles that can run or restyle the page need
+	 * unfiltered_html, which a connection's role limit holds back.
+	 *
+	 * @param mixed $value
+	 * @param bool  $style   Whether the value ends up in the page's stylesheet.
+	 * @param bool  $trusted Whether code is allowed.
+	 */
+	private static function unsafe( $value, string $key, bool $style, bool $trusted ): ?string {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $name => $item ) {
+				$name = is_string( $name ) ? $name : $key;
+				if ( ! $trusted && 'custom_attributes' === $name && '' !== $item && null !== $item ) {
+					return __( 'custom attributes need an administrator who may post unfiltered HTML', 'site-switchboard' );
+				}
+				$reason = self::unsafe( $item, $name, $style, $trusted );
+				if ( null !== $reason ) {
+					return $reason;
+				}
+			}
+			return null;
+		}
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		$text   = (string) preg_replace( '/[\x00-\x1f\x7f]+/', '', html_entity_decode( html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		$is_url = 1 === preg_match( '/(?:^|_)(?:url|href|src|link)$/i', $key );
+		$script = $is_url
+			? 1 === preg_match( '/^(?:javascript|vbscript|data):/i', (string) preg_replace( '/\s+/', '', $text ) )
+			: 1 === preg_match( '/^\s*(?:javascript|vbscript):\S/i', $text );
+		if ( $script || 1 === preg_match( '/<[^>]*\s(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)\s*=\s*["\']?\s*(?:javascript|vbscript|data:text)/i', $text ) ) {
+			return __( 'it holds a script address', 'site-switchboard' );
+		}
+		if ( $trusted ) {
+			return null;
+		}
+		if ( 1 === preg_match( '#<\s*/?\s*(?:script|style|iframe|object|embed|form|link|meta|base|svg|math)\b#i', $text ) || 1 === preg_match( '#<[^>]*[\s/"\']on[a-z]+\s*=#i', $text ) ) {
+			return __( 'scripts, embeds and event handlers need an administrator who may post unfiltered HTML', 'site-switchboard' );
+		}
+		if ( $style && 1 === preg_match( '#[{}<>;\\\\]|/\*|@import|expression\s*\(#i', $text ) ) {
+			return __( 'custom CSS needs an administrator who may post unfiltered HTML', 'site-switchboard' );
+		}
+		return null;
+	}
+
+	/**
+	 * Whether the current user may put code on a page. WordPress has a rule
+	 * for all code, and Elementor one more for its HTML widgets.
+	 *
+	 * @param string $name Element or widget type the code goes in.
+	 */
+	public static function may_place_code( string $name = '' ): bool {
+		return current_user_can( 'unfiltered_html' )
+			&& ( ! in_array( $name, self::HTML, true ) || ! is_callable( array( User::class, 'is_current_user_can_use_custom_html' ) ) || User::is_current_user_can_use_custom_html() );
+	}
+
+	/**
+	 * The code in an element's settings, by setting: scripts, custom
+	 * attributes, custom CSS, dynamic tags and the like.
+	 *
+	 * @param array<string,mixed> $settings
+	 * @return array<string,array<int,string>>
+	 */
+	public static function code_in( string $name, array $settings ): array {
+		$controls = self::controls( $name );
+		$found    = array();
+		foreach ( $settings as $key => $value ) {
+			$found[ (string) $key ] = self::code_parts( $name, (string) $key, self::control_of( $controls, (string) $key ), $value );
+		}
+		return array_filter( $found );
+	}
+
+	/**
+	 * @param array<string,mixed> $control
+	 * @param mixed               $value
+	 * @return array<int,string>
+	 */
+	private static function code_parts( string $name, string $key, array $control, $value ): array {
+		if ( empty( $value ) ) {
+			return array();
+		}
+		if ( isset( $control['fields'] ) && is_array( $value ) ) {
+			$fields = self::by_name( (array) $control['fields'] );
+			$found  = array();
+			foreach ( $value as $item ) {
+				foreach ( is_array( $item ) ? $item : array() as $field => $part ) {
+					$found = array_merge( $found, self::code_parts( $name, (string) $field, $fields[ $field ] ?? array(), $part ) );
+				}
+			}
+			return $found;
+		}
+		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, ! empty( $control['selectors'] ), false );
+		return $is_code ? array( $key . ':' . Write::exact( $value ) ) : array();
+	}
+
+	public static function code_error( string $what ): \WP_Error {
+		/* translators: %s: setting or element name */
+		return Support::error( 'code_not_allowed', sprintf( __( '"%s" can place code on the site, which this connection or its user may not do. Ask an administrator to make this change in Elementor. Nothing was changed.', 'site-switchboard' ), $what ), 403 );
+	}
+
+	private static function unsafe_error( string $key, string $reason ): \WP_Error {
+		/* translators: 1: setting name, 2: reason */
+		return Support::error( 'unsafe_value', sprintf( __( 'The value for "%1$s" was refused: %2$s. Nothing was changed.', 'site-switchboard' ), $key, $reason ), 403 );
+	}
+
+	public static function unknown_type( string $name ): \WP_Error {
+		/* translators: %s: element or widget type */
+		return Support::error( 'unknown_widget', sprintf( __( 'This site has no Elementor widget or element called "%s". List them with get-elementor-widget. Nothing was changed.', 'site-switchboard' ), $name ), 404 );
+	}
+
+	public static function typed_error( string $name ): \WP_Error {
+		/* translators: %s: element type */
+		return Support::error( 'typed_element', sprintf( __( '"%s" is one of Elementor\'s newer version 4 elements. It can be read, moved and removed here; edit, add or copy it in the Elementor editor. Nothing was changed.', 'site-switchboard' ), $name ), 409 );
+	}
+
+	/**
+	 * @param mixed $value
+	 */
+	private static function contains( $value, string $needle ): bool {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $item ) {
+				if ( self::contains( $item, $needle ) ) {
+					return true;
+				}
+			}
+			return false;
+		}
+		return is_string( $value ) && false !== strpos( $value, $needle );
+	}
+
+	/**
+	 * What changed, in the words of the Elementor panel.
+	 *
+	 * @param string                            $name     Element or widget type.
+	 * @param array<string,array<string,mixed>> $controls
+	 * @param array<int,string>                 $keys
+	 * @param array<string,mixed>               $was      Masked.
+	 * @param array<string,mixed>               $now      Masked.
+	 * @param bool                              $whole    Whether a value the short form can't show in full is added as it is stored.
+	 * @return array<int,string>
+	 */
+	public static function describe( string $name, array $controls, array $keys, array $was, array $now, bool $whole = false ): array {
+		$lines = array();
+		foreach ( $keys as $key ) {
+			$old = $was[ $key ] ?? null;
+			$new = $now[ $key ] ?? null;
+			if ( in_array( $key, array( self::GLOBALS, self::DYNAMIC ), true ) ) {
+				$old = (array) $old;
+				$new = (array) $new;
+				foreach ( self::changed_keys( $old, $new ) as $entry ) {
+					$label = self::label( $controls, $entry );
+					/* translators: %s: setting name */
+					$label   = self::GLOBALS === $key ? sprintf( __( '%s (site style)', 'site-switchboard' ), $label ) : sprintf( __( '%s (dynamic)', 'site-switchboard' ), $label );
+					$lines[] = self::line( $label, $old[ $entry ] ?? null, $new[ $entry ] ?? null, self::DYNAMIC === $key, $whole );
+				}
+				continue;
+			}
+			$control = self::control_of( $controls, $key );
+			$label   = self::label( $controls, $key );
+			if ( isset( $control['fields'] ) ) {
+				$lines = array_merge( $lines, self::describe_items( $name, $label, self::by_name( (array) $control['fields'] ), Support::arr( $old ), Support::arr( $new ), $whole ) );
+				continue;
+			}
+			$code    = self::code_parts( $name, $key, $control, $old ) || self::code_parts( $name, $key, $control, $new );
+			$lines[] = self::line( $label, $old, $new, $code, $whole );
+		}
+		return $lines;
+	}
+
+	/**
+	 * @param array<string,array<string,mixed>> $fields
+	 * @param array<mixed>                      $was
+	 * @param array<mixed>                      $now
+	 * @return array<int,string>
+	 */
+	private static function describe_items( string $name, string $label, array $fields, array $was, array $now, bool $whole ): array {
+		$was   = self::by_id( $was );
+		$now   = self::by_id( $now );
+		$lines = array();
+		foreach ( array_keys( $was + $now ) as $id ) {
+			$old = Support::arr( $was[ $id ] ?? null );
+			$new = Support::arr( $now[ $id ] ?? null );
+			/* translators: 1: setting that holds a list, 2: position in the list, starting at 1 */
+			$item = sprintf( __( '%1$s, item %2$d', 'site-switchboard' ), $label, (int) array_search( $id, array_keys( isset( $now[ $id ] ) ? $now : $was ), true ) + 1 );
+			if ( ! isset( $now[ $id ] ) ) {
+				$text = ElementorTree::excerpt( $old );
+				/* translators: 1: list item, 2: the text in it */
+				$lines[] = '' === $text ? sprintf( __( '%s: removed', 'site-switchboard' ), $item ) : sprintf( __( '%1$s: removed ("%2$s")', 'site-switchboard' ), $item, $text );
+				continue;
+			}
+			if ( ! isset( $was[ $id ] ) ) {
+				/* translators: %s: list item */
+				$lines[] = sprintf( __( '%s: added', 'site-switchboard' ), $item );
+			}
+			foreach ( self::describe( $name, $fields, array_values( array_diff( self::changed_keys( $old, $new ), array( '_id' ) ) ), $old, $new, $whole ) as $line ) {
+				$lines[] = $item . '. ' . $line;
+			}
+		}
+		if ( array_keys( array_intersect_key( $was, $now ) ) !== array_keys( array_intersect_key( $now, $was ) ) ) {
+			/* translators: %s: setting that holds a list */
+			$lines[] = sprintf( __( '%s: the order of the items changes', 'site-switchboard' ), $label );
+		}
+		return $lines;
+	}
+
+	/**
+	 * @param mixed $was
+	 * @param mixed $now
+	 * @param bool  $code Whether either value holds code.
+	 */
+	private static function line( string $label, $was, $now, bool $code, bool $whole ): string {
+		$old = self::shorten( $was );
+		$new = self::shorten( $now );
+		if ( self::raw( $was ) === self::raw( $now ) ) {
+			/* translators: %s: setting name */
+			return sprintf( __( '%s: changes in a part that is hidden here', 'site-switchboard' ), $label );
+		}
+		if ( $whole && ( $code || ! self::says_all( $was, $old ) || ! self::says_all( $now, $new ) ) ) {
+			return self::whole_line( $label, self::raw( $was ), self::raw( $now ), $code );
+		}
+		if ( $code ) {
+			/* translators: %s: setting name */
+			$label = sprintf( __( '%s (contains code)', 'site-switchboard' ), $label );
+		}
+		if ( $old === $new ) {
+			/* translators: %s: setting name */
+			return sprintf( __( '%s: formatting or details', 'site-switchboard' ), $label );
+		}
+		if ( '' === $old ) {
+			/* translators: 1: setting name, 2: new value */
+			return sprintf( __( '%1$s: set to "%2$s"', 'site-switchboard' ), $label, $new );
+		}
+		if ( '' === $new ) {
+			/* translators: 1: setting name, 2: previous value */
+			return sprintf( __( '%1$s: "%2$s" cleared', 'site-switchboard' ), $label, $old );
+		}
+		/* translators: 1: setting name, 2: previous value, 3: new value */
+		return sprintf( __( '%1$s: "%2$s" to "%3$s"', 'site-switchboard' ), $label, $old, $new );
+	}
+
+	private static function whole_line( string $label, string $was, string $now, bool $code ): string {
+		if ( $code ) {
+			/* translators: %s: setting name */
+			$label = sprintf( __( '%s (contains code)', 'site-switchboard' ), $label );
+		} elseif ( 1 === preg_match( '#<[a-z!/?]#i', $was . $now ) ) {
+			/* translators: %s: setting name */
+			$label = sprintf( __( '%s (contains HTML code)', 'site-switchboard' ), $label );
+		}
+		if ( '' === $was ) {
+			/* translators: %s: setting name; the new value follows on its own line */
+			return sprintf( __( '%s, set to:', 'site-switchboard' ), $label ) . "\n" . $now;
+		}
+		if ( '' === $now ) {
+			/* translators: %s: setting name; the previous value follows on its own line */
+			return sprintf( __( '%s, cleared. It was:', 'site-switchboard' ), $label ) . "\n" . $was;
+		}
+		/* translators: %s: setting name; the previous value follows on its own line */
+		return sprintf( __( '%s, before:', 'site-switchboard' ), $label ) . "\n" . $was . "\n" . __( 'After:', 'site-switchboard' ) . "\n" . $now;
+	}
+
+	/**
+	 * A value as it is stored, on one line when it is a list or an object.
+	 *
+	 * @param mixed $value
+	 */
+	private static function raw( $value, bool $mask = true ): string {
+		if ( is_array( $value ) ) {
+			$value = array() === $value ? '' : (string) wp_json_encode( $value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		}
+		$text = is_scalar( $value ) ? (string) $value : '';
+		return $mask ? Redact::mask( $text ) : $text;
+	}
+
+	/**
+	 * Whether the short form of a value leaves nothing out.
+	 *
+	 * @param mixed $value
+	 */
+	private static function says_all( $value, string $short ): bool {
+		$left = array();
+		if ( is_array( $value ) && isset( $value['size'] ) ) {
+			$left = array_diff_key( $value, array_flip( array( 'size', 'unit' ) ) );
+		} elseif ( is_array( $value ) && isset( $value['url'] ) ) {
+			$left = array_diff_key( $value, array_flip( array( 'url', 'id', 'source' ) ) );
+		} elseif ( is_array( $value ) && isset( $value['tag'] ) ) {
+			$left = array_diff_key( $value, array( 'tag' => true ) );
+		}
+		return ! array_filter( $left ) && self::raw( self::gist( $value ) ) === $short;
+	}
+
+	/**
+	 * @param array<string,array<string,mixed>> $controls
+	 * @return array<string,mixed>
+	 */
+	private static function control_of( array $controls, string $key ): array {
+		return $controls[ $key ] ?? $controls[ (string) preg_replace( self::DEVICES, '', $key ) ] ?? array();
+	}
+
+	/**
+	 * @param array<string,array<string,mixed>> $controls
+	 */
+	public static function label( array $controls, string $key ): string {
+		$control = self::control_of( $controls, $key );
+		$label   = is_string( $control['label'] ?? null ) ? trim( wp_strip_all_tags( $control['label'] ) ) : '';
+		$label   = '' !== $label ? $label : ucfirst( trim( str_replace( '_', ' ', $key ) ) );
+		return 1 === preg_match( self::DEVICES, $key, $device ) ? $label . ' (' . str_replace( '_', ' ', trim( $device[0], '_' ) ) . ')' : $label;
+	}
+
+	/**
+	 * The part of a value that tells it apart: a size with its unit, an address, a tag.
+	 *
+	 * @param mixed $value
+	 * @return mixed
+	 */
+	private static function gist( $value ) {
+		if ( is_array( $value ) ) {
+			if ( isset( $value['size'] ) && is_scalar( $value['size'] ) ) {
+				return '' === $value['size'] ? '' : $value['size'] . ( is_scalar( $value['unit'] ?? '' ) ? (string) ( $value['unit'] ?? '' ) : '' );
+			}
+			foreach ( array( 'url', 'tag' ) as $key ) {
+				if ( isset( $value[ $key ] ) && is_string( $value[ $key ] ) ) {
+					return $value[ $key ];
+				}
+			}
+		}
+		return $value;
+	}
+
+	/**
+	 * @param mixed $value
+	 */
+	private static function shorten( $value ): string {
+		return self::text( self::raw( self::gist( $value ) ), 100 );
+	}
+
+	public static function text( string $value, int $length ): string {
+		$text = trim( (string) preg_replace( '/\s+/u', ' ', Support::text( Redact::mask( $value ) ) ) );
+		return mb_strlen( $text ) > $length ? mb_substr( $text, 0, $length ) . '…' : $text;
+	}
+
+	/**
+	 * Shortens long strings and lists where that happened.
+	 *
+	 * @param mixed             $value
+	 * @param array<int,string> $cut
+	 * @return mixed
+	 */
+	public static function trim_long( $value, int $length, array &$cut, string $path = '' ) {
+		if ( is_array( $value ) ) {
+			foreach ( $value as $key => $item ) {
+				$value[ $key ] = self::trim_long( $item, $length, $cut, '' === $path ? (string) $key : $path . '.' . $key );
+			}
+			return $value;
+		}
+		if ( is_string( $value ) && mb_strlen( $value ) > $length ) {
+			$cut[] = $path;
+			return mb_substr( $value, 0, $length ) . '… ' . self::CUT;
+		}
+		return $value;
+	}
+
+	/**
+	 * The stored settings with only the changed ones taken from a save.
+	 *
+	 * @param array<string,mixed> $saved
+	 * @param array<string,mixed> $original
+	 * @param array<int,string>   $changed
+	 * @return array<string,mixed>
+	 */
+	public static function keep( array $saved, array $original, array $changed ): array {
+		foreach ( $changed as $key ) {
+			if ( array_key_exists( $key, $saved ) ) {
+				$original[ $key ] = $saved[ $key ];
+			} else {
+				unset( $original[ $key ] );
+			}
+		}
+		return $original;
+	}
+}

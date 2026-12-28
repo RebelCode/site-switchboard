@@ -214,6 +214,6 @@ final class Preview {
 			$lines[] = $list['label'] . ': ' . ( $list['items'] ? implode( '; ', $list['items'] ) : __( 'none', 'site-switchboard' ) );
 		}
 		$text = implode( "\n", $lines );
-		return $max > 0 && mb_strlen( $text ) > $max ? mb_substr( $text, 0, $max ) . '…' : $text;
+		return $max > 0 && mb_strlen( $text ) > $max ? mb_substr( $text, 0, $max ) . '… ' . __( '[shortened: the whole summary is on the Approvals screen]', 'site-switchboard' ) : $text;
 	}
 }
