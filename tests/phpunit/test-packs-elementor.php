@@ -2323,6 +2323,7 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			'<b data-caption="<img alt=\'>\' src=x onerror=alert(1)>">Hi</b>',
 			'<noscript><p title="</noscript><img src=x>">Hi</p></noscript>',
 			'<p title="Hi" onclick="alert(1)"',
+			'<p 1 onclick="alert(1)">Hi</p>',
 		);
 		$links = array(
 			"<a\nhref=\"javascript:alert(1)\">Go</a>",
@@ -2351,6 +2352,7 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			'I <3 you, 5 < 6 and 7 > 6',
 			"<p class=\"on\">One<br/>Two &amp; three</p>\n<!-- more -->",
 			'<img src="x.jpg" alt="the switch is on = lit">',
+			'<p class="on" 1>Hi</p>',
 			'<a href="https://example.com/data=javascript-guide">Go</a>',
 			'<b data-caption="&lt;em&gt;Hi&lt;/em&gt;">Hi</b>',
 		);

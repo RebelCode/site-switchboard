@@ -1001,7 +1001,7 @@ final class ElementorSettings {
 		$tags  = new \WP_HTML_Tag_Processor( $html );
 		while ( $tags->next_token() ) {
 			$inside = '#text' === $tags->get_token_type() ? array() : array( $tags->get_modifiable_text() );
-			foreach ( (array) $tags->get_attribute_names_with_prefix( '' ) as $name ) {
+			foreach ( array_map( 'strval', (array) $tags->get_attribute_names_with_prefix( '' ) ) as $name ) {
 				$value    = (string) $tags->get_attribute( $name );
 				$inside[] = $value;
 				if ( 1 === preg_match( '/^(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)$/D', $name ) && 1 === preg_match( '/^\s*(?:javascript|vbscript|data:text)/i', self::without_controls( $value ) ) ) {
