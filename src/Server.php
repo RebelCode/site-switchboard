@@ -6,6 +6,7 @@ namespace RebelCode\SiteSwitchboard;
 
 use RebelCode\SiteSwitchboard\Abilities\Catalog;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
+use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Abilities\Support;
 use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
@@ -178,7 +179,7 @@ final class Server {
 			McpErrorHandler::class,
 			\WP\MCP\Infrastructure\Observability\NullMcpObservabilityHandler::class,
 			$tools,
-			array(),
+			SiteGuide::resources(),
 			array(),
 			array( __CLASS__, 'transport_permission_check' )
 		);
@@ -192,7 +193,7 @@ final class Server {
 		 *
 		 * @param string $description
 		 */
-		return (string) apply_filters( 'site_switchboard_server_description', $description );
+		return (string) apply_filters( 'site_switchboard_server_description', $description . SiteGuide::instructions() );
 	}
 
 	/**

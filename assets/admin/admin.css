@@ -136,3 +136,18 @@
 	.site-switchboard-conn td { padding-block: 0.25rem; }
 	.site-switchboard-conn td[data-label]::before { content: attr(data-label); display: block; font-weight: 600; }
 }
+
+.site-switchboard-guide-switches { flex-direction: column; align-items: flex-start; gap: 10px; }
+.site-switchboard-guide-switches label { display: flex; gap: 8px; align-items: flex-start; }
+.site-switchboard-guide-switches input[type="checkbox"] { flex-shrink: 0; margin: 1px 0 0; }
+.site-switchboard-guide-field h2 { font-size: 1.1em; margin: 20px 0 8px; padding: 0; }
+.site-switchboard-guide-field textarea { display: block; width: 100%; margin: 0; resize: vertical; }
+.site-switchboard-preview.is-site-guide .site-switchboard-preview-code { max-height: 70vh; }
+.site-switchboard-guide-field.has-error textarea { border-color: #d63638; box-shadow: 0 0 0 1px #d63638; }
+.site-switchboard-guide-count { margin: 4px 0 0; color: #646970; text-align: right; }
+.site-switchboard-guide-count.is-over { color: #b32d2e; font-weight: 600; }
+.site-switchboard-guide-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 782px) {
+	.site-switchboard-guide-switches input[type="checkbox"] { margin-top: -1px; }
+	.site-switchboard-guide-actions .button { width: 100%; }
+}

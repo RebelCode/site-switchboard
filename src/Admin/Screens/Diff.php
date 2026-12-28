@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Admin\Screens;
 
+use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Migration\Importer;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Journal;
@@ -32,6 +33,8 @@ final class Diff {
 				return self::imported( $before, $after );
 			case Journal::BRIDGED:
 				return self::bridged( $after );
+			case SiteGuide::TYPE:
+				return self::field_row( SiteGuide::label( (string) $change['object_id'] ), SiteGuide::mark( (string) ( $before['text'] ?? '' ) ), SiteGuide::mark( (string) ( $after['text'] ?? '' ) ) );
 			default:
 				return self::field_row( __( 'Data', 'site-switchboard' ), self::pretty( $before ), self::pretty( $after ) );
 		}

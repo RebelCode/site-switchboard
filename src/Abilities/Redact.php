@@ -81,6 +81,16 @@ final class Redact {
 	}
 
 	/**
+	 * Whether a text a person wrote carries something shaped like a credential.
+	 * mask() blanks whatever follows "basic", "token" or "bearer"; in prose
+	 * that is usually a plain word, which is let through here.
+	 */
+	public static function holds_secret( string $text ): bool {
+		$probe = (string) preg_replace( '/\b((?i:basic|token|bearer))([ \t\r\n]+)(?=[A-Za-z]{1,24}(?:[\'-][A-Za-z]{1,24})*(?![A-Za-z0-9+\/=_~\'-]|\.[A-Za-z0-9]))/', '$1,$2', $text );
+		return self::mask( $probe ) !== $probe;
+	}
+
+	/**
 	 * Blank each private key from its BEGIN line through its END line, whatever
 	 * is between, up to KEY_BLOCK_MAX bytes. The markers are found first and
 	 * paired in one pass, so many BEGIN lines cost no backtracking.

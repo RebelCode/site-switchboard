@@ -55,6 +55,7 @@ final class Presets {
 				'readonly'    => false,
 				'allow'       => array(
 					'site-switchboard/get-site-info',
+					'site-switchboard/get-site-guide',
 					'site-switchboard/search',
 					'site-switchboard/list-posts',
 					'site-switchboard/get-post',
@@ -114,6 +115,7 @@ final class Presets {
 				'readonly'    => false,
 				'allow'       => array(
 					'site-switchboard/get-site-info',
+					'site-switchboard/get-site-guide',
 					'site-switchboard/list-posts',
 					'site-switchboard/get-post',
 					'site-switchboard/search',

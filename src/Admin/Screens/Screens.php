@@ -25,6 +25,7 @@ final class Screens {
 		add_action( 'admin_notices', array( MigrateScreen::class, 'maybe_notice' ) );
 		add_action( 'admin_notices', array( RunBanner::class, 'render' ), 1 );
 		Actions::boot();
+		SiteGuideScreen::boot();
 	}
 
 	public static function slug( string $page ): string {
@@ -144,6 +145,7 @@ final class Screens {
 			'tools_saved'     => array( 'success', __( 'Tools saved.', 'site-switchboard' ) ),
 			'readonly_on'     => array( 'success', __( 'Read-only mode is on.', 'site-switchboard' ) ),
 			'readonly_off'    => array( 'success', __( 'Read-only mode is off.', 'site-switchboard' ) ),
+			'guide_saved'     => array( 'success', __( 'Site guide saved.', 'site-switchboard' ) ),
 			'settings_saved'  => array( 'success', __( 'Settings saved.', 'site-switchboard' ) ),
 			'digest_saved'    => array( 'success', __( 'Weekly digest settings saved.', 'site-switchboard' ) ),
 			'digest_invalid'  => array( 'warning', __( 'Weekly digest settings saved. Some recipients weren\'t valid email addresses and were left out.', 'site-switchboard' ) ),

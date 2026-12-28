@@ -5,6 +5,7 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Approvals;
 
 use RebelCode\SiteSwitchboard\Abilities\Redact;
+use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Admin\Menu;
 use RebelCode\SiteSwitchboard\Admin\Screens\Screens;
 use RebelCode\SiteSwitchboard\Profiles\Repository;
@@ -224,7 +225,8 @@ final class Mailer {
 		$hidden = self::partly_hidden( $row );
 		return array(
 			'text'     => $fits ? $text : mb_substr( $text, 0, self::EMAIL_PREVIEW_MAX ) . '…',
-			'complete' => $fits && ! $hidden,
+			// An email carries no before and after of the site guide, so that one is decided on the screen.
+			'complete' => $fits && ! $hidden && SiteGuide::UPDATE !== ( $row['ability'] ?? '' ),
 			'hidden'   => $hidden,
 		);
 	}

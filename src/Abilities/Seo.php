@@ -122,7 +122,7 @@ final class Seo {
 		return '' !== self::plugin();
 	}
 
-	private static function plugin(): string {
+	public static function plugin(): string {
 		$found = '';
 		if ( defined( 'WPSEO_VERSION' ) && class_exists( 'WPSEO_Meta' ) ) {
 			$found = 'yoast';

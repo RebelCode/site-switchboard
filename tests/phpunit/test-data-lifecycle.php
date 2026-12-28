@@ -207,6 +207,7 @@ class Test_Data_Lifecycle extends TestCase {
 
 		update_option( 'site_switchboard_cache_probe', 'autoloaded' );
 		update_option( 'site_switchboard_cache_probe_lazy', 'lazy', false );
+		\RebelCode\SiteSwitchboard\Abilities\SiteGuide::save( array( 'guide' => 'Built on blocks' ) );
 		update_user_meta( $this->admin_id, 'site_switchboard_cache_probe', 'meta' );
 		$this->assertSame( 'lazy', get_option( 'site_switchboard_cache_probe_lazy' ) );
 		$this->assertSame( 'meta', get_user_meta( $this->admin_id, 'site_switchboard_cache_probe', true ) );
@@ -230,6 +231,7 @@ class Test_Data_Lifecycle extends TestCase {
 
 		$this->assertFalse( get_option( 'site_switchboard_cache_probe' ) );
 		$this->assertFalse( get_option( 'site_switchboard_cache_probe_lazy' ) );
+		$this->assertFalse( get_option( \RebelCode\SiteSwitchboard\Abilities\SiteGuide::OPTION ), 'the site guide is gone' );
 		$this->assertSame( '', get_user_meta( $this->admin_id, 'site_switchboard_cache_probe', true ) );
 		$this->assertSame( 'kept', wp_cache_get( 'keep', 'site_switchboard_test_other' ), 'other cache entries survive' );
 		$this->assertSame( array(), $ours, 'our block is gone from the file the doctor writes' );
@@ -257,6 +259,7 @@ class Test_Data_Lifecycle extends TestCase {
 			)
 		);
 		update_option( 'site_switchboard_uninstall_marker', 'site b' );
+		\RebelCode\SiteSwitchboard\Abilities\SiteGuide::save( array( 'guide' => 'Site B notes' ) );
 		wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', 'site_switchboard_prune_audit' );
 		$site_prefix = $wpdb->prefix;
 		restore_current_blog();
@@ -312,7 +315,9 @@ class Test_Data_Lifecycle extends TestCase {
 		$left   = $wpdb->get_col( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $site_prefix . 'site_switchboard_' ) . '%' ) );
 		$marker = get_option( 'site_switchboard_uninstall_marker' );
 		$cron   = wp_next_scheduled( 'site_switchboard_prune_audit' );
+		$guide  = get_option( \RebelCode\SiteSwitchboard\Abilities\SiteGuide::OPTION );
 		restore_current_blog();
+		$this->assertFalse( $guide, 'the other site\'s guide is gone' );
 		$this->assertSame( array(), $left, 'no table left on the other site' );
 		$this->assertFalse( $marker, 'the other site\'s options are gone' );
 		$this->assertFalse( $cron, 'the other site\'s events are gone' );

@@ -21,3 +21,13 @@ document.addEventListener( 'click', function ( event ) {
 		note.remove();
 	}, 8000 );
 } );
+
+document.addEventListener( 'input', function ( event ) {
+	var count = document.querySelector( '[data-site-switchboard-count="' + event.target.id + '"]' );
+	if ( ! event.target.id || ! count ) {
+		return;
+	}
+	var length = Array.from( event.target.value.trim() ).length;
+	count.firstElementChild.textContent = length.toLocaleString();
+	count.classList.toggle( 'is-over', length > Number( count.getAttribute( 'data-max' ) ) );
+} );

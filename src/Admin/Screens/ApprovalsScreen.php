@@ -168,7 +168,7 @@ final class ApprovalsScreen {
 	 * @param array{kind:string,title:string,facts:array<int,array{label:string,value:string}>,lists:array<int,array{label:string,items:array<int,string>}>,code:string} $preview
 	 */
 	private static function preview( array $preview ): void {
-		echo '<div class="site-switchboard-preview">';
+		echo '<div class="site-switchboard-preview' . ( '' !== $preview['kind'] ? ' is-' . esc_attr( $preview['kind'] ) : '' ) . '">';
 		echo '<p class="site-switchboard-preview-title"><strong>' . esc_html__( 'What it will do:', 'site-switchboard' ) . '</strong> ' . esc_html( $preview['title'] ) . '</p>';
 		if ( $preview['facts'] ) {
 			echo '<dl class="site-switchboard-preview-facts">';

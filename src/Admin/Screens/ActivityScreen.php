@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Admin\Screens;
 
+use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Migration\Importer;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Journal;
@@ -220,6 +221,10 @@ final class ActivityScreen {
 			$title = get_the_title( (int) $id );
 			/* translators: 1: post id, 2: post title */
 			return '' !== $title ? sprintf( __( 'on post #%1$s "%2$s"', 'site-switchboard' ), $id, Screens::shorten( $title, 60 ) ) : sprintf( __( 'on post #%s', 'site-switchboard' ), $id );
+		}
+		if ( SiteGuide::TYPE === $change['object_type'] ) {
+			/* translators: %s: "Site guide" or "Change notes" */
+			return sprintf( __( 'on %s', 'site-switchboard' ), SiteGuide::label( $id ) );
 		}
 		if ( Journal::BRIDGED === $change['object_type'] ) {
 			/* translators: %s: slug of the plugin that registered the ability */
