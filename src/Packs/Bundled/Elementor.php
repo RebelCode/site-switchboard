@@ -1291,7 +1291,7 @@ final class Elementor {
 		$lines  = array_merge(
 			self::page_lines( $sides[0], $sides[1], $masked ),
 			ElementorTree::compare( $seen[0]['elements'], $seen[1]['elements'], $masked ),
-			ElementorKit::compare( ElementorSettings::mask( $seen[0]['settings'] ), ElementorSettings::mask( $seen[1]['settings'] ) ),
+			ElementorSettings::mask( ElementorKit::compare( $seen[0]['settings'], $seen[1]['settings'] ) ),
 			ElementorSettings::compare( '', $controls, array_diff_key( $seen[0]['settings'], $lists ), array_diff_key( $seen[1]['settings'], $lists ), $masked )
 		);
 
@@ -1463,7 +1463,7 @@ final class Elementor {
 			$lines = array_merge(
 				self::page_lines( $before, $after, $masked ),
 				ElementorTree::compare( $sides[0]['elements'], $sides[1]['elements'] ),
-				ElementorKit::compare( $sides[0]['settings'], $sides[1]['settings'] )
+				ElementorSettings::mask( ElementorKit::compare( self::parts( $before )['settings'], self::parts( $after )['settings'] ) )
 			);
 			foreach ( array_merge( ...array_values( ElementorKit::LISTS ) ) as $list ) {
 				unset( $sides[0]['settings'][ $list ], $sides[1]['settings'][ $list ] );

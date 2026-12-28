@@ -2466,12 +2466,11 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		Context::set( new Context( 'elementor-masked', 'app-password', $this->admin_id, 'cred' ) );
 		$tag = fn( string $mail, string $tag ) => $this->heading( 'Hi', array( '__dynamic__' => array( 'title' => '[elementor-tag id="' . $tag . '" name="contact" settings="' . rawurlencode( (string) wp_json_encode( array( 'before' => $mail ) ) ) . '"]' ) ) );
 		list( $id, $revision ) = $this->page_and_revision( $tag( 'anna@example.com', 'aaaaaaa' ), $tag( 'alan@evil.com', 'aaaaaaa' ) );
-		list( , $lines )       = $this->card( $this->put_back( $id, $revision ) );
+		$lines                 = $this->restore_lines( $id, $revision );
 		$this->assertLine( '(dynamic): changes in a part that is hidden here', $lines );
 		$this->assertStringNotContainsString( 'evil.com', implode( "\n", $lines ) );
 		list( $id, $revision ) = $this->page_and_revision( $tag( 'Hi', 'aaaaaaa' ), $tag( 'Hi', 'bbbbbbb' ) );
-		list( , $lines )       = $this->card( $this->put_back( $id, $revision ) );
-		$this->assertStringNotContainsString( 'hidden here', implode( "\n", $lines ), 'a tag that only gets another id looks the same' );
+		$this->assertStringNotContainsString( 'hidden here', implode( "\n", $this->restore_lines( $id, $revision ) ), 'a tag that only gets another id looks the same' );
 	}
 
 	public function test_a_comment_across_the_parts_of_a_style_counts_as_code(): void {
@@ -2603,6 +2602,33 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		}
 		$this->assertGreaterThan( 10000, $checked );
 		$this->assertSame( array(), $code );
+	}
+
+	/** The lines of a restore as an agent or an email gets them. */
+	private function restore_lines( int $id, int $revision ): array {
+		return Preview::normalize( Elementor::preview_revision( get_post( $id ), get_post( $revision ) ) )['lists'][0]['items'];
+	}
+
+	public function test_a_site_style_change_in_a_masked_part_is_named(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-masked-title', 'app-password', $this->admin_id, 'cred' ) );
+		$title = static fn( string $title, string $color = '#112233' ) => array( '_elementor_page_settings' => array( 'custom_colors' => array( array( '_id' => 'brand1', 'title' => $title, 'color' => $color ) ) ) );
+		$this->site_style( $title( 'Write anna@example.com' ) );
+		$revision = $this->revision( $this->kit );
+		$this->site_style( $title( 'Write alan@evil.com' ) );
+		$this->assertSame( array( '"Write a***@e***.com": changes in a part that is hidden here' ), $this->restore_lines( $this->kit, $revision ) );
+		$done = $this->assertOk( $this->restore_with_approval( $this->kit, $revision ) );
+		$html = wp_specialchars_decode( Diff::render( Journal::get_change( $done['change_id'] ) ), ENT_QUOTES );
+		$this->assertStringContainsString( '"Write a***@e***.com": changes in a part that is hidden here', $html );
+		$this->assertStringNotContainsString( 'evil.com', $html );
+		$this->assertStringNotContainsString( 'example.com', $html );
+
+		$this->site_style( $title( 'Write alan@evil.com', '#445566' ) );
+		$this->assertSame( array( 'Colour "Write a***@e***.com": title Write a***@e***.com, #445566 to title Write a***@e***.com, #112233' ), $this->restore_lines( $this->kit, $revision ) );
+		$this->site_style( $title( 'Sand' ) );
+		$this->assertSame( array( 'Colour "Sand": title Sand to title Write a***@e***.com' ), $this->restore_lines( $this->kit, $revision ) );
+		$this->site_style( $title( 'Write anna@example.com' ) );
+		$this->assertStringNotContainsString( 'hidden here', implode( "\n", $this->restore_lines( $this->kit, $revision ) ), 'nothing changed' );
 	}
 
 	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {
