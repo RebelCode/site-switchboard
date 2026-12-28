@@ -362,10 +362,11 @@ final class Privacy {
 	}
 
 	/**
-	 * Matches the whole address only, not one that merely contains it.
+	 * Matches the whole address only, not one that merely contains it. A quote
+	 * before it is part of a longer address only when something comes before the quote.
 	 */
 	private static function address_pattern( string $email ): string {
-		return '/(?<![A-Za-z0-9._%+\-])' . preg_quote( $email, '/' ) . '(?![A-Za-z0-9\-]|\.[A-Za-z0-9])/i';
+		return '/(?<![A-Za-z0-9._%+\-])(?<![A-Za-z0-9._%+\-]\')' . preg_quote( $email, '/' ) . '(?![A-Za-z0-9\-]|\.[A-Za-z0-9])/i';
 	}
 
 	/**

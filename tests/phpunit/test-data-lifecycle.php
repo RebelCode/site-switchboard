@@ -466,12 +466,16 @@ class Test_Data_Lifecycle extends TestCase {
 		$longer   = $this->approval( $this->admin_id, wp_json_encode( array( 'email' => $email . '.au' ) ) );
 		$exact    = $this->approval( $this->admin_id, wp_json_encode( array( 'email' => $email ) ) );
 		$quoted   = $this->approval( $this->admin_id, wp_json_encode( array( 'note' => 'mail ' . $email . '. thanks' ) ) );
+		$irish    = $this->approval( $this->admin_id, wp_json_encode( array( 'email' => "o'" . $email ) ) );
+		$marked   = $this->approval( $this->admin_id, wp_json_encode( array( 'note' => "mail '" . $email . "' today" ) ) );
 
 		$ids = wp_list_pluck( Privacy::export( $email, 1 )['data'], 'item_id' );
 		$this->assertContains( 'site-switchboard-approvals-' . $exact, $ids );
 		$this->assertContains( 'site-switchboard-approvals-' . $quoted, $ids );
 		$this->assertNotContains( 'site-switchboard-approvals-' . $prefixed, $ids );
 		$this->assertNotContains( 'site-switchboard-approvals-' . $longer, $ids );
+		$this->assertNotContains( 'site-switchboard-approvals-' . $irish, $ids );
+		$this->assertContains( 'site-switchboard-approvals-' . $marked, $ids );
 
 		$result = Privacy::erase( $email );
 		$this->assertTrue( $result['done'] );
@@ -479,6 +483,8 @@ class Test_Data_Lifecycle extends TestCase {
 		$this->assertNull( Guard::get_approval( $quoted ) );
 		$this->assertNotNull( Guard::get_approval( $prefixed ) );
 		$this->assertNotNull( Guard::get_approval( $longer ) );
+		$this->assertNotNull( Guard::get_approval( $irish ) );
+		$this->assertNull( Guard::get_approval( $marked ) );
 	}
 
 	public function test_a_full_page_of_lookalikes_does_not_keep_the_eraser_looping(): void {
