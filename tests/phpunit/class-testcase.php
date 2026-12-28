@@ -107,7 +107,10 @@ abstract class TestCase extends \WP_UnitTestCase {
 			}
 		}
 		$GLOBALS['wp_rest_server'] = null;
-		return rest_get_server();
+		$server                    = rest_get_server();
+		// The first start in a process notes that the adapter is bundled, not installed as a plugin.
+		unset( $this->caught_deprecated[ $class ] );
+		return $server;
 	}
 
 	/**
