@@ -717,7 +717,7 @@ final class ElementorSettings {
 			return self::code_error( $key );
 		}
 		$reason = self::unsafe( $value, $key, self::is_style( $control ), $may );
-		if ( null === $reason && ! $may && ElementorMedia::ends_style( $control, $value ) ) {
+		if ( null === $reason && ! $may && ( ElementorMedia::ends_style( $control, $value ) || self::opens_comment( $control, $value ) ) ) {
 			$reason = self::needs_code_rights();
 		}
 		if ( null === $reason && ! $may && self::adds_settings( $control, $value ) ) {
@@ -856,6 +856,19 @@ final class ElementorSettings {
 	}
 
 	/**
+	 * Whether a value has a part that can open a comment with the one printed
+	 * next to it. Elementor joins a size and its unit, the sides of a padding
+	 * and the like without a space, and an edit can change one part only.
+	 *
+	 * @param array<string,mixed> $control
+	 * @param mixed               $value
+	 */
+	private static function opens_comment( array $control, $value ): bool {
+		return is_array( $value ) && self::is_style( $control ) && 'url' !== ( $control['type'] ?? '' ) && '' === ElementorMedia::kind( $control )
+			&& (bool) preg_grep( '#^\*|/$#D', array_filter( $value, 'is_string' ) );
+	}
+
+	/**
 	 * Whether a setting can add others next to it. Elementor hands some to the
 	 * browser as JSON in an attribute, and esc_attr() keeps a quote or a
 	 * backslash that is encoded already, so the browser reads it as part of
@@ -971,7 +984,7 @@ final class ElementorSettings {
 			}
 			return $found;
 		}
-		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $control, $value ) || self::adds_settings( $control, $value );
+		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $control, $value ) || self::opens_comment( $control, $value ) || self::adds_settings( $control, $value );
 		return $is_code ? array( $key . ':' . Write::exact( $value ) ) : array();
 	}
 

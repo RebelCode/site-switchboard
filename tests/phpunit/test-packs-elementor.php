@@ -2474,6 +2474,58 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertStringNotContainsString( 'hidden here', implode( "\n", $lines ), 'a tag that only gets another id looks the same' );
 	}
 
+	public function test_a_comment_across_the_parts_of_a_style_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		$button = static fn( array $settings ) => array( self::box( 'box0001', 'container', array( self::widget( 'butt001', 'button', array( 'text' => 'Go' ) + $settings ) ) ) );
+		$size   = static fn( $size, string $unit ) => array( 'typography_typography' => 'custom', 'typography_font_size' => array( 'size' => $size, 'unit' => $unit ) );
+		$sides  = static fn( string $top, string $unit ) => array( 'text_padding' => array( 'top' => $top, 'right' => '2', 'bottom' => '3', 'left' => '4', 'unit' => $unit, 'isLinked' => '' ) );
+		$shadow = static fn( string $blur, string $color ) => array( 'button_box_shadow_box_shadow_type' => 'yes', 'button_box_shadow_box_shadow' => array( 'horizontal' => 0, 'vertical' => 0, 'blur' => $blur, 'spread' => 0, 'color' => $color ) );
+		$cases  = array(
+			array( $button, $size( '1/', '*' ), 'font-size:1/*' ),
+			array( $button, $size( 'calc(1px)/', '* 2' ), 'font-size:calc(1px)/* 2' ),
+			array( $button, $sides( '1/', '*' ), 'padding:1/* 2*' ),
+			array( $button, $shadow( '1/', '*' ), '' ),
+			array( static fn( array $settings ) => array( self::box( 'butt001', 'container', array(), $settings ) ), array( 'flex_gap' => array( 'column' => '1/', 'row' => '2', 'unit' => '*', 'isLinked' => '' ) ), '1/*' ),
+		);
+		foreach ( $cases as $case => list( $make, $settings, $printed ) ) {
+			Context::set( new Context( 'elementor-parts', 'client-' . $case, $this->admin_id, 'cred-' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $make( array() ), $make( $settings ) );
+			if ( '' !== $printed ) {
+				$this->design( $id, $make( $settings ) );
+				$this->assertStringContainsString( $printed, $this->stylesheet( $id ), 'control: Elementor prints the parts next to each other' );
+			}
+			$this->design( $id, $make( $settings ) );
+			$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'butt001' ) ) ) );
+			$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+			$this->design( $id, $make( array() ) );
+			$this->assertRestoreIsCode( $id, $revision, '1', 'case ' . $case );
+			$edit = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => $settings ) ) );
+			$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+		}
+
+		$id   = $this->build( $button( $size( '1/', 'px' ) ) );
+		$edit = fn( array $part ) => $this->change( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => array( 'typography_font_size' => $part ) ) ) );
+		$this->assertRefused( 'unsafe_value', $this->without_code_rights( fn() => $edit( array( 'unit' => '*' ) ) ), $id, $this->state( $id ) );
+		$this->assertOk( $this->without_code_rights( fn() => $edit( array( 'size' => 20, 'unit' => 'px' ) ) ) );
+
+		$file     = array( 'id' => '', 'url' => 'https://example.org/image/', 'alt' => '*New', 'source' => 'url' );
+		$ordinary = array(
+			$size( 1.5, 'rem' ),
+			$size( 'calc(100% / 3 * 2)', 'custom' ),
+			$size( 'clamp(1rem, 2vw + 1rem, 3rem)', 'custom' ),
+			$sides( '-1', '%' ),
+			$sides( '', 'px' ),
+			$shadow( '10', 'rgba(0,0,0,0.5)' ),
+			array( 'background_background' => 'classic', 'background_image' => $file ),
+		);
+		foreach ( $ordinary as $case => $settings ) {
+			Context::set( new Context( 'elementor-parts', 'plain-' . $case, $this->admin_id, 'cred-p' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $button( array() ), $button( $settings ) );
+			$this->assertRestoreIsOrdinary( $id, $revision, (string) wp_json_encode( $settings ) );
+		}
+	}
+
 	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {
 		$this->grant_network_power();
 		$this->require_approval();
