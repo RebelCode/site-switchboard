@@ -1142,6 +1142,100 @@ class Test_Approval_Binding extends TestCase {
 		$this->assertNotSame( $before, StateVersion::of( 'site-switchboard/update-woo-coupon', array( 'coupon_id' => $coupon->get_id() ) ) );
 	}
 
+	private function woo_coupon(): int {
+		$coupon = new \WC_Coupon();
+		$coupon->set_code( 'bind-' . wp_rand() );
+		$coupon->set_discount_type( 'percent' );
+		$coupon->set_amount( '5' );
+		$coupon->set_status( 'publish' );
+		$coupon->save();
+		return $coupon->get_id();
+	}
+
+	/**
+	 * @return array<string,array{0:string,1:mixed}>
+	 */
+	public function data_coupon_changes(): array {
+		return array(
+			'code'                => array( 'code', 'other-code' ),
+			'type'                => array( 'discount_type', 'fixed_cart' ),
+			'amount'              => array( 'amount', '50' ),
+			'status'              => array( 'status', 'draft' ),
+			'expiry'              => array( 'date_expires', '2031-05-01' ),
+			'usage limit'         => array( 'usage_limit', 10 ),
+			'usage limit, user'   => array( 'usage_limit_per_user', 1 ),
+			'usage limit, items'  => array( 'limit_usage_to_x_items', 2 ),
+			'minimum spend'       => array( 'minimum_amount', '40' ),
+			'maximum spend'       => array( 'maximum_amount', '90' ),
+			'free shipping'       => array( 'free_shipping', true ),
+			'individual use'      => array( 'individual_use', true ),
+			'exclude sale items'  => array( 'exclude_sale_items', true ),
+			'products'            => array( 'product_ids', array( 11 ) ),
+			'excluded products'   => array( 'excluded_product_ids', array( 12 ) ),
+			'categories'          => array( 'product_categories', array( 13 ) ),
+			'excluded categories' => array( 'excluded_product_categories', array( 14 ) ),
+			'emails'              => array( 'email_restrictions', array( 'pat@example.com' ) ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_coupon_changes
+	 * @param mixed $value
+	 */
+	public function test_a_coupon_approval_expires_when_what_shoppers_get_changes( string $prop, $value ): void {
+		$id = $this->woo_coupon();
+		$this->approver( 'coupon-change' );
+		$this->backdate( $id );
+		$input    = array( 'coupon_id' => $id, 'amount' => '20', 'status' => 'publish' );
+		$approval = $this->approved_call( 'update-woo-coupon', $input );
+
+		$coupon = new \WC_Coupon( $id );
+		$coupon->{'set_' . $prop}( $value );
+		$coupon->save();
+		$this->backdate( $id );
+
+		$again = $this->ability( 'update-woo-coupon', $input );
+		$this->assertWPError( $again );
+		$this->assertSame( 'site_switchboard_approval_required', $again->get_error_code() );
+		$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
+	}
+
+	public function test_the_coupon_changes_above_include_every_field_the_coupon_tools_write(): void {
+		$tested = array_column( $this->data_coupon_changes(), 0 );
+		foreach ( array( 'create-woo-coupon', 'update-woo-coupon' ) as $tool ) {
+			$fields = array_diff( array_keys( wp_get_ability( 'site-switchboard/' . $tool )->get_input_schema()['properties'] ), array( 'coupon_id', 'confirm_replace', 'expected' ) );
+			$this->assertGreaterThanOrEqual( 11, count( $fields ), $tool );
+			foreach ( $fields as $field ) {
+				$this->assertContains( 'expires' === $field ? 'date_expires' : $field, $tested, $tool );
+			}
+		}
+	}
+
+	public function test_a_coupon_being_used_leaves_its_approval_in_force(): void {
+		$id      = $this->woo_coupon();
+		$product = $this->woo_product();
+		$this->approver( 'coupon-used' );
+		$this->backdate( $id );
+		$input    = array( 'coupon_id' => $id, 'amount' => '20' );
+		$approval = $this->approved_call( 'update-woo-coupon', $input );
+
+		$order = wc_create_order();
+		$order->set_billing_email( 'shopper@example.com' );
+		$order->add_product( wc_get_product( $product ), 1 );
+		$this->assertTrue( $order->apply_coupon( ( new \WC_Coupon( $id ) )->get_code() ) );
+		$order->update_status( 'processing' );
+		wp_update_post( array( 'ID' => $id ) );
+		wp_cache_flush();
+		$used = new \WC_Coupon( $id );
+		$this->assertSame( 1, $used->get_usage_count( 'edit' ) );
+		$this->assertCount( 1, $used->get_used_by( 'edit' ) );
+		$this->assertNotSame( self::BACKDATED, get_post( $id )->post_modified_gmt );
+
+		$this->assertIsArray( $this->ability( 'update-woo-coupon', $input ) );
+		$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
+		$this->assertSame( '20', ( new \WC_Coupon( $id ) )->get_amount( 'edit' ) );
+	}
+
 	public function test_a_media_upload_approval_is_bound_to_the_file_bytes(): void {
 		$this->profile();
 		Context::set( new Context( 'upload', 'app-password', $this->admin_id, 'cred' ) );
