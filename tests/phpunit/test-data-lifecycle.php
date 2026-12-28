@@ -389,6 +389,34 @@ class Test_Data_Lifecycle extends TestCase {
 		$this->assertSame( array(), Privacy::export( 'nobody@example.com', 1 )['data'] );
 	}
 
+	public function test_an_export_masks_other_people_in_previews_and_snapshots(): void {
+		global $wpdb;
+		list( $subject, $email ) = $this->subject();
+		Settings::update( array( 'share_customer_contact' => true ) );
+
+		$approval = $this->approval( $subject, wp_json_encode( array( 'note' => 'hello' ) ) );
+		$wpdb->update(
+			Schema::table( 'approvals' ),
+			array(
+				'preview' => wp_json_encode(
+					array(
+						'title'  => 'Card',
+						'facts'  => array( array( 'label' => 'Emailed to', 'value' => 'buyer@example.org' ) ),
+						'code'   => "mail {$email} and buyer@example.org",
+						'masked' => array( 'title' => 'Card', 'facts' => array( array( 'label' => 'Emailed to', 'value' => 'b***@e***.org' ) ), 'code' => '' ),
+					)
+				),
+			),
+			array( 'id' => $approval )
+		);
+		Journal::record( 'site-switchboard/update-user', 'user', '5', array( 'user_email' => 'buyer@example.org' ), array( 'user_email' => $email ) );
+
+		$values = wp_json_encode( Privacy::export( $email, 1 )['data'] );
+		$this->assertStringNotContainsString( 'buyer@example.org', $values );
+		$this->assertStringContainsString( $email, $values );
+		$this->assertStringContainsString( 'b***@e***', $values );
+	}
+
 	public function test_lookalike_addresses_are_neither_exported_nor_erased(): void {
 		list( , $email ) = $this->subject();
 

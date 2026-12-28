@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Safety;
 
+use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Auth\Store;
 use RebelCode\SiteSwitchboard\Schema;
 
@@ -317,6 +318,43 @@ final class Privacy {
 	}
 
 	/**
+	 * A stored preview or snapshot with other people's contact details masked,
+	 * whether or not the site shows them to AI agents.
+	 */
+	private static function without_others( string $stored, string $email ): string {
+		$value = json_decode( $stored, true );
+		if ( ! is_array( $value ) ) {
+			return $stored;
+		}
+		// A preview keeps a copy with names masked, which leaves the text out.
+		if ( isset( $value['masked'] ) && is_array( $value['masked'] ) ) {
+			$value = array_merge( $value['masked'], array( 'code' => $value['code'] ?? '' ) );
+		}
+		add_filter( 'site_switchboard_share_customer_contact', '__return_false', PHP_INT_MAX );
+		$masked = Redact::personal( $value, array(), true );
+		remove_filter( 'site_switchboard_share_customer_contact', '__return_false', PHP_INT_MAX );
+		return (string) wp_json_encode( self::keeping_own( $value, $masked, $email ), JSON_UNESCAPED_SLASHES );
+	}
+
+	/**
+	 * The masked copy, with every string whose only address is this person's
+	 * left as it was.
+	 *
+	 * @param mixed $value
+	 * @param mixed $masked
+	 * @return mixed
+	 */
+	private static function keeping_own( $value, $masked, string $email ) {
+		if ( is_array( $value ) && is_array( $masked ) ) {
+			foreach ( $masked as $key => $item ) {
+				$masked[ $key ] = self::keeping_own( $value[ $key ] ?? null, $item, $email );
+			}
+			return $masked;
+		}
+		return is_string( $value ) && false !== stripos( $value, $email ) && array() === Redact::contact_spans( str_ireplace( $email, ' ', $value ) ) ? $value : $masked;
+	}
+
+	/**
 	 * @param array<string,mixed> $table
 	 * @param array<string,mixed> $row
 	 * @return array<string,mixed>
@@ -373,9 +411,10 @@ final class Privacy {
 		// Payloads can hold other people's data, so they're exported only when they hold this person's address.
 		if ( self::holds_email( $table, $row, $email ) ) {
 			foreach ( $table['payload'] as $column ) {
+				$value  = (string) $row[ $column ];
 				$data[] = array(
 					'name'  => $column,
-					'value' => (string) $row[ $column ],
+					'value' => in_array( $column, array( 'preview', 'before', 'after' ), true ) ? self::without_others( $value, $email ) : $value,
 				);
 			}
 		}
