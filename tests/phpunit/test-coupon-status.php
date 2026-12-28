@@ -433,6 +433,66 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 		$this->assertSame( 0, $this->count_rows( 'changes' ) );
 	}
 
+	/**
+	 * Another plugin publishes the coupon once it is saved, and again on every
+	 * later change of its status, each time followed by an error.
+	 */
+	private function break_status_changes( string $saved ): void {
+		$publish = static function ( int $id ): void {
+			global $wpdb;
+			$wpdb->update( $wpdb->posts, array( 'post_status' => 'publish' ), array( 'ID' => $id ) );
+			clean_post_cache( $id );
+			wc_get_coupon_id_by_code( get_post( $id )->post_title );
+			wp_cache_delete( _count_posts_cache_key( 'shop_coupon' ), 'counts' );
+			wp_count_posts( 'shop_coupon' );
+		};
+		add_action( $saved, $publish );
+		add_action(
+			'transition_post_status',
+			static function ( $now, $before, $post ) use ( $publish ) {
+				if ( 'shop_coupon' === $post->post_type && 'new' !== $before ) {
+					$publish( $post->ID );
+					throw new \Error( 'Call to undefined function undefined_thing()' );
+				}
+			},
+			10,
+			3
+		);
+	}
+
+	private function assertTakenOffSale( string $status, int $id, string $code ): void {
+		$this->assertCouponStatus( $status, $id, $code );
+		$this->assertSame( 0, ( new \WC_Coupon( $code ) )->get_id(), 'read by its code' );
+		$this->assertSame( 0, (int) wp_count_posts( 'shop_coupon' )->publish, 'in the cached counts' );
+		$this->assertContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+	}
+
+	public function test_a_new_coupon_goes_to_the_trash_when_every_status_change_fails(): void {
+		$this->require_approval();
+		$this->break_status_changes( 'woocommerce_new_coupon' );
+		$data = $this->assertPlainError( $this->run_ability( 'create-woo-coupon', array( 'code' => 'alwaysbroken', 'discount_type' => 'percent', 'amount' => '5' ) ), 'Trash' );
+		$this->assertTakenOffSale( 'trash', $data['coupon_id'], 'alwaysbroken' );
+		$this->assertSame( 'trash', $this->recorded( $data['change_id'], 'after' )['status'] );
+	}
+
+	public function test_an_edited_coupon_goes_back_to_its_status_when_every_status_change_fails(): void {
+		$draft     = $this->make( 'draftbroken' )['id'];
+		$scheduled = $this->make( 'laterbroken' )['id'];
+		$time      = time() + DAY_IN_SECONDS;
+		$this->set_schedule( $scheduled, $time );
+		$this->require_approval();
+		$this->break_status_changes( 'woocommerce_update_coupon' );
+
+		$data = $this->assertPlainError( $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $draft, 'amount' => '90' ) ), 'Draft' );
+		$this->assertTakenOffSale( 'draft', $draft, 'draftbroken' );
+		$this->assertSame( array( 'amount' => '90' ), $this->recorded( $data['change_id'], 'after' ) );
+
+		$this->trust_all();
+		$data = $this->assertPlainError( $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $scheduled, 'amount' => '90' ) ), 'Scheduled' );
+		$this->assertTakenOffSale( 'future', $scheduled, 'laterbroken' );
+		$this->assertSame( $time, wp_next_scheduled( 'publish_future_post', array( $scheduled ) ), 'and still goes live when planned' );
+	}
+
 	public function test_a_failed_save_forgets_the_coupon_found_for_a_code(): void {
 		$id    = $this->make( 'cached', array( 'status' => 'publish' ) )['id'];
 		$found = 0;

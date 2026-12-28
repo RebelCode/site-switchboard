@@ -1528,10 +1528,14 @@ final class WooCommerceWrites {
 	private static function unpublish_coupon( string $ability, int $id, array $target ): string {
 		global $wpdb;
 		$scheduled = 'future' === $target['post_status'];
-		if ( 'trash' === $target['post_status'] ) {
-			wp_trash_post( $id );
-		} else {
-			wp_update_post( array( 'ID' => $id ) + $target );
+		try {
+			if ( 'trash' === $target['post_status'] ) {
+				wp_trash_post( $id );
+			} else {
+				wp_update_post( array( 'ID' => $id ) + $target );
+			}
+		} catch ( \Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch
+			// A hook that fails here must not leave the coupon live. The status read next decides.
 		}
 		$now = self::coupon_status_now( $id );
 		if ( $scheduled ? self::coupon_schedule( $id ) !== $target : in_array( $now, self::COUPON_ON_SALE, true ) ) {
@@ -1540,6 +1544,9 @@ final class WooCommerceWrites {
 			$wpdb->update( $wpdb->posts, $target, array( 'ID' => $id ), '%s', array( '%d' ) );
 			$now = self::coupon_status_now( $id );
 		}
+		// WordPress clears its counts per status in a hook, which neither an error nor the update above gets to.
+		wp_cache_delete( _count_posts_cache_key( 'shop_coupon' ), 'counts' );
+		wp_cache_delete( _count_posts_cache_key( 'shop_coupon', 'readable' ), 'counts' );
 		wp_clear_scheduled_hook( 'publish_future_post', array( $id ) );
 		if ( $scheduled && self::publish_time( $target ) > 0 ) {
 			wp_schedule_single_event( self::publish_time( $target ), 'publish_future_post', array( $id ) );
