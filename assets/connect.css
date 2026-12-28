@@ -10,7 +10,7 @@
 .site-switchboard-client-body { padding: 0 0 12px 8px; }
 .site-switchboard-client-body h4 { margin: 16px 0 6px; }
 .site-switchboard-code { position: relative; margin: 8px 0; }
-.site-switchboard-code pre { margin: 0; padding: 12px 64px 12px 12px; background: #f6f7f7; border: 1px solid #dcdcde; border-radius: 3px; overflow-x: auto; white-space: pre; font-size: 13px; }
+.site-switchboard-code pre { margin: 0; padding: 12px 64px 12px 12px; background: #f6f7f7; border: 1px solid #dcdcde; border-radius: 3px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .site-switchboard-code .button { position: absolute; top: 6px; right: 6px; }
 .site-switchboard-source { margin: 8px 0 0; font-size: 13px; }
 .site-switchboard-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 0 0 12px; }
