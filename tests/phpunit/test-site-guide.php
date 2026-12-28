@@ -564,4 +564,19 @@ class Test_Site_Guide extends AbilitiesTestCase {
 		$this->assertTrue( $held );
 		$this->assertFalse( Redact::holds_secret( 'basic layout' ) );
 	}
+
+	public function test_unassigned_invisible_code_points_are_named(): void {
+		$this->assertSame(
+			array(
+				'U+2065'  => 1,
+				'U+FFF0'  => 1,
+				'U+FFF8'  => 1,
+				'U+E0000' => 1,
+				'U+E0041' => 1,
+				'U+E0100' => 1,
+				'U+E0FFF' => 1,
+			),
+			SiteGuide::invisible( "a\u{2065}\u{FFF0}\u{FFF8}\u{E0000}\u{E0041}\u{E0100}\u{E0FFF}b \u{FFFC}\u{E1000}" )
+		);
+	}
 }
