@@ -10,6 +10,7 @@ use RebelCode\SiteSwitchboard\Abilities\PostPreview;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\Revisions;
+use RebelCode\SiteSwitchboard\Abilities\WritePreview;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 
 defined( 'ABSPATH' ) || exit;
@@ -90,7 +91,7 @@ final class Preview {
 			$raw = null;
 			if ( Catalog::is_ours( $ability ) ) {
 				$raw = Registry::PREFIX . 'restore-revision' === $ability ? Revisions::preview( $input ) : Packs::preview( $ability, $input );
-				$raw = $raw ?? Patterns::preview( $ability, $input ) ?? PostPreview::build( $ability, $input );
+				$raw = $raw ?? Patterns::preview( $ability, $input ) ?? PostPreview::build( $ability, $input ) ?? WritePreview::build( $ability, $input );
 			}
 			if ( null === $raw && ( ! Catalog::is_ours( $ability ) || Packs::is_third_party_ability( $ability ) ) ) {
 				$raw = self::bridged( $ability, $input );

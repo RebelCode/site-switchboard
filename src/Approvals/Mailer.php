@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Approvals;
 
+use RebelCode\SiteSwitchboard\Abilities\ChangeText;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Admin\Menu;
 use RebelCode\SiteSwitchboard\Admin\Screens\Screens;
@@ -181,7 +182,15 @@ final class Mailer {
 			return false;
 		}
 		$code = (string) ( $request['raw_preview']['code'] ?? '' );
-		return '' === $code || false !== strpos( self::preview_text( $row ), $code );
+		if ( '' === $code || false !== strpos( self::preview_text( $row ), $code ) ) {
+			return true;
+		}
+		// What a WritePreview card changes is in the call's input, which the email holds, unless it also shows a text the call leaves as it is.
+		if ( 0 !== strpos( (string) $request['raw_preview']['kind'], 'write_' ) ) {
+			return false;
+		}
+		$sections = ChangeText::parse( $code );
+		return null !== $sections && array() === array_column( $sections, 'kept' );
 	}
 
 	/**

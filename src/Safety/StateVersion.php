@@ -9,11 +9,13 @@ use RebelCode\SiteSwitchboard\Abilities\Comments;
 use RebelCode\SiteSwitchboard\Abilities\Media;
 use RebelCode\SiteSwitchboard\Abilities\Menus;
 use RebelCode\SiteSwitchboard\Abilities\Posts;
+use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\Revisions;
 use RebelCode\SiteSwitchboard\Abilities\SiteSettings;
 use RebelCode\SiteSwitchboard\Abilities\Terms;
 use RebelCode\SiteSwitchboard\Abilities\Write;
+use RebelCode\SiteSwitchboard\Abilities\WritePreview;
 use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerce;
 use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerceWrites;
 use RebelCode\SiteSwitchboard\Packs\Packs;
@@ -27,9 +29,9 @@ defined( 'ABSPATH' ) || exit;
  * refunded or the price changed in between, the approval no longer applies
  * and the agent has to ask again.
  *
- * Tools that add something new have no object to track: their input is all
- * there is to approve, and it is bound by its hash. A bulk change is bound by
- * the token of its preview.
+ * Where WritePreview draws the card, the approval is bound to the card too,
+ * so it covers everything the approver read. A bulk change is bound by the
+ * token of its preview.
  *
  * Pack abilities give a `state_version` callable; other plugins can answer
  * through the `site_switchboard_approval_state_version` filter. An empty version means
@@ -45,6 +47,14 @@ final class StateVersion {
 	 */
 	public static function of( string $ability, array $input ): string {
 		$version = Catalog::is_ours( $ability ) ? self::ours( $ability, $input ) : '';
+		$card    = Redact::unmasked(
+			static function () use ( $ability, $input ): ?array {
+				return WritePreview::build( $ability, $input );
+			}
+		);
+		if ( null !== $card ) {
+			$version .= '|card:' . Write::exact( $card );
+		}
 		/**
 		 * The version of the object a write would change, such as its modified
 		 * time. An approval given for one version doesn't cover another.

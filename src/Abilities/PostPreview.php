@@ -117,7 +117,7 @@ final class PostPreview {
 	 * @param array<int,mixed> $rows
 	 * @return mixed
 	 */
-	private static function one_or_all( array $rows ) {
+	public static function one_or_all( array $rows ) {
 		return count( $rows ) > 1 ? $rows : ( $rows[0] ?? null );
 	}
 
@@ -127,13 +127,13 @@ final class PostPreview {
 	 * @param mixed $now
 	 * @param mixed $then
 	 */
-	private static function field( string $key, $now, $then ): string {
+	public static function field( string $key, $now, $then, ?string $label = null ): string {
 		$seen  = array( PostMeta::withhold_secrets( $now, $key ), PostMeta::withhold_secrets( $then, $key ) );
 		$texts = array_map( array( GlobalStyles::class, 'whole' ), $seen );
 		if ( ! in_array( null, $texts, true ) && Write::exact( self::hidden_parts( $now, $seen[0] ) ) !== Write::exact( self::hidden_parts( $then, $seen[1] ) ) ) {
 			$texts[1] .= "\n" . __( 'Changes in a part that is hidden here', 'site-switchboard' );
 		}
-		return ChangeText::section( $key, $texts[0], $texts[1] );
+		return ChangeText::section( $label ?? $key, $texts[0], $texts[1] );
 	}
 
 	/**
@@ -175,7 +175,7 @@ final class PostPreview {
 		return $sections;
 	}
 
-	private static function status_name( string $status ): string {
+	public static function status_name( string $status ): string {
 		$object = get_post_status_object( $status );
 		return $object ? (string) $object->label : $status;
 	}

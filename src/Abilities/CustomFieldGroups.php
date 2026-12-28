@@ -123,6 +123,35 @@ final class CustomFieldGroups {
 	}
 
 	/**
+	 * What a call would change, as field name to the value now and after.
+	 *
+	 * @param array<string,mixed> $input
+	 * @return array{0:string,1:int,2:array<string,array{0:mixed,1:mixed}>}|null Post or term, its ID and the fields.
+	 */
+	public static function proposed( array $input ): ?array {
+		$selector = self::selector( $input );
+		if ( null === $selector || ! self::can_access( $selector ) ) {
+			return null;
+		}
+		$values  = Support::arr( $input['values'] ?? null );
+		$changes = Support::arr( $input['field_changes'] ?? null );
+		$fields  = array();
+		foreach ( self::snapshot( $selector, array_map( 'strval', array_keys( $values + $changes ) ) ) as $name => $now ) {
+			if ( array_key_exists( $name, $values ) ) {
+				$fields[ $name ] = array( $now, $values[ $name ] );
+				continue;
+			}
+			$list = Write::list_patch( is_array( $now ) ? $now : ( null === $now || '' === $now || false === $now ? array() : array( $now ) ), $changes[ $name ], true, (string) $name );
+			if ( is_wp_error( $list ) ) {
+				return null;
+			}
+			$fields[ $name ] = array( $now, $list );
+		}
+		list( $kind, $id ) = self::split( $selector );
+		return array( $kind, $id, $fields );
+	}
+
+	/**
 	 * @return array{0:string,1:int}
 	 */
 	private static function split( string $selector ): array {
