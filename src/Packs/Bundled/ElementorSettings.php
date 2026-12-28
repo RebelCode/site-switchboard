@@ -46,6 +46,9 @@ final class ElementorSettings {
 	/** A style whose quotes and brackets are all closed, as a browser reads it: url() without quotes ends at the first bracket. */
 	private const CLOSED = '~(?(DEFINE)(?<piece>(?<![\w\x80-\xff-])url\((?!\s*["\'])[^)]*+\)|[^"\'()\[\]u]++|u|"[^"\r\n\f]*+"|\'[^\'\r\n\f]*+\'|\((?&piece)*+\)|\[(?&piece)*+\]))^(?:(?&piece)|[)\]])*+$~iD';
 
+	/** How a style can be printed: a font in quotes, and "url" can be the part before a bracket. */
+	private const PRINTED = array( '%s', '"%s"', 'url%s' );
+
 	/**
 	 * A registered element or widget type, or null.
 	 *
@@ -808,7 +811,7 @@ final class ElementorSettings {
 	 * @param mixed $value
 	 */
 	public static function is_unsafe( $value, string $key, bool $style ): bool {
-		return null !== self::unsafe( $value, $key, $style, false );
+		return null !== self::unsafe( $value, $key, $style, false ) || ( $style && is_string( $value ) && self::stays_open( $value ) );
 	}
 
 	/**
@@ -882,8 +885,8 @@ final class ElementorSettings {
 			return false;
 		}
 		$parts = (array) $value;
-		// An address is printed in url(), with or without quotes. A font is printed in quotes, and "url" can be the part before a bracket.
-		$forms = array( '%s', '"%s"', 'url%s' );
+		$forms = self::PRINTED;
+		// An address is printed in url(), with or without quotes.
 		if ( 'url' === ( $control['type'] ?? '' ) || '' !== ElementorMedia::kind( $control ) ) {
 			$parts = array( $parts['url'] ?? null );
 			$forms = array( 'url("%s")', 'url(%s)' );
@@ -891,10 +894,22 @@ final class ElementorSettings {
 			return true;
 		}
 		foreach ( array_filter( $parts, 'is_string' ) as $part ) {
-			foreach ( $forms as $form ) {
-				if ( 1 !== preg_match( self::CLOSED, str_replace( '%s', $part, $form ) ) ) {
-					return true;
-				}
+			if ( self::stays_open( $part, $forms ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a quote or bracket in a style is still open where it ends.
+	 *
+	 * @param array<int,string> $forms How it can be printed.
+	 */
+	private static function stays_open( string $css, array $forms = self::PRINTED ): bool {
+		foreach ( $forms as $form ) {
+			if ( 1 !== preg_match( self::CLOSED, str_replace( '%s', $css, $form ) ) ) {
+				return true;
 			}
 		}
 		return false;

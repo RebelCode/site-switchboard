@@ -1971,6 +1971,46 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		}
 	}
 
+	public function test_a_variable_or_class_that_stays_open_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-open', 'app-password', $this->admin_id, 'cred' ) );
+		$next = '--next:blue';
+		$both = function ( array $first ) use ( $next ): array {
+			$style                    = json_decode( $first['_elementor_global_variables'], true );
+			$style['data']['e-gv-9'] = array( 'type' => 'global-color-variable', 'label' => 'next', 'value' => 'blue', 'order' => 2 );
+			return array( '_elementor_global_variables' => (string) wp_json_encode( $style ) );
+		};
+		$plain = $both( $this->variables( 'red' ) );
+		$cases = array(
+			'value'               => array( $both( $this->variables( 'red(' ) ), $plain, '--brand:red(; ' . $next, 'red(' ),
+			'value with a quote'  => array( $both( $this->variables( "Rock'n" ) ), $plain, "--brand:Rock'n; " . $next, "Rock'n" ),
+			'value cleaned'       => array( $both( $this->variables( "url(%aa'x)" ) ), $plain, "--brand:url('x); " . $next, "url(%aa'x)" ),
+			'name'                => array( $both( $this->variables( 'red', 'brand[' ) ), $plain, '--brand[:red; ' . $next, 'brand[' ),
+			'deleted id'          => array( $both( $this->variables( 'red', 'brand', 'e-gv(', array( 'deleted_at' => '2026-01-01 00:00:00' ) ) ), $plain, '--e-gv(:red; ' . $next, 'e-gv(' ),
+			'a variable added'    => array( $both( $this->variables( 'url(x', 'extra' ) ), $plain, '--extra:url(x; ' . $next, 'url(x' ),
+			'property of a class' => array( $this->global_class( array( 'color' => 'red(' ) ), $this->global_class( array() ), '', 'red(' ),
+		);
+		foreach ( $cases as $what => list( $then, $now, $printed, $shown ) ) {
+			$this->site_style( $then );
+			if ( '' !== $printed ) {
+				$this->assertStringContainsString( $printed, $this->stylesheet( $this->kit ), 'control: Elementor prints the ' . $what );
+			}
+			$revision = $this->revision( $this->kit );
+			$this->site_style( $now );
+			$this->assertRestoreIsCode( $this->kit, $revision, $shown, $what );
+		}
+
+		$this->site_style( $both( $this->variables( 'red(' ) ) );
+		$this->site_style( $plain );
+		$back = $this->revision( $this->kit );
+		$this->site_style( $both( $this->variables( 'red(' ) ) );
+		$done = $this->assertOk( $this->restore_with_approval( $this->kit, $back ) );
+		$this->assertFalse( $this->without_code_rights( fn() => Journal::undo_change( $done['change_id'] ) ) );
+		$this->assertSame( $plain['_elementor_global_variables'], get_post_meta( $this->kit, '_elementor_global_variables', true ), 'an undo that brings it back is refused' );
+		$this->assertTrue( Journal::undo_change( $done['change_id'] ), (string) Journal::last_error() );
+	}
+
 	public function test_ordinary_values_in_the_site_style_are_not_code(): void {
 		$this->grant_network_power();
 		Context::set( new Context( 'elementor-ordinary', 'app-password', $this->admin_id, 'cred' ) );
@@ -1981,6 +2021,8 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			array( $this->variables( 'Open Sans, sans-serif' ), $this->variables( 'Lora', 'brand', 'e-gv-1', array( 'deleted_at' => '2026-01-01 00:00:00' ) ) ),
 			array( $this->global_class( array( 'state' => 'focus-visible', 'color' => 'hsl(120deg 75% 25%)' ), 'DUP_card1' ), $this->global_class( array( 'state' => 'e--selected' ), 'card' ) ),
 			array( $this->colors( '#11223344' ), $this->colors( 'rgb(1, 2, 3)', 'a1b2c3d' ) ),
+			array( $this->variables( 'linear-gradient(90deg, var(--a, #fff) 0%, rgb(0 0 0 / 50%))' ), $this->variables( 'url("https://example.com/a.png")' ) ),
+			array( $this->variables( '1 / 2' ), $this->variables( '"Rock \'n\' Roll", serif' ) ),
 		);
 		foreach ( $cases as $what => list( $then, $now ) ) {
 			$this->site_style( $then );
