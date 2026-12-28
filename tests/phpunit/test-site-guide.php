@@ -220,7 +220,7 @@ class Test_Site_Guide extends AbilitiesTestCase {
 		ApprovalsScreen::render();
 		$page = (string) ob_get_clean();
 		$this->assertStringContainsString( 'site-switchboard-card is-wide', $page );
-		$this->assertSame( 1, preg_match( '#site-switchboard-text-change">(.*?)</div><details#s', $page, $found ) );
+		$this->assertSame( 1, preg_match( '#site-switchboard-text-change">(.*?)</div>(?:<label.*?</label>)?<details#s', $page, $found ) );
 		return $found[1];
 	}
 

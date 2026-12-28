@@ -74,8 +74,15 @@
 }
 .site-switchboard-preview-list-label { font-weight: 600; margin: 6px 0 2px; }
 .site-switchboard-preview-list { margin: 0 0 0 18px; list-style: disc; white-space: pre-wrap; overflow-wrap: anywhere; }
-.site-switchboard-preview-code { white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; padding: 8px; max-height: 240px; overflow: auto; margin: 6px 0 0; }
-.site-switchboard-raw pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f6f7f7; padding: 8px; max-height: 240px; overflow: auto; }
+.site-switchboard-preview-code { white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; padding: 8px; margin: 6px 0 0; }
+.site-switchboard-raw pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f6f7f7; padding: 8px; }
+/* A long change is cut until its "Show all" box is ticked. */
+.site-switchboard-wrap :has(+ .site-switchboard-more input:not(:checked)) { max-block-size: 32rem; overflow: clip; mask-image: linear-gradient(#000 calc(100% - 3rem), transparent); }
+.site-switchboard-more { display: flex; gap: 6px; align-items: center; inline-size: fit-content; min-block-size: 24px; margin-block: 4px 8px; font-weight: 600; }
+.site-switchboard-more input { margin: 0; }
+@media (max-width: 782px) {
+	.site-switchboard-more { min-block-size: 44px; }
+}
 .site-switchboard-hidden { border-left: 3px solid #d63638; background: #fcf0f1; padding: 1px 12px; margin: 8px 0; overflow-wrap: anywhere; }
 .site-switchboard-card-actions { display: flex; gap: 8px; margin-top: 12px; }
 
@@ -175,8 +182,7 @@
 .site-switchboard-guide-switches input[type="checkbox"] { flex-shrink: 0; margin: 1px 0 0; }
 .site-switchboard-guide-field h2 { font-size: 1.1em; margin: 20px 0 8px; padding: 0; }
 .site-switchboard-guide-field textarea { display: block; width: 100%; margin: 0; resize: vertical; }
-.site-switchboard-preview.is-site-guide .site-switchboard-preview-code { max-height: 70vh; }
-.site-switchboard-text-change { max-height: 70vh; overflow: auto; margin: 2px 0 8px; }
+.site-switchboard-text-change { margin: 2px 0 8px; }
 .site-switchboard-diff table.site-switchboard-lines td { height: 1.4em; overflow-wrap: anywhere; word-break: normal; }
 .site-switchboard-diff table.site-switchboard-lines .site-switchboard-hunk td { padding: 8px 8px 2px; color: #50575e; font-weight: 600; }
 .site-switchboard-texts summary { cursor: pointer; }

@@ -72,6 +72,8 @@ final class Diff {
 				'class'       => true,
 				'aria-hidden' => true,
 			),
+			'label'    => $class,
+			'input'    => array( 'type' => true ),
 			'ins'      => $class,
 			'del'      => $class,
 			'table'    => $class,
@@ -93,6 +95,13 @@ final class Diff {
 				'colspan' => true,
 			),
 		);
+	}
+
+	/**
+	 * A diff table as plain text with one line for each row.
+	 */
+	public static function row_text( string $table ): string {
+		return trim( wp_strip_all_tags( str_replace( array( "\n", '</tr>' ), array( '', "\n" ), $table ) ) );
 	}
 
 	/**
@@ -360,7 +369,8 @@ final class Diff {
 					)
 				);
 			} else {
-				$html .= '<div class="site-switchboard-text-change">' . LineDiff::table( $old, $new ) . '</div>';
+				$table = LineDiff::table( $old, $new );
+				$html .= '<div class="site-switchboard-text-change">' . $table . '</div>' . Screens::show_all( self::row_text( $table ) );
 			}
 			$html .= '</div>';
 		}
