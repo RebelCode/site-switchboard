@@ -93,6 +93,7 @@
 .site-switchboard-counts li { margin: 2px 0; overflow-wrap: anywhere; }
 .site-switchboard-counts li.is-zero { color: #646970; }
 .site-switchboard-migrate-items summary { cursor: pointer; margin: 8px 0; }
+.site-switchboard-migrate-items td { min-inline-size: 0; overflow-wrap: break-word; }
 .site-switchboard-migrate-form { border-top: 1px solid #dcdcde; margin-top: 16px; padding-top: 12px; }
 .site-switchboard-migrate-form fieldset { display: flex; flex-wrap: wrap; gap: 8px 20px; border: 0; margin: 0; padding: 0; }
 .site-switchboard-steps { margin: 8px 0 12px 20px; }
