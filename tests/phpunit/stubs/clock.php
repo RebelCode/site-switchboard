@@ -11,9 +11,16 @@ namespace RebelCode\SiteSwitchboard\Tests {
 	}
 }
 
+// PHP keeps the time() it finds first, so these have to load before the plugin runs.
 namespace RebelCode\SiteSwitchboard\Safety {
 
-	// PHP keeps the time() it finds first, so this has to load before the plugin runs.
+	function time(): int {
+		return \RebelCode\SiteSwitchboard\Tests\Clock::$now ?? \time();
+	}
+}
+
+namespace RebelCode\SiteSwitchboard\Approvals {
+
 	function time(): int {
 		return \RebelCode\SiteSwitchboard\Tests\Clock::$now ?? \time();
 	}

@@ -44,7 +44,7 @@ abstract class TestCase extends \WP_UnitTestCase {
 
 	/**
 	 * For a test of the per-minute limit, which starts again with each clock
-	 * minute. tear_down() lets the clock run again.
+	 * minute, or of an expiry. tear_down() lets the clock run again.
 	 */
 	protected function hold_clock( ?int $now = null ): void {
 		Clock::$now = $now ?? \time();
