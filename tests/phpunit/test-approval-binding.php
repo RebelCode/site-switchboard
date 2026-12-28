@@ -1242,6 +1242,9 @@ class Test_Approval_Binding extends TestCase {
 		$coupon = new \WC_Coupon( $id );
 		$coupon->{'set_' . $prop}( $value );
 		$coupon->save();
+		if ( 'status' === $prop ) {
+			wp_update_post( array( 'ID' => $id, 'post_status' => $value ) ); // WooCommerce 9.0 ignores the status it is given.
+		}
 		$this->backdate( $id );
 
 		$again = $this->ability( 'update-woo-coupon', $input );
