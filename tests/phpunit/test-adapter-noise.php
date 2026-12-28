@@ -59,7 +59,7 @@ class Test_Adapter_Noise extends TestCase {
 				)
 			)
 		);
-		return $server->dispatch( $request );
+		return apply_filters( 'rest_post_dispatch', $server->dispatch( $request ), $server, $request );
 	}
 
 	/**
@@ -101,30 +101,6 @@ class Test_Adapter_Noise extends TestCase {
 		}
 	}
 
-	private function with_default_abilities_registered( bool $registered ): void {
-		global $wp_current_filter;
-		$names = array( 'mcp-adapter/discover-abilities', 'mcp-adapter/get-ability-info', 'mcp-adapter/execute-ability' );
-		foreach ( $names as $name ) {
-			if ( ! $registered && wp_has_ability( $name ) ) {
-				wp_unregister_ability( $name );
-			}
-		}
-		if ( $registered && ! wp_has_ability( $names[0] ) ) {
-			$wp_current_filter[] = 'wp_abilities_api_init';
-			$wp_current_filter[] = 'wp_abilities_api_categories_init';
-			try {
-				$adapter = \WP\MCP\Core\McpAdapter::instance();
-				if ( ! wp_has_ability_category( 'mcp-adapter' ) ) {
-					$adapter->register_default_category();
-				}
-				$adapter->register_default_abilities();
-			} finally {
-				array_pop( $wp_current_filter );
-				array_pop( $wp_current_filter );
-			}
-		}
-	}
-
 	public function test_default_server_with_missing_abilities_logs_nothing(): void {
 		$this->with_default_abilities_registered( false );
 		$this->assertFalse( wp_has_ability( 'mcp-adapter/discover-abilities' ), 'control: the default abilities are missing, as when the adapter was instantiated late' );
@@ -146,9 +122,6 @@ class Test_Adapter_Noise extends TestCase {
 	}
 
 	public function test_our_endpoint_woocommerce_endpoint_and_admin_screens_write_nothing(): void {
-		if ( getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) ) {
-			$this->markTestSkipped( 'Covers the case where our adapter copy is the one in use.' );
-		}
 		global $wpdb;
 		$wpdb->insert(
 			$wpdb->prefix . 'woocommerce_api_keys',
