@@ -319,4 +319,92 @@ class Test_Templates extends SiteBuildingTestCase {
 		switch_theme( $this->theme );
 		$this->assertSame( Packs::STATE_ACTIVE, Packs::status( Packs::get( 'block-templates' ) )['state'] );
 	}
+
+	public function test_undo_without_raw_html_holds_to_the_checks_of_an_update(): void {
+		$make = function ( string $slug ): \WP_Post {
+			$this->assertOk( $this->approved( 'create-template', array( 'slug' => $slug, 'content' => '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->' ) ) );
+			return get_posts( array( 'post_type' => 'wp_template', 'name' => $slug ) )[0];
+		};
+		$changes = array();
+		foreach ( array(
+			'page-title'  => array( 'post_title' => '<em>Brand</em>' ),
+			'page-words'  => array( 'post_excerpt' => '<em>About</em>' ),
+			'page-broken' => array( 'post_content' => "<!-- wp:group -->\n<p>Open</p>" ),
+			'page-plain'  => array( 'post_title' => 'Before' ),
+		) as $slug => $saved ) {
+			wp_update_post( wp_slash( array( 'ID' => $make( $slug )->ID ) + $saved ) );
+			$changes[ $slug ] = $this->assertOk( $this->approved( 'update-template', array( 'id' => $this->id( $slug ), 'title' => 'Plain', 'description' => 'Plain', 'content' => '<!-- wp:paragraph --><p>y</p><!-- /wp:paragraph -->' ) ) );
+		}
+		$this->limit_to_role();
+		kses_init();
+
+		$this->undo( $changes['page-plain'] );
+		foreach ( array( 'page-title', 'page-words', 'page-broken' ) as $slug ) {
+			$this->assertFalse( Journal::undo_change( (int) $changes[ $slug ]['change_id'] ), $slug );
+			$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, Journal::last_error(), $slug );
+		}
+
+		\RebelCode\SiteSwitchboard\Auth\RoleCeiling::deactivate();
+		kses_remove_filters();
+		foreach ( array( 'page-title', 'page-words', 'page-broken' ) as $slug ) {
+			$this->undo( $changes[ $slug ] );
+		}
+	}
+
+	public function test_undo_will_not_put_back_a_script_the_person_cannot_add(): void {
+		$id     = $this->branded_template();
+		$edited = str_replace( 'Old heading', 'New heading', $this->branded() );
+		$this->undo( $this->assertOk( $this->approved( 'update-template', array( 'id' => $id, 'content' => $edited ) ) ) );
+		$this->assertSame( $this->branded(), $this->stored() );
+
+		$removed = str_replace( self::SCRIPT, '', $this->branded() );
+		$result  = $this->assertOk( $this->approved( 'update-template', array( 'id' => $id, 'content' => $removed ) ) );
+		$this->assertFalse( Journal::undo_change( (int) $result['change_id'] ) );
+		$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, Journal::last_error() );
+		$this->assertSame( $removed, $this->stored() );
+
+		\RebelCode\SiteSwitchboard\Auth\RoleCeiling::deactivate();
+		$this->undo( $result );
+		$this->assertSame( $this->branded(), $this->stored() );
+	}
+
+	public function test_the_card_names_every_template_that_shows_a_part(): void {
+		$paragraph = '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->';
+		$promo     = '<!-- wp:template-part {"style":{"spacing":{"padding":"0"}},"slug":"promo"} /-->';
+		$make      = function ( string $slug, string $content, string $kind = 'template' ) {
+			$this->assertOk( $this->approved( 'create-template', array( 'slug' => $slug, 'kind' => $kind, 'title' => ucfirst( $slug ), 'content' => $content ) ) );
+		};
+		$make( 'promo', $paragraph, 'template_part' );
+		$make( 'wrap', $promo, 'template_part' );
+		register_block_pattern( 'sswb/promo', array( 'title' => 'Promo', 'content' => $promo ) );
+		$synced = self::factory()->post->create( array( 'post_type' => 'wp_block', 'post_content' => $promo ) );
+
+		$make( 'page-nested', '<!-- wp:group --><div class="wp-block-group">' . $promo . '</div><!-- /wp:group -->' );
+		$make( 'page-part', '<!-- wp:template-part {"slug":"wrap"} /-->' );
+		$make( 'page-pattern', '<!-- wp:pattern {"slug":"sswb/promo"} /-->' );
+		$make( 'page-synced', '<!-- wp:block {"ref":' . $synced . '} /-->' );
+		$make( 'page-other', '<!-- wp:template-part {"slug":"promo-two"} /-->' );
+
+		$asked = $this->preview_of( $this->run_ability( 'update-template', array( 'kind' => 'template_part', 'id' => $this->id( 'promo' ), 'title' => 'Offer' ) ) );
+		unregister_block_pattern( 'sswb/promo' );
+		foreach ( array( 'Page-nested', 'Page-part', 'Page-pattern', 'Page-synced' ) as $title ) {
+			$this->assertStringContainsString( $title, $asked );
+		}
+		$this->assertStringNotContainsString( 'Page-other', $asked );
+	}
+
+	public function test_the_card_for_a_new_part_shows_its_description_and_area(): void {
+		$refused = $this->run_ability( 'create-template', array( 'kind' => 'template_part', 'slug' => 'promo', 'area' => 'footer', 'description' => 'Spring offer', 'content' => '' ) );
+		$this->preview_of( $refused );
+		$card = $this->stored_preview( $refused );
+		$this->assertContains( 'Footer', array_column( $card['facts'], 'value', 'label' ) );
+		$this->assertStringContainsString( "=== description\n--- before (none)\n", $card['code'] );
+		$this->assertStringContainsString( 'Spring offer', $card['code'] );
+
+		$plain = $this->run_ability( 'create-template', array( 'slug' => 'page-plain', 'content' => '' ) );
+		$this->preview_of( $plain );
+		$card = $this->stored_preview( $plain );
+		$this->assertArrayNotHasKey( 'Area', array_column( $card['facts'], 'value', 'label' ) );
+		$this->assertStringNotContainsString( '=== description', $card['code'] );
+	}
 }

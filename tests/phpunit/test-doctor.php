@@ -716,4 +716,22 @@ class Test_Doctor extends TestCase {
 		$this->assertSame( array( 'HTTP_CF_VISITOR' => '{"scheme":"https"}' ), $vars );
 		$this->assertSame( 'pass', Checks::https( 'https://a.test', 'https://a.test', array( 'HTTPS' => 'on' ), false )['status'] );
 	}
+
+	public function test_an_application_password_is_only_sent_to_a_file_in_the_home_folder(): void {
+		$by_id = array_column( Clients::all( 'https://a.test/wp-json/site-switchboard/mcp' ), null, 'id' );
+		foreach ( array(
+			'cursor'      => array( '~/.cursor/mcp.json', 'project' ),
+			'opencode'    => array( '~/.config/opencode/opencode.json', 'project' ),
+			'antigravity' => array( '~/.gemini/config/mcp_config.json', 'workspace' ),
+		) as $id => list( $home, $shared ) ) {
+			$steps = implode( ' ', $by_id[ $id ]['steps'] );
+			$this->assertStringContainsString( $home, $steps, $id );
+			$this->assertStringNotContainsString( $shared, $steps, $id );
+			$password = implode( ' ', preg_grep( '/Application Password/', $by_id[ $id ]['notes'] ) );
+			$this->assertStringContainsString( $home, $password, $id );
+			$this->assertStringNotContainsString( $shared, $password, $id );
+			// Signing in with the browser leaves no password in the file.
+			$this->assertStringContainsString( $shared, implode( ' ', $by_id[ $id ]['notes'] ), $id );
+		}
+	}
 }

@@ -314,7 +314,7 @@ final class RestRead {
 			} elseif ( ( 'meta' === $key || 'acf' === $key ) && ( is_array( $value ) || $value instanceof \stdClass ) ) {
 				$fields = (array) $value;
 				foreach ( $fields as $name => $field ) {
-					if ( PostMeta::looks_secret( (string) $name ) ) {
+					if ( PostMeta::looks_secret( (string) $name ) || PostMeta::is_elementor( (string) $name ) ) {
 						unset( $fields[ $name ] );
 					} else {
 						$fields[ $name ] = PostMeta::withhold_secrets( $field, (string) $name );

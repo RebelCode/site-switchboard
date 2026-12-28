@@ -105,17 +105,70 @@ class Test_Synced_Patterns extends SiteBuildingTestCase {
 		$this->preview_of( $this->run_ability( 'update-post-blocks', array( 'post_id' => $id, 'path' => array( 0 ), 'block' => array( 'blockName' => 'core/paragraph', 'innerHTML' => '<p>b</p>' ) ) ) );
 	}
 
-	public function test_other_edit_tools_wait_too_and_a_draft_or_unsynced_pattern_does_not(): void {
+	public function test_other_edit_tools_wait_too_and_a_draft_does_not(): void {
 		$used = $this->pattern();
 		$this->insert( $used, 1 );
-		$draft    = $this->pattern( 'draft' );
-		$unsynced = $this->pattern();
-		$this->insert( $unsynced, 1 );
-		update_post_meta( $unsynced, 'wp_pattern_sync_status', 'unsynced' );
+		$draft = $this->pattern( 'draft' );
 		$this->connect_without_published_edit_approval();
 		$this->assertStringContainsString( '1 post, page or template', $this->preview_of( $this->run_ability( 'replace-in-post', array( 'post_id' => $used, 'find' => 'Old', 'replace' => 'Big' ) ) ) );
 		$this->preview_of( $this->run_ability( 'update-post-blocks', array( 'post_id' => $used, 'path' => array( 0 ), 'block' => array( 'blockName' => 'core/paragraph', 'innerHTML' => '<p>b</p>' ) ) ) );
 		$this->assertOk( $this->run_ability( 'update-post', array( 'post_id' => $draft, 'title' => 'Renamed' ) ) );
-		$this->assertOk( $this->run_ability( 'update-post', array( 'post_id' => $unsynced, 'title' => 'Renamed' ) ) );
+	}
+
+	public function test_every_published_pattern_waits_however_it_is_referenced(): void {
+		$alone = $this->pattern();
+		$long  = $this->pattern();
+		$key   = $this->pattern();
+		$draft = $this->pattern( 'draft' );
+		foreach ( array( $alone, $long, $key, $draft ) as $id ) {
+			update_post_meta( $id, 'wp_pattern_sync_status', 'unsynced' );
+		}
+		self::factory()->post->create( array( 'post_content' => '<!-- wp:core/block {"ref":' . $long . '} /-->' ) );
+		// "ref" with its middle letter written as a JSON escape.
+		self::factory()->post->create( array( 'post_content' => wp_slash( '<!-- wp:block {"r' . chr( 92 ) . 'u0065f":' . $key . '} /-->' ) ) );
+		$this->connect_without_published_edit_approval();
+		foreach ( array( $alone => 'None in posts', $long => '1 post, page or template', $key => '1 post, page or template' ) as $id => $found ) {
+			$card = $this->card( $this->run_ability( 'update-post', array( 'post_id' => $id, 'title' => 'Renamed' ) ) );
+			$this->assertStringStartsWith( $found, $card['facts'][0]['value'] );
+		}
+		$this->assertOk( $this->run_ability( 'update-post', array( 'post_id' => $draft, 'title' => 'Renamed' ) ) );
+	}
+
+	public function test_the_card_does_not_say_unused_when_content_could_not_be_read(): void {
+		$id = $this->pattern();
+		$this->insert( $id, 1 );
+		$this->connect_without_published_edit_approval();
+		// A parser that gives up the way the core one does, leaving the pattern engine's error behind.
+		$parser = static function () {
+			return get_class(
+				new class() extends \WP_Block_Parser {
+					public function parse( $document ) {
+						preg_match( '/./u', chr( 255 ) );
+						return array();
+					}
+				}
+			);
+		};
+		add_filter( 'block_parser_class', $parser );
+		$refused = $this->run_ability( 'update-post', array( 'post_id' => $id, 'title' => 'Renamed' ) );
+		remove_filter( 'block_parser_class', $parser );
+		$this->assertStringStartsWith( 'Not known', $this->card( $refused )['facts'][0]['value'] );
+	}
+
+	public function test_an_unsynced_pattern_that_is_referenced_waits(): void {
+		$in_post = $this->pattern();
+		$this->insert( $in_post, 1 );
+		$in_widget = $this->pattern();
+		update_option( 'widget_block', array( 2 => array( 'content' => '<!-- wp:block {"ref":' . $in_widget . '} /-->' ) ) );
+		foreach ( array( $in_post, $in_widget ) as $id ) {
+			update_post_meta( $id, 'wp_pattern_sync_status', 'unsynced' );
+		}
+		$this->connect_without_published_edit_approval();
+		foreach ( array( $in_post, $in_widget ) as $id ) {
+			$card = $this->card( $this->run_ability( 'update-post', array( 'post_id' => $id, 'title' => 'Renamed' ) ) );
+			$this->assertSame( 'Change the pattern "Offer"', $card['title'] );
+			$this->assertSame( 'Every place that references it, as soon as the change is made.', $card['facts'][1]['value'] );
+			$this->assertSame( 'Offer', get_post( $id )->post_title );
+		}
 	}
 }

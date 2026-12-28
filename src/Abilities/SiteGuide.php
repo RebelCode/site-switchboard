@@ -31,7 +31,7 @@ final class SiteGuide {
 	private const SPLIT = "\n\x1E\n";
 
 	// Format, control and private-use characters, line separators and the blank fillers that draw nothing.
-	private const INVISIBLE = '/(?<=\p{So})[\x{FE0E}\x{FE0F}](*SKIP)(*FAIL)|[^\P{Cc}\n\r\t]|[\p{Cf}\p{Co}\p{Zl}\p{Zp}\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{2800}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]/u';
+	private const INVISIBLE = '/(?<=\p{So})[\x{FE0E}\x{FE0F}](*SKIP)(*FAIL)|[^\P{Cc}\n\r\t]|[\p{Cf}\p{Co}\p{Zl}\p{Zp}\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{2065}\x{2800}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{FFF0}-\x{FFF8}\x{E0000}-\x{E0FFF}]/u';
 
 	public static function boot(): void {
 		add_filter( 'site_switchboard_server_tools', array( __CLASS__, 'advertised' ) );

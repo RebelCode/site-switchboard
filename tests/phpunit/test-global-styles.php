@@ -214,4 +214,58 @@ class Test_Global_Styles extends SiteBuildingTestCase {
 		}
 		$this->assertCode( 'site_switchboard_bad_value', $this->run_ability( 'update-global-styles', array( 'css' => 'a{}</style><script>alert(1)</script>' ) ) );
 	}
+
+	public function test_undo_will_not_put_back_what_the_person_cannot_save(): void {
+		$set = function ( array $input ) {
+			return $this->assertOk( $this->approved( 'update-global-styles', $input ) );
+		};
+		$set( array( 'styles' => array( 'color' => array( 'text' => 'expression(alert(1))' ) ) ) );
+		$stripped = $set( array( 'styles' => array( 'color' => array( 'text' => '#000000' ) ) ) );
+		$this->limit_to_role();
+
+		$this->assertFalse( Journal::undo_change( (int) $stripped['change_id'] ) );
+		$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, Journal::last_error() );
+		$this->assertSame( '#000000', $this->stored()['styles']['color']['text'] );
+	}
+
+	public function test_undo_needs_edit_css_to_bring_css_back_and_not_to_take_it_out(): void {
+		$set = function ( array $input ) {
+			return $this->assertOk( $this->approved( 'update-global-styles', $input ) );
+		};
+		$set( array( 'styles' => array( 'color' => array( 'text' => '#000000' ) ) ) );
+		$added   = $set( array( 'css' => 'body{color:red}' ) );
+		$changed = $set( array( 'css' => 'body{color:blue}' ) );
+		$deny    = static function ( $caps, $cap ) {
+			return 'edit_css' === $cap ? array( 'do_not_allow' ) : $caps;
+		};
+		add_filter( 'map_meta_cap', $deny, 10, 2 );
+		$this->assertTrue( current_user_can( 'unfiltered_html' ) );
+		$this->assertFalse( Journal::undo_change( (int) $changed['change_id'] ) );
+		$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, Journal::last_error() );
+		$this->assertSame( 'body{color:blue}', $this->stored()['styles']['css'] );
+		remove_filter( 'map_meta_cap', $deny );
+		$this->undo( $changed );
+
+		$this->limit_to_role();
+		$this->undo( $added );
+		$this->assertArrayNotHasKey( 'css', $this->stored()['styles'] );
+	}
+
+	public function test_undo_will_not_put_back_a_script_the_person_cannot_add(): void {
+		$this->assertOk( $this->approved( 'update-global-styles', array( 'styles' => array( 'color' => array( 'text' => '#000000' ) ) ) ) );
+		$this->assertOk( $this->approved( 'update-global-styles', array( 'settings' => array( 'custom' => array( 'x' => '</style><script>alert(1)</script>' ) ) ) ) );
+		$removed = $this->assertOk( $this->approved( 'update-global-styles', array( 'settings' => array( 'custom' => array( 'x' => 'plain' ) ) ) ) );
+		$colour  = $this->assertOk( $this->approved( 'update-global-styles', array( 'styles' => array( 'color' => array( 'text' => '#111111' ) ) ) ) );
+		$this->limit_to_role();
+
+		$this->undo( $colour );
+		$this->assertSame( '#000000', $this->stored()['styles']['color']['text'] );
+		$this->assertFalse( Journal::undo_change( (int) $removed['change_id'] ) );
+		$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, Journal::last_error() );
+		$this->assertSame( 'plain', $this->stored()['settings']['custom']['x'] );
+
+		\RebelCode\SiteSwitchboard\Auth\RoleCeiling::deactivate();
+		$this->undo( $removed );
+		$this->assertStringContainsString( '<script>', $this->stored()['settings']['custom']['x'] );
+	}
 }

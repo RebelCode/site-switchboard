@@ -90,11 +90,12 @@ final class Clients {
 				'id'       => 'cursor',
 				'label'    => 'Cursor',
 				'steps'    => array(
-					__( 'Create .cursor/mcp.json in your project, or ~/.cursor/mcp.json to use it in every project.', 'site-switchboard' ),
+					__( 'Create ~/.cursor/mcp.json in your home folder.', 'site-switchboard' ),
 					__( 'Add the server below and reload Cursor.', 'site-switchboard' ),
 				),
 				'notes'    => array(
-					__( 'With an Application Password, add the headers block shown under "Application Password".', 'site-switchboard' ),
+					__( 'When you sign in with the browser, .cursor/mcp.json inside one project works too.', 'site-switchboard' ),
+					__( 'With an Application Password, add the headers block shown under "Application Password" to ~/.cursor/mcp.json.', 'site-switchboard' ),
 				),
 				'snippet'  => $json( array( 'mcpServers' => array( 'site-switchboard' => array( 'url' => $url ) ) ) ),
 				'basic'    => $json(
@@ -187,13 +188,14 @@ final class Clients {
 			'id'      => 'opencode',
 			'label'   => 'OpenCode',
 			'steps'   => array(
-				__( 'Open opencode.json in your project, or ~/.config/opencode/opencode.json to use the server in every project.', 'site-switchboard' ),
+				__( 'Open ~/.config/opencode/opencode.json in your home folder.', 'site-switchboard' ),
 				__( 'Add the server below.', 'site-switchboard' ),
 				__( 'Run "opencode mcp auth site-switchboard" and approve the connection in your browser.', 'site-switchboard' ),
 			),
 			'notes'   => array(
 				__( 'These settings are for OpenCode 2. In OpenCode 1, put "site-switchboard" directly under "mcp", without the "servers" level.', 'site-switchboard' ),
-				__( 'With an Application Password, use the settings shown under "Application Password" and skip the sign-in step.', 'site-switchboard' ),
+				__( 'When you sign in with the browser, opencode.json inside one project works too.', 'site-switchboard' ),
+				__( 'With an Application Password, put the settings shown under "Application Password" in ~/.config/opencode/opencode.json and skip the sign-in step.', 'site-switchboard' ),
 			),
 			'snippet' => $config( $server ),
 			'basic'   => $config(
@@ -248,13 +250,14 @@ final class Clients {
 			'id'      => 'antigravity',
 			'label'   => 'Antigravity',
 			'steps'   => array(
-				__( 'Open ~/.gemini/config/mcp_config.json, or .agents/mcp_config.json in your workspace. In the app, "Copy Config File Path" under MCP Servers gives you the first one.', 'site-switchboard' ),
+				__( 'Open ~/.gemini/config/mcp_config.json in your home folder. In the app, "Copy Config File Path" under MCP Servers gives you its path.', 'site-switchboard' ),
 				__( 'Add the server below.', 'site-switchboard' ),
 				__( 'In the app, open Plugins, then Installed, and click "Authenticate" next to the server. In the CLI, run /mcp, select the server and choose "Authenticate".', 'site-switchboard' ),
 				__( 'Approve the connection in your browser, then paste the code you are given back into Antigravity.', 'site-switchboard' ),
 			),
 			'notes'   => array(
-				__( 'With an Application Password, use the settings shown under "Application Password" and skip the sign-in steps.', 'site-switchboard' ),
+				__( 'When you sign in with the browser, .agents/mcp_config.json in your workspace works too.', 'site-switchboard' ),
+				__( 'With an Application Password, put the settings shown under "Application Password" in ~/.gemini/config/mcp_config.json and skip the sign-in steps.', 'site-switchboard' ),
 			),
 			'snippet' => $config( array( 'serverUrl' => $url ) ),
 			'basic'   => $config(

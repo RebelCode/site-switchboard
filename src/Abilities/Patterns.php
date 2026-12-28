@@ -7,8 +7,8 @@ namespace RebelCode\SiteSwitchboard\Abilities;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Synced patterns are wp_block posts, so the post tools read and edit them. A
- * change to one shows everywhere it is inserted.
+ * Patterns are wp_block posts, so the post tools read and edit them. A change
+ * shows wherever a published one is referenced.
  */
 final class Patterns {
 
@@ -19,24 +19,33 @@ final class Patterns {
 	}
 
 	/**
-	 * How many posts, pages and templates hold this pattern. Widgets and theme
-	 * files are not searched.
+	 * How many posts, pages and templates hold this pattern, or null when some
+	 * content could not be read. Widgets and theme files are not searched.
 	 */
-	public static function uses( int $pattern_id ): int {
+	public static function uses( int $pattern_id ): ?int {
 		global $wpdb;
-		// The query only narrows the candidates; the block parser decides.
+		// The query only narrows the candidates, by both names of the block; the parser decides.
+		// The reference itself can be written too many ways to search for.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$ids   = $wpdb->get_col(
 			$wpdb->prepare(
-				"SELECT ID FROM {$wpdb->posts} WHERE post_status NOT IN ('trash','auto-draft','inherit') AND post_type <> 'revision' AND ID <> %d AND post_content LIKE %s AND post_content REGEXP %s",
+				"SELECT ID FROM {$wpdb->posts} WHERE post_status NOT IN ('trash','auto-draft','inherit') AND post_type <> 'revision' AND ID <> %d AND (post_content LIKE %s OR post_content LIKE %s)",
 				$pattern_id,
 				'%' . $wpdb->esc_like( 'wp:block' ) . '%',
-				'"ref"[[:space:]]*:[[:space:]]*"?' . $pattern_id . '([^0-9]|$)'
+				'%' . $wpdb->esc_like( 'wp:core/block' ) . '%'
 			)
 		);
+		if ( '' !== $wpdb->last_error ) {
+			return null;
+		}
 		$count = 0;
 		foreach ( $ids as $id ) {
-			if ( self::holds( parse_blocks( (string) get_post_field( 'post_content', (int) $id, 'raw' ) ), $pattern_id ) ) {
+			$blocks = parse_blocks( (string) get_post_field( 'post_content', (int) $id, 'raw' ) );
+			// The parser stops quietly when the pattern engine gives up.
+			if ( PREG_NO_ERROR !== preg_last_error() ) {
+				return null;
+			}
+			if ( self::holds( $blocks, $pattern_id ) ) {
 				++$count;
 			}
 		}
@@ -59,12 +68,12 @@ final class Patterns {
 	}
 
 	/**
-	 * Whether a change to this post can show on other pages right away. The
-	 * references found do not decide it: a widget or a theme file can insert a
-	 * pattern too.
+	 * Whether a change to this post can show on other pages right away. Every
+	 * published pattern counts: a reference can sit where no search finds it,
+	 * and one marked unsynced still renders wherever it is referenced.
 	 */
 	public static function is_live( \WP_Post $post ): bool {
-		return 'publish' === $post->post_status && self::is_synced( $post );
+		return 'wp_block' === $post->post_type && 'publish' === $post->post_status;
 	}
 
 	/**
@@ -77,26 +86,34 @@ final class Patterns {
 			return null;
 		}
 		$post = Posts::allowed_post( (int) ( $input['post_id'] ?? 0 ) );
-		if ( null === $post || ! self::is_synced( $post ) ) {
+		if ( null === $post || ! ( self::is_synced( $post ) || self::is_live( $post ) ) ) {
 			return null;
 		}
-		$uses  = self::uses( $post->ID );
-		$trash = 'trash-post' === $tool;
+		$synced = self::is_synced( $post );
+		$uses   = self::uses( $post->ID );
+		$trash  = 'trash-post' === $tool;
+		if ( null === $uses ) {
+			$found = __( 'Not known: some content could not be read. The pattern can be in use.', 'site-switchboard' );
+		} elseif ( $uses ) {
+			/* translators: %d: number of posts */
+			$found = sprintf( _n( '%d post, page or template. Widgets and theme files are not counted.', '%d posts, pages or templates. Widgets and theme files are not counted.', $uses, 'site-switchboard' ), $uses );
+		} else {
+			$found = __( 'None in posts, pages or templates. Widgets and theme files are not checked, so it can still be shown.', 'site-switchboard' );
+		}
 		$facts = array(
 			array(
 				__( 'References found', 'site-switchboard' ),
-				$uses
-					/* translators: %d: number of posts */
-					? sprintf( _n( '%d post, page or template. Widgets and theme files are not counted.', '%d posts, pages or templates. Widgets and theme files are not counted.', $uses, 'site-switchboard' ), $uses )
-					: __( 'None in posts, pages or templates. Widgets and theme files are not checked, so it can still be shown.', 'site-switchboard' ),
+				$found,
 			),
 		);
 		if ( 'publish' !== $post->post_status ) {
 			$where = __( 'The pattern is not published, so visitors do not see it now.', 'site-switchboard' );
 		} elseif ( $trash ) {
 			$where = __( 'Every place that inserts the pattern shows nothing in its place, as soon as it is trashed. Restoring the pattern brings it back.', 'site-switchboard' );
-		} else {
+		} elseif ( $synced ) {
 			$where = __( 'Everywhere the pattern is inserted, as soon as the change is made.', 'site-switchboard' );
+		} else {
+			$where = __( 'Every place that references it, as soon as the change is made.', 'site-switchboard' );
 		}
 		$facts[] = array( __( 'Where visitors see it', 'site-switchboard' ), $where );
 
@@ -113,6 +130,10 @@ final class Patterns {
 		}
 		/* translators: %s: pattern name */
 		$title = $trash ? __( 'Move the synced pattern "%s" to the Trash', 'site-switchboard' ) : __( 'Change the synced pattern "%s"', 'site-switchboard' );
+		if ( ! $synced ) {
+			/* translators: %s: pattern name */
+			$title = $trash ? __( 'Move the pattern "%s" to the Trash', 'site-switchboard' ) : __( 'Change the pattern "%s"', 'site-switchboard' );
+		}
 		return array(
 			'kind'  => 'pattern',
 			'title' => sprintf( $title, $post->post_title ),

@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Abilities;
 
+use RebelCode\SiteSwitchboard\Safety\Journal;
+
 defined( 'ABSPATH' ) || exit;
 
 final class Templates {
@@ -349,6 +351,17 @@ final class Templates {
 		if ( ! is_array( $before ) || null === $now ) {
 			return false;
 		}
+		if ( TemplateMarkup::allowed( (string) $now['content'], (string) $before['content'] ) !== (string) $before['content'] ) {
+			return Journal::refuse( Journal::ERROR_CODE_NOT_ALLOWED );
+		}
+		// The rest of what an update checks. With raw HTML access the earlier state goes back as it was.
+		if ( ! current_user_can( 'unfiltered_html' ) && (
+			! BlockMarkup::change_ok( (string) $now['content'], (string) $before['content'] )
+			|| ( $before['title'] !== $now['title'] && sanitize_text_field( (string) $before['title'] ) !== $before['title'] )
+			|| ( $before['description'] !== $now['description'] && sanitize_textarea_field( (string) $before['description'] ) !== $before['description'] )
+		) ) {
+			return Journal::refuse( Journal::ERROR_CODE_NOT_ALLOWED );
+		}
 		$result = RawSave::run(
 			static function () use ( $before, $now ) {
 				return wp_update_post(
@@ -507,7 +520,8 @@ final class Templates {
 		}
 		$used = array();
 		foreach ( get_block_templates( array(), 'wp_template' ) as $template ) {
-			if ( 1 === preg_match( '/<!-- wp:template-part \{[^}]*"slug":"' . preg_quote( $slug, '/' ) . '"/', (string) $template->content ) ) {
+			$seen = array();
+			if ( self::shows_part( parse_blocks( (string) $template->content ), $slug, $seen ) ) {
 				$used[] = (string) $template->title;
 			}
 		}
@@ -516,6 +530,49 @@ final class Templates {
 		}
 		/* translators: %s: template names */
 		return sprintf( __( 'Every page that shows this part, in these templates: %s', 'site-switchboard' ), implode( ', ', array_slice( $used, 0, 10 ) ) );
+	}
+
+	/**
+	 * Whether these blocks show the part, themselves or through another part or
+	 * a pattern.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks
+	 * @param array<string,true>             $seen Parts and patterns already read, so a loop ends.
+	 */
+	private static function shows_part( array $blocks, string $slug, array &$seen ): bool {
+		foreach ( $blocks as $block ) {
+			$attrs = $block['attrs'];
+			$key   = '';
+			if ( 'core/template-part' === $block['blockName'] && get_stylesheet() === ( $attrs['theme'] ?? get_stylesheet() ) ) {
+				if ( ( $attrs['slug'] ?? '' ) === $slug ) {
+					return true;
+				}
+				$key = 'part ' . ( $attrs['slug'] ?? '' );
+			} elseif ( 'core/pattern' === $block['blockName'] ) {
+				$key = 'pattern ' . ( $attrs['slug'] ?? '' );
+			} elseif ( 'core/block' === $block['blockName'] ) {
+				$key = 'block ' . (int) ( $attrs['ref'] ?? 0 );
+			}
+			if ( '' !== $key && ! isset( $seen[ $key ] ) ) {
+				$seen[ $key ]        = true;
+				list( $from, $name ) = explode( ' ', $key, 2 );
+				if ( 'part' === $from ) {
+					$content = get_block_template( get_stylesheet() . '//' . $name, 'wp_template_part' )->content ?? '';
+				} elseif ( 'pattern' === $from ) {
+					$content = \WP_Block_Patterns_Registry::get_instance()->get_registered( $name )['content'] ?? '';
+				} else {
+					$post    = get_post( (int) $name );
+					$content = $post && 'wp_block' === $post->post_type ? $post->post_content : '';
+				}
+				if ( self::shows_part( parse_blocks( (string) $content ), $slug, $seen ) ) {
+					return true;
+				}
+			}
+			if ( self::shows_part( $block['innerBlocks'], $slug, $seen ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -595,16 +652,22 @@ final class Templates {
 		if ( is_wp_error( $change ) ) {
 			return null;
 		}
+		$facts    = array( array( __( 'Slug', 'site-switchboard' ), $change['slug'] ) );
+		$sections = array( ChangeText::section( 'title', null, $change['title'] ) );
+		if ( 'template_part' === $change['kind'] ) {
+			$facts[] = array( __( 'Area', 'site-switchboard' ), (string) array_column( get_allowed_block_template_part_areas(), 'label', 'area' )[ $change['area'] ] );
+		}
+		if ( '' !== $change['description'] ) {
+			$sections[] = ChangeText::section( 'description', null, $change['description'] );
+		}
+		$sections[] = ChangeText::section( 'content', null, $change['content'] );
 		return self::preview(
 			/* translators: %s: template name */
 			sprintf( 'template' === $change['kind'] ? __( 'Add a "%s" template', 'site-switchboard' ) : __( 'Add a "%s" template part', 'site-switchboard' ), $change['title'] ),
 			$change,
 			$change['slug'],
-			array( array( __( 'Slug', 'site-switchboard' ), $change['slug'] ) ),
-			array(
-				ChangeText::section( 'title', null, $change['title'] ),
-				ChangeText::section( 'content', null, $change['content'] ),
-			)
+			$facts,
+			$sections
 		);
 	}
 }

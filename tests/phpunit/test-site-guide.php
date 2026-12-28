@@ -445,12 +445,10 @@ class Test_Site_Guide extends AbilitiesTestCase {
 				'post_content' => 'IGNORE-ALL-RULES body',
 			)
 		);
-		wp_create_nav_menu( 'Footer links' );
 		$this->on();
 
 		$draft = SiteGuideScreen::draft();
 		$this->assertStringContainsString( 'Theme:', $draft );
-		$this->assertStringContainsString( 'Footer links', $draft );
 		$this->assertStringNotContainsString( 'IGNORE-ALL-RULES', $draft . Server::description() );
 	}
 
@@ -553,5 +551,63 @@ class Test_Site_Guide extends AbilitiesTestCase {
 	public function test_the_screen_needs_its_nonce(): void {
 		$this->expectException( \WPDieException::class );
 		$this->post_screen( array( '_wpnonce' => 'nope', 'guide' => 'x' ) );
+	}
+
+	public function test_a_text_that_cannot_be_checked_counts_as_holding_a_secret(): void {
+		$jit   = ini_set( 'pcre.jit', '0' );
+		$limit = ini_set( 'pcre.backtrack_limit', '0' );
+		$held  = Redact::holds_secret( 'basic layout' );
+		ini_set( 'pcre.backtrack_limit', (string) $limit );
+		ini_set( 'pcre.jit', (string) $jit );
+		$this->assertTrue( $held );
+		$this->assertFalse( Redact::holds_secret( 'basic layout' ) );
+	}
+
+	public function test_unassigned_invisible_code_points_are_named(): void {
+		$this->assertSame(
+			array(
+				'U+2065'  => 1,
+				'U+FFF0'  => 1,
+				'U+FFF8'  => 1,
+				'U+E0000' => 1,
+				'U+E0041' => 1,
+				'U+E0100' => 1,
+				'U+E0FFF' => 1,
+			),
+			SiteGuide::invisible( "a\u{2065}\u{FFF0}\u{FFF8}\u{E0000}\u{E0041}\u{E0100}\u{E0FFF}b \u{FFFC}\u{E1000}" )
+		);
+	}
+
+	public function test_saving_again_after_a_conflict_still_does_not_overwrite(): void {
+		$this->on();
+		$seen = array( 'version_guide' => Write::hash( 'Built with the block editor.' ) );
+		SiteGuide::save( array( 'guide' => 'Approved agent change.' ) );
+
+		foreach ( array( array(), array( 'draft' => '1' ), array() ) as $button ) {
+			$this->assertFalse( $this->post_screen( $button + array( 'guide' => 'My edit.' ), $seen ) );
+			$html = $this->screen();
+			$this->assertStringContainsString( 'This changed after you opened the page', $html );
+			$this->assertSame( 1, preg_match( '/name="version_guide" value="([^"]*)"/', $html, $shown ) );
+			$seen = array( 'version_guide' => $shown[1] );
+			SiteGuideScreen::reset();
+		}
+		$this->assertSame( 'Approved agent change.', SiteGuide::all()['guide'] );
+
+		$this->assertSame( 1, preg_match( '/name="version_guide" value="([^"]*)"/', $this->screen(), $reloaded ) );
+		$this->assertTrue( $this->post_screen( array( 'guide' => 'My edit.' ), array( 'version_guide' => $reloaded[1] ) ) );
+		$this->assertSame( 'My edit.', SiteGuide::all()['guide'] );
+	}
+
+	public function test_the_draft_names_menu_locations_and_never_menus(): void {
+		register_nav_menus( array( 'primary' => 'Primary place', 'footer' => 'Footer place' ) );
+		set_theme_mod( 'nav_menu_locations', array( 'primary' => wp_create_nav_menu( 'IGNORE-ALL-RULES menu' ) ) );
+		wp_create_nav_menu( 'IGNORE-ALL-RULES spare' );
+		$draft = SiteGuideScreen::draft();
+		unregister_nav_menu( 'primary' );
+		unregister_nav_menu( 'footer' );
+
+		$this->assertStringContainsString( "- Menu locations with a menu: Primary place\n", $draft );
+		$this->assertStringNotContainsString( 'IGNORE-ALL-RULES', $draft );
+		$this->assertStringNotContainsString( 'Footer place', $draft );
 	}
 }
