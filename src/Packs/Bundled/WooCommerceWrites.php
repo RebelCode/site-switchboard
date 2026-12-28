@@ -1463,25 +1463,45 @@ final class WooCommerceWrites {
 	}
 
 	/**
-	 * Takes a new coupon that went live without approval off the site.
+	 * Shoppers can only use a published coupon, so a private or scheduled one
+	 * that ends up published went live too.
 	 *
+	 * @param string $before Its status before the call, empty for a new coupon.
+	 */
+	private static function went_live_unapproved( string $before, string $wanted, string $now ): bool {
+		return 'publish' === $now && 'publish' !== $wanted && 'publish' !== $before;
+	}
+
+	/**
+	 * Takes a coupon that went live without approval off sale.
+	 *
+	 * @param string $status Where it goes: trash, or the status it had before.
 	 * @return string Its status now, empty when the site deletes instead of using the trash.
 	 */
-	private static function trash_unapproved_coupon( int $id ): string {
+	private static function unpublish_coupon( string $ability, int $id, string $status ): string {
 		global $wpdb;
-		wp_trash_post( $id );
+		if ( 'trash' === $status ) {
+			wp_trash_post( $id );
+		} else {
+			wp_update_post(
+				array(
+					'ID'          => $id,
+					'post_status' => $status,
+				)
+			);
+		}
 		$now = self::coupon_status_now( $id );
-		if ( in_array( $now, self::COUPON_LIVE, true ) ) {
-			// Whatever published it can block the trash the same way, and nobody approved a live coupon.
+		if ( 'publish' === $now ) {
+			// Whatever published it can block this the same way, and nobody approved a live coupon.
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$wpdb->update( $wpdb->posts, array( 'post_status' => 'trash' ), array( 'ID' => $id ), array( '%s' ), array( '%d' ) );
+			$wpdb->update( $wpdb->posts, array( 'post_status' => $status ), array( 'ID' => $id ), array( '%s' ), array( '%d' ) );
 			$now = self::coupon_status_now( $id );
 		}
 		self::forget_coupon_codes();
 		Audit::log(
-			'unapproved_coupon_removed',
+			'unapproved_coupon_unpublished',
 			array(
-				'ability'     => Registry::PREFIX . 'create-woo-coupon',
+				'ability'     => Registry::PREFIX . $ability,
 				'object_type' => 'woo_coupon',
 				'object_id'   => (string) $id,
 				'status_now'  => $now,
@@ -1761,11 +1781,22 @@ final class WooCommerceWrites {
 			},
 			'mutate'      => static function () use ( $id, $changes ) {
 				$coupon = new \WC_Coupon( $id );
+				$before = (string) $coupon->get_status( 'edit' );
 				try {
 					$changes['apply']( $coupon );
 					$now = self::save_coupon( $coupon );
 				} catch ( \WC_Data_Exception $e ) {
 					return Support::error( 'woo_rejected', $e->getMessage() );
+				}
+				if ( self::went_live_unapproved( $before, $changes['status'], $now ) ) {
+					$now = self::unpublish_coupon( 'update-woo-coupon', $id, $before );
+					if ( 'publish' === $now ) {
+						$message = __( 'The coupon was published during this edit, probably by another plugin, and it could not be unpublished. Its status is Published, and nobody approved that. Ask the site owner to unpublish it now.', 'site-switchboard' );
+					} else {
+						/* translators: %s: status the coupon has */
+						$message = sprintf( __( 'The coupon was published during this edit, probably by another plugin. Nobody approved a live coupon, so it was unpublished. Its status is %s. The other changes were saved. Tell the site owner.', 'site-switchboard' ), self::status_name( $now ) );
+					}
+					return self::coupon_status_error( $id, $changes['status'], $now, $message );
 				}
 				if ( $now !== $changes['status'] ) {
 					return self::coupon_status_error( $id, $changes['status'], $now, self::coupon_status_message( $changes['status'], $now ) );
@@ -1827,9 +1858,9 @@ final class WooCommerceWrites {
 		if ( $id <= 0 ) {
 			return Support::error( 'create_failed', __( 'WooCommerce did not save the coupon.', 'site-switchboard' ), 500 );
 		}
-		$unapproved = in_array( $now, self::COUPON_LIVE, true ) && ! in_array( $status, self::COUPON_LIVE, true );
+		$unapproved = self::went_live_unapproved( '', $status, $now );
 		if ( $unapproved ) {
-			$now = self::trash_unapproved_coupon( $id );
+			$now = self::unpublish_coupon( 'create-woo-coupon', $id, 'trash' );
 		}
 		$change_id = Write::record( Registry::PREFIX . 'create-woo-coupon', 'woo_coupon', (string) $id, null, self::coupon_snapshot( $id ) );
 		if ( $now !== $status ) {

@@ -3,6 +3,7 @@
 namespace RebelCode\SiteSwitchboard\Tests;
 
 use RebelCode\SiteSwitchboard\Admin\Screens\Screens;
+use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerceWrites;
 use RebelCode\SiteSwitchboard\Safety\Guard;
 use RebelCode\SiteSwitchboard\Safety\Journal;
 use RebelCode\SiteSwitchboard\Schema;
@@ -196,7 +197,7 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 		$this->assertSame( 'trash', $data['coupon_status'] );
 		$this->assertSame( 'draft', $data['wanted_status'] );
 		$this->assertCouponStatus( 'trash', $data['coupon_id'], 'forced' );
-		$this->assertContains( 'unapproved_coupon_removed', $this->audit_events() );
+		$this->assertContains( 'unapproved_coupon_unpublished', $this->audit_events() );
 		$this->assertNull( $this->recorded( $data['change_id'], 'before' ) );
 		$this->assertSame( 'trash', $this->recorded( $data['change_id'], 'after' )['status'] );
 	}
@@ -268,6 +269,125 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 		};
 		$this->assertStringContainsString( 'still published', $text( 'undo_coupon_published' ) );
 		$this->assertStringContainsString( 'not published', $text( 'undo_coupon_unpublished' ) );
+	}
+
+	/**
+	 * Another plugin publishes the coupon each time WooCommerce saves an edit.
+	 */
+	private function publish_on_update( string $how ): void {
+		add_action(
+			'woocommerce_update_coupon',
+			static function ( $id ) use ( $how ) {
+				global $wpdb;
+				if ( 'blocked' === $how ) {
+					$wpdb->update( $wpdb->posts, array( 'post_status' => 'publish' ), array( 'ID' => $id ) );
+					clean_post_cache( $id );
+				} else {
+					wp_update_post( array( 'ID' => $id, 'post_status' => 'publish' ) );
+				}
+				wc_get_coupon_id_by_code( ( new \WC_Coupon( $id ) )->get_code() );
+			}
+		);
+		if ( 'always' === $how ) {
+			$this->force_status( 'publish' );
+		} elseif ( 'blocked' === $how ) {
+			add_filter( 'wp_insert_post_empty_content', '__return_true', PHP_INT_MAX );
+		}
+	}
+
+	private function stop_publishing(): void {
+		remove_all_actions( 'woocommerce_update_coupon' );
+		remove_all_filters( 'wp_insert_post_data' );
+		remove_all_filters( 'wp_insert_post_empty_content' );
+	}
+
+	public function test_a_draft_edit_published_once_by_another_plugin_is_put_right(): void {
+		$id = $this->make( 'edit1' )['id'];
+		$this->require_approval();
+		$this->publish_on_update( 'once' );
+		$done = $this->assertOk( $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90' ) ) );
+		$this->assertSame( 'draft', $done['status'] );
+		$this->assertCouponStatus( 'draft', $id, 'edit1' );
+		$this->assertSame( array( 'amount' => '90' ), $this->recorded( $done['change_id'], 'after' ) );
+		$this->assertNotContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+	}
+
+	/**
+	 * @return array<string,array{0:string,1:string,2:string}>
+	 */
+	public function data_forced_edits(): array {
+		return array(
+			'draft, published every time'                => array( 'draft', 'Draft', 'always' ),
+			'draft, and WordPress updates are blocked'   => array( 'draft', 'Draft', 'blocked' ),
+			'private, published every time'              => array( 'private', 'Private', 'always' ),
+			'private, and WordPress updates are blocked' => array( 'private', 'Private', 'blocked' ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_forced_edits
+	 */
+	public function test_an_edit_another_plugin_publishes_every_time_goes_back_to_its_status( string $status, string $label, string $how ): void {
+		$id = $this->make( 'edit2' )['id'];
+		wp_update_post( array( 'ID' => $id, 'post_status' => $status ) );
+		$this->publish_on_update( $how );
+
+		$result = $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90', 'usage_limit' => 3 ) );
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_coupon_status', $result->get_error_code() );
+		$this->assertStringContainsString( 'Its status is ' . $label . '.', $result->get_error_message() );
+		$data = $result->get_error_data();
+		$this->assertSame( $status, $data['coupon_status'] );
+		$this->assertCouponStatus( $status, $id, 'edit2' );
+		$this->assertContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+
+		$coupon = new \WC_Coupon( $id );
+		$this->assertSame( '90', $coupon->get_amount() );
+		$this->assertSame( 3, $coupon->get_usage_limit() );
+		$this->assertSame( 'edit2', $coupon->get_code() );
+		$this->assertEquals( array( 'amount' => '5', 'usage_limit' => 0 ), $this->recorded( $data['change_id'], 'before' ) );
+		$this->assertEquals( array( 'amount' => '90', 'usage_limit' => 3 ), $this->recorded( $data['change_id'], 'after' ) );
+
+		$this->stop_publishing();
+		$this->assertTrue( Journal::undo_change( $data['change_id'] ) );
+		$this->assertSame( '5', ( new \WC_Coupon( $id ) )->get_amount() );
+		$this->assertCouponStatus( $status, $id, 'edit2' );
+	}
+
+	public function test_the_coupon_tool_does_not_create_private_coupons(): void {
+		$args = array( 'code' => 'hidden', 'discount_type' => 'percent', 'amount' => '5', 'status' => 'private' );
+		$this->assertWPError( $this->run_ability( 'create-woo-coupon', $args ) );
+		$this->assertSame( 'site_switchboard_bad_value', WooCommerceWrites::create_coupon( $args )->get_error_code() );
+		$this->assertSame( array(), get_posts( array( 'post_type' => 'shop_coupon', 'post_status' => 'any', 'numberposts' => -1 ) ) );
+	}
+
+	/**
+	 * @return array<string,array{0:string,1:string,2:string,3:bool}>
+	 */
+	public function data_went_live(): array {
+		return array(
+			'new, a draft was asked for'       => array( '', 'draft', 'publish', true ),
+			'new, private was asked for'       => array( '', 'private', 'publish', true ),
+			'new, a schedule was asked for'    => array( '', 'future', 'publish', true ),
+			'new, approved'                    => array( '', 'publish', 'publish', false ),
+			'new, stored as private'           => array( '', 'draft', 'private', false ),
+			'edit of a draft'                  => array( 'draft', 'draft', 'publish', true ),
+			'edit of a private coupon'         => array( 'private', 'private', 'publish', true ),
+			'edit of a scheduled coupon'       => array( 'future', 'future', 'publish', true ),
+			'draft, publishing was approved'   => array( 'draft', 'publish', 'publish', false ),
+			'live already, a draft asked for'  => array( 'publish', 'draft', 'publish', false ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_went_live
+	 */
+	public function test_what_counts_as_going_live_without_approval( string $before, string $wanted, string $now, bool $expected ): void {
+		$rule = new \ReflectionMethod( WooCommerceWrites::class, 'went_live_unapproved' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$rule->setAccessible( true );
+		}
+		$this->assertSame( $expected, $rule->invoke( null, $before, $wanted, $now ) );
 	}
 
 	/**
