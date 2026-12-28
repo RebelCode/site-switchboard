@@ -109,7 +109,7 @@ final class ToolsScreen {
 				echo '<li class="site-switchboard-tool' . ( $tool['destructive'] ? ' is-destructive' : '' ) . '">';
 				echo '<input type="checkbox" id="' . esc_attr( $id ) . '" name="enabled[]" value="' . esc_attr( $tool['name'] ) . '"' . checked( $enabled, true, false ) . disabled( $locked, true, false ) . '>';
 				echo '<label for="' . esc_attr( $id ) . '"><span class="site-switchboard-tool-name">' . esc_html( '' !== $tool['label'] ? $tool['label'] : $tool['name'] ) . '</span>';
-				echo '<code>' . esc_html( $tool['name'] ) . '</code>';
+				echo '<code>' . wp_kses_post( Screens::breakable( $tool['name'] ) ) . '</code>';
 				if ( '' !== $tool['description'] ) {
 					echo '<span class="site-switchboard-muted site-switchboard-tool-desc">' . esc_html( Screens::shorten( $tool['description'], 160 ) ) . '</span>';
 				}
@@ -171,7 +171,7 @@ final class ToolsScreen {
 		echo '<p class="description">' . esc_html__( 'These tools have an invalid schema and are not offered to AI agents. Every other tool is unaffected. The plugin that registers each one needs to fix it.', 'site-switchboard' ) . '</p>';
 		echo '<ul class="site-switchboard-tools">';
 		foreach ( $set_aside as $name => $reason ) {
-			echo '<li class="site-switchboard-tool is-set-aside"><span class="site-switchboard-tool-text"><code>' . esc_html( $name ) . '</code>';
+			echo '<li class="site-switchboard-tool is-set-aside"><span class="site-switchboard-tool-text"><code>' . wp_kses_post( Screens::breakable( $name ) ) . '</code>';
 			echo '<span class="site-switchboard-muted site-switchboard-tool-desc">' . esc_html( $reason ) . '</span></span>';
 			echo '<span class="site-switchboard-tool-tags"><span class="site-switchboard-badge site-switchboard-badge-destructive">' . esc_html__( 'Set aside', 'site-switchboard' ) . '</span></span></li>';
 		}

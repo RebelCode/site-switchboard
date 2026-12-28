@@ -114,7 +114,7 @@ final class MigrateScreen {
 			echo '</tr></thead><tbody>';
 			foreach ( $items as $item ) {
 				echo '<tr>';
-				echo '<td data-label="' . esc_attr__( 'Item', 'site-switchboard' ) . '"><code>' . esc_html( (string) $item['label'] ) . '</code></td>';
+				echo '<td data-label="' . esc_attr__( 'Item', 'site-switchboard' ) . '">' . ( 'tools' === $id ? '<code>' . wp_kses_post( Screens::breakable( (string) $item['label'] ) ) . '</code>' : esc_html( (string) $item['label'] ) ) . '</td>';
 				echo '<td data-label="' . esc_attr__( 'Now', 'site-switchboard' ) . '">' . esc_html( (string) $item['from'] ) . '</td>';
 				echo '<td data-label="' . esc_attr__( 'After import', 'site-switchboard' ) . '">' . esc_html( (string) $item['to'] ) . ( 'same' === $item['state'] ? ' <span class="site-switchboard-muted">' . esc_html__( '(no change)', 'site-switchboard' ) . '</span>' : '' ) . '</td>';
 				echo '</tr>';
@@ -173,7 +173,7 @@ final class MigrateScreen {
 		if ( $unmapped ) {
 			echo '<details class="site-switchboard-migrate-items"><summary>' . esc_html__( 'Tools with no equivalent here yet', 'site-switchboard' ) . '</summary><ul class="site-switchboard-counts">';
 			foreach ( array_slice( $unmapped, 0, 40, true ) as $tool => $calls ) {
-				echo '<li><code>' . esc_html( (string) $tool ) . '</code>' . ( (int) $calls > 0 ? ' <span class="site-switchboard-muted">' . esc_html( sprintf( /* translators: %s: number of calls */ _n( '%s call', '%s calls', (int) $calls, 'site-switchboard' ), number_format_i18n( (int) $calls ) ) ) . '</span>' : '' ) . '</li>';
+				echo '<li><code>' . wp_kses_post( Screens::breakable( (string) $tool ) ) . '</code>' . ( (int) $calls > 0 ? ' <span class="site-switchboard-muted">' . esc_html( sprintf( /* translators: %s: number of calls */ _n( '%s call', '%s calls', (int) $calls, 'site-switchboard' ), number_format_i18n( (int) $calls ) ) ) . '</span>' : '' ) . '</li>';
 			}
 			echo '</ul></details>';
 		}

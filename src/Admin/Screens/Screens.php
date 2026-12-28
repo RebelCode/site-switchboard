@@ -207,7 +207,15 @@ final class Screens {
 
 	public static function tool_html( string $ability ): string {
 		$label = self::tool_label( $ability );
-		return esc_html( $label ) . ( $label === $ability ? '' : ' <code class="site-switchboard-muted">' . esc_html( $ability ) . '</code>' );
+		return esc_html( $label ) . ( $label === $ability ? '' : ' <code class="site-switchboard-muted">' . self::breakable( $ability ) . '</code>' );
+	}
+
+	/**
+	 * A tool name or code, escaped, that may wrap after "/", "_" and "-".
+	 * <wbr> adds nothing to copied text.
+	 */
+	public static function breakable( string $name ): string {
+		return (string) preg_replace( '#[/_-](?=.)#', '$0<wbr>', esc_html( $name ) );
 	}
 
 	public static function client_label( string $client_id, int $user_id = 0 ): string {

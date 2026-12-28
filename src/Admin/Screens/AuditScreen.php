@@ -53,7 +53,7 @@ final class AuditScreen {
 		foreach ( $rows as $row ) {
 			echo '<tr>';
 			echo '<td data-label="' . esc_attr__( 'Time', 'site-switchboard' ) . '">' . wp_kses_post( Screens::time_html( (string) $row['created_at'] ) ) . '</td>';
-			echo '<td data-label="' . esc_attr__( 'Event', 'site-switchboard' ) . '"><code>' . esc_html( (string) $row['event'] ) . '</code></td>';
+			echo '<td data-label="' . esc_attr__( 'Event', 'site-switchboard' ) . '"><code>' . wp_kses_post( Screens::breakable( (string) $row['event'] ) ) . '</code></td>';
 			echo '<td data-label="' . esc_attr__( 'Client', 'site-switchboard' ) . '">' . esc_html( Screens::client_label( (string) $row['client_id'], (int) $row['user_id'] ) ) . '</td>';
 			echo '<td data-label="' . esc_attr__( 'User', 'site-switchboard' ) . '">' . esc_html( Screens::user_label( (int) $row['user_id'] ) ) . '</td>';
 			echo '<td data-label="' . esc_attr__( 'Details', 'site-switchboard' ) . '">' . esc_html( Screens::summarize( (string) $row['data'], 50, 5 ) ) . '</td>';

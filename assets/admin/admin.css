@@ -1,5 +1,5 @@
 .site-switchboard-wrap { max-width: 1100px; }
-.site-switchboard-wrap code { word-break: break-all; }
+.site-switchboard-wrap code { overflow-wrap: anywhere; }
 .site-switchboard-muted { color: #646970; }
 .site-switchboard-note { margin: 0 0 6px; color: #646970; font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
 
