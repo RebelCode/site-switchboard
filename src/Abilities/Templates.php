@@ -512,7 +512,8 @@ final class Templates {
 		}
 		$used = array();
 		foreach ( get_block_templates( array(), 'wp_template' ) as $template ) {
-			if ( 1 === preg_match( '/<!-- wp:template-part \{[^}]*"slug":"' . preg_quote( $slug, '/' ) . '"/', (string) $template->content ) ) {
+			$seen = array();
+			if ( self::shows_part( parse_blocks( (string) $template->content ), $slug, $seen ) ) {
 				$used[] = (string) $template->title;
 			}
 		}
@@ -521,6 +522,49 @@ final class Templates {
 		}
 		/* translators: %s: template names */
 		return sprintf( __( 'Every page that shows this part, in these templates: %s', 'site-switchboard' ), implode( ', ', array_slice( $used, 0, 10 ) ) );
+	}
+
+	/**
+	 * Whether these blocks show the part, themselves or through another part or
+	 * a pattern.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks
+	 * @param array<string,true>             $seen Parts and patterns already read, so a loop ends.
+	 */
+	private static function shows_part( array $blocks, string $slug, array &$seen ): bool {
+		foreach ( $blocks as $block ) {
+			$attrs = $block['attrs'];
+			$key   = '';
+			if ( 'core/template-part' === $block['blockName'] && get_stylesheet() === ( $attrs['theme'] ?? get_stylesheet() ) ) {
+				if ( ( $attrs['slug'] ?? '' ) === $slug ) {
+					return true;
+				}
+				$key = 'part ' . ( $attrs['slug'] ?? '' );
+			} elseif ( 'core/pattern' === $block['blockName'] ) {
+				$key = 'pattern ' . ( $attrs['slug'] ?? '' );
+			} elseif ( 'core/block' === $block['blockName'] ) {
+				$key = 'block ' . (int) ( $attrs['ref'] ?? 0 );
+			}
+			if ( '' !== $key && ! isset( $seen[ $key ] ) ) {
+				$seen[ $key ]        = true;
+				list( $from, $name ) = explode( ' ', $key, 2 );
+				if ( 'part' === $from ) {
+					$content = get_block_template( get_stylesheet() . '//' . $name, 'wp_template_part' )->content ?? '';
+				} elseif ( 'pattern' === $from ) {
+					$content = \WP_Block_Patterns_Registry::get_instance()->get_registered( $name )['content'] ?? '';
+				} else {
+					$post    = get_post( (int) $name );
+					$content = $post && 'wp_block' === $post->post_type ? $post->post_content : '';
+				}
+				if ( self::shows_part( parse_blocks( (string) $content ), $slug, $seen ) ) {
+					return true;
+				}
+			}
+			if ( self::shows_part( $block['innerBlocks'], $slug, $seen ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

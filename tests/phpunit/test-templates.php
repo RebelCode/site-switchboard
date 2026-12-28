@@ -336,4 +336,29 @@ class Test_Templates extends SiteBuildingTestCase {
 		$this->undo( $result );
 		$this->assertSame( $this->branded(), $this->stored() );
 	}
+
+	public function test_the_card_names_every_template_that_shows_a_part(): void {
+		$paragraph = '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->';
+		$promo     = '<!-- wp:template-part {"style":{"spacing":{"padding":"0"}},"slug":"promo"} /-->';
+		$make      = function ( string $slug, string $content, string $kind = 'template' ) {
+			$this->assertOk( $this->approved( 'create-template', array( 'slug' => $slug, 'kind' => $kind, 'title' => ucfirst( $slug ), 'content' => $content ) ) );
+		};
+		$make( 'promo', $paragraph, 'template_part' );
+		$make( 'wrap', $promo, 'template_part' );
+		register_block_pattern( 'sswb/promo', array( 'title' => 'Promo', 'content' => $promo ) );
+		$synced = self::factory()->post->create( array( 'post_type' => 'wp_block', 'post_content' => $promo ) );
+
+		$make( 'page-nested', '<!-- wp:group --><div class="wp-block-group">' . $promo . '</div><!-- /wp:group -->' );
+		$make( 'page-part', '<!-- wp:template-part {"slug":"wrap"} /-->' );
+		$make( 'page-pattern', '<!-- wp:pattern {"slug":"sswb/promo"} /-->' );
+		$make( 'page-synced', '<!-- wp:block {"ref":' . $synced . '} /-->' );
+		$make( 'page-other', '<!-- wp:template-part {"slug":"promo-two"} /-->' );
+
+		$asked = $this->preview_of( $this->run_ability( 'update-template', array( 'kind' => 'template_part', 'id' => $this->id( 'promo' ), 'title' => 'Offer' ) ) );
+		unregister_block_pattern( 'sswb/promo' );
+		foreach ( array( 'Page-nested', 'Page-part', 'Page-pattern', 'Page-synced' ) as $title ) {
+			$this->assertStringContainsString( $title, $asked );
+		}
+		$this->assertStringNotContainsString( 'Page-other', $asked );
+	}
 }
