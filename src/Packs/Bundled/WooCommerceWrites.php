@@ -356,11 +356,12 @@ final class WooCommerceWrites {
 	}
 
 	/**
-	 * What an approval of a product or variation write is bound to: the fields
-	 * the call changes and who can see the product. Any price brings all prices
-	 * and the tax settings, any stock field brings all stock settings, and a
-	 * status brings everything it would show or hide, variations included. The
-	 * modified time is left out, because every sale moves it.
+	 * What an approval of a product or variation write is bound to: which
+	 * product the approver was told it is, the fields the call changes and who
+	 * can see the product. Any price brings all prices and the tax settings,
+	 * any stock field brings all stock settings, and a status brings everything
+	 * it would show or hide, variations included. The modified time is left
+	 * out, because every sale moves it.
 	 *
 	 * @param mixed $input
 	 */
@@ -377,7 +378,10 @@ final class WooCommerceWrites {
 			}
 		}
 		$parent = $product->is_type( 'variation' ) ? WooCommerce::product( (int) $product->get_parent_id( 'edit' ) ) : null;
-		$state  = array( 'type' => $product->get_type() );
+		$state  = array(
+			'type' => $product->get_type(),
+			'item' => WooCommerce::product_identity( $product ),
+		);
 		foreach ( array_filter( array( $product, $parent ) ) as $shown ) {
 			$state['seen'][] = array( $shown->get_id(), $shown->get_parent_id( 'edit' ), $shown->get_status( 'edit' ), $shown->get_catalog_visibility( 'edit' ), $shown->get_post_password( 'edit' ) );
 			if ( array_intersect( self::PRICE_FIELDS, $keys ) ) {
