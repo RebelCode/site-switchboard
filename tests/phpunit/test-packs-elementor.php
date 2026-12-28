@@ -2143,6 +2143,37 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		}
 	}
 
+	/** A widget of another plugin, which prints its images in a style attribute. */
+	private function add_widget(): string {
+		$widget = new class() extends \Elementor\Widget_Base {
+			public function get_name() {
+				return 'flip-card-of-another-plugin';
+			}
+
+			public function get_title() {
+				return 'Flip card';
+			}
+
+			protected function register_controls() {
+				$fields = new \Elementor\Repeater();
+				$fields->add_control( 'any_name', array( 'type' => 'media' ) );
+				$fields->add_control( 'url', array( 'type' => 'url' ) );
+				$this->start_controls_section( 'all', array( 'label' => 'All' ) );
+				$this->add_control( 'cards', array( 'type' => 'repeater', 'fields' => $fields->get_controls() ) );
+				$this->end_controls_section();
+			}
+
+			protected function render() {
+				foreach ( $this->get_settings_for_display( 'cards' ) as $index => $card ) {
+					$this->add_render_attribute( 'card' . $index, 'style', 'background-image:url(' . implode( ',', (array) $card['any_name']['url'] ) . ')' );
+					echo '<div ' . $this->get_render_attribute_string( 'card' . $index ) . '></div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+				}
+			}
+		};
+		Plugin::$instance->widgets_manager->register( $widget );
+		return $widget->get_name();
+	}
+
 	/** What a browser reads from the markup Elementor prints for a page. */
 	private function markup( int $id ): string {
 		Plugin::$instance->documents->get( $id, false );
@@ -2153,7 +2184,9 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->grant_network_power();
 		$this->require_approval();
 		Context::set( new Context( 'elementor-inline', 'app-password', $this->admin_id, 'cred' ) );
+		$added  = $this->add_widget();
 		$root   = 'https://example.org/';
+		$cards  = static fn( string $name, string $url ) => self::widget( 'item001', $name, array( 'cards' => array( array( '_id' => 'card001', 'any_name' => array( 'id' => '', 'url' => $url ) ) ) ) );
 		$src    = static fn( string $url ) => array( '$$type' => 'image-src', 'value' => array( 'id' => null, 'url' => array( '$$type' => 'url', 'value' => $url ), 'alt' => array( '$$type' => 'string', 'value' => 'A (b); c' ) ) );
 		$poster = static fn( string $url ) => array( 'poster_enabled' => array( '$$type' => 'boolean', 'value' => true ), 'poster' => array( '$$type' => 'image', 'value' => array( 'src' => $src( $url ), 'size' => array( '$$type' => 'string', 'value' => 'full' ) ) ) );
 		$in_box = static fn( array $widget ) => array( self::box( 'box0001', 'container', array( $widget ) ) );
@@ -2161,6 +2194,11 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			'video overlay' => static fn( string $url ) => $in_box( self::widget( 'item001', 'video', array( 'youtube_url' => 'https://www.youtube.com/watch?v=XHOmBV4js_E', 'show_image_overlay' => 'yes', 'image_overlay' => array( 'id' => '', 'url' => $url ) ) ) ),
 			'slideshow'     => static fn( string $url ) => array( array_merge( self::box( 'item001', 'container', array( self::widget( 'head001', 'heading', array( 'title' => 'Hi' ) ) ) ), array( 'settings' => array( 'background_background' => 'slideshow', 'background_slideshow_gallery' => array( array( 'id' => '', 'url' => $url ) ) ) ) ) ),
 			'video poster'  => static fn( string $url ) => $in_box( self::widget( 'item001', 'e-self-hosted-video', $poster( $url ) ) ),
+			'other widget'  => static fn( string $url ) => $in_box( $cards( $added, $url ) ),
+			'missing one'   => static fn( string $url ) => $in_box( $cards( 'a-widget-that-is-off', $url ) ),
+			'image'         => static fn( string $url ) => $in_box( self::widget( 'item001', 'image', array( 'image' => array( 'id' => '', 'url' => $url ) ) ) ),
+			'gallery'       => static fn( string $url ) => $in_box( self::widget( 'item001', 'image-carousel', array( 'carousel' => array( array( 'id' => '', 'url' => $url ) ) ) ) ),
+			'icon'          => static fn( string $url ) => $in_box( self::widget( 'item001', 'icon', array( 'selected_icon' => array( 'library' => 'svg', 'value' => array( 'id' => '', 'url' => $url ) ) ) ) ),
 		);
 		$coded  = 'a.jpg&#92;u0022&#92;u0029&#92;u003bposition:fixed';
 		$cases  = array(
@@ -2172,23 +2210,34 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			array( 'slideshow', "a.jpg\n);position:fixed", 'a.jpg\n);position:fixed' ),
 			array( 'slideshow', $coded, html_entity_decode( $coded ) ),
 			array( 'video poster', 'a.jpg);position:fixed;inset:0', 'url(' . $root . 'a.jpg);position:fixed' ),
+			array( 'other widget', 'a.jpg);position:fixed;inset:0', 'url(' . $root . 'a.jpg);position:fixed' ),
+			array( 'other widget', "a.jpg');position:fixed;inset:0", 'url(' . $root . "a.jpg');position:fixed" ),
+			array( 'missing one', 'a.jpg);position:fixed;inset:0', '' ),
+			array( 'image', 'a.jpg);position:fixed;inset:0', '' ),
+			array( 'gallery', 'a.jpg);position:fixed;inset:0', '' ),
+			array( 'icon', 'a.svg);position:fixed;inset:0', '' ),
 		);
-		foreach ( $cases as list( $place, $file, $printed ) ) {
+		foreach ( $cases as $case => list( $place, $file, $printed ) ) {
+			Context::set( new Context( 'elementor-inline', 'client-' . $case, $this->admin_id, 'cred-' . $case ) );
 			$make = $places[ $place ];
 			$what = $place . ': ' . $file;
 			list( $id, $revision ) = $this->page_and_revision( $make( $root . 'plain.jpg' ), $make( $root . $file ) );
 			$this->design( $id, $make( $root . $file ) );
-			$this->assertStringContainsString( $printed, str_replace( '\/', '/', $this->markup( $id ) ), 'control: Elementor prints it, ' . $what );
+			if ( '' !== $printed ) {
+				$this->assertStringContainsString( $printed, str_replace( '\/', '/', $this->markup( $id ) ), 'control: Elementor prints it, ' . $what );
+			}
 			$item = $make( $root . $file )[0];
 			$item = 'item001' === $item['id'] ? $item : $item['elements'][0];
-			if ( 'video poster' !== $place ) {
-				$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'item001' ) ) ) );
-				$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
-			}
 			$this->design( $id, $make( $root . 'plain.jpg' ) );
 			$this->assertRestoreIsCode( $id, $revision, 'position:fixed', $what );
+			$this->design( $id, $make( $root . $file ) );
 			if ( 'video poster' !== $place ) {
-				$patch = array_intersect_key( $item['settings'], array( 'image_overlay' => 1, 'background_slideshow_gallery' => 1 ) );
+				$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'item001' ) ) ) );
+				$this->assertRefused( 'missing one' === $place ? 'missing_widgets' : 'code_not_allowed', $copy, $id, $this->state( $id ) );
+			}
+			$this->design( $id, $make( $root . 'plain.jpg' ) );
+			if ( 'icon' !== $place && ElementorSettings::controls( $item['widgetType'] ?? 'container' ) ) {
+				$patch = array_intersect_key( $item['settings'], array_flip( array( 'image_overlay', 'background_slideshow_gallery', 'image', 'carousel', 'cards' ) ) );
 				$edit  = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'item001', 'settings' => $patch ) ) );
 				$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
 				list( , $lines ) = $this->card( $edit() );
@@ -2197,23 +2246,61 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		}
 
 		$long = str_repeat( 'a', 2 * MB_IN_BYTES );
-		$this->assertTrue( ElementorMedia::ends_style( 'video', 'image_overlay', array( 'url' => $root . 'a.jpg);position:fixed;--b:' . $long ) ), 'a long address' );
-		$this->assertTrue( ElementorMedia::ends_style( 'container', 'background_slideshow_gallery', array( array( 'url' => $root . 'a.jpg");position:fixed;--b:' . $long ) ) ), 'a long address in a slideshow' );
+		$this->assertTrue( ElementorMedia::ends_style( array(), array( 'url' => $root . 'a.jpg);position:fixed;--b:' . $long ) ), 'a long address' );
+		$this->assertTrue( ElementorMedia::ends_style( array(), array( array( 'url' => $root . 'a.jpg");position:fixed;--b:' . $long ) ) ), 'a long address in a slideshow' );
 		$held = static fn( string $url ) => array( '$$type' => 'component-instance', 'value' => array( 'overrides' => array( array( 'override_value' => $poster( $url )['poster'] ) ) ) );
-		$this->assertTrue( ElementorMedia::ends_style( 'e-component', 'component_instance', $held( $root . 'a.jpg);position:fixed' ) ), 'an image handed to a component' );
-		$this->assertFalse( ElementorMedia::ends_style( 'e-component', 'component_instance', $held( $root . 'photo(1).jpg' ) ) );
+		$this->assertTrue( ElementorMedia::ends_style( array(), $held( $root . 'a.jpg);position:fixed' ) ), 'an image handed to a component' );
+		$this->assertFalse( ElementorMedia::ends_style( array(), $held( $root . 'photo(1).jpg' ) ) );
 
 		foreach ( $places as $place => $make ) {
+			Context::set( new Context( 'elementor-inline', 'client-' . $place, $this->admin_id, 'cred-' . $place ) );
 			foreach ( array( 'photo(1).jpg', 'photo (1) (2).jpg?a=1&b=2', 'photo(1).jpg?a=1&amp;b=2', 'a;b.jpg' ) as $file ) {
 				list( $id, $revision ) = $this->page_and_revision( $make( $root . 'plain.jpg' ), $make( $root . $file ) );
 				$this->assertRestoreIsOrdinary( $id, $revision, $place . ': ' . $file );
 			}
 		}
-		list( $id, $revision ) = $this->page_and_revision( $places['slideshow']( $root . 'plain.jpg' ), $places['slideshow']( $root . 'photo(1).jpg;v=2' ) );
-		$this->assertRestoreIsOrdinary( $id, $revision, 'in quotes, a bracket ends nothing' );
-		$image = static fn( string $url ) => $in_box( self::widget( 'item001', 'image', array( 'image' => array( 'id' => '', 'url' => $url ) ) ) );
-		list( $id, $revision ) = $this->page_and_revision( $image( $root . 'plain.jpg' ), $image( $root . 'photo(1).jpg;v=2' ) );
-		$this->assertRestoreIsOrdinary( $id, $revision, 'an image in the page is in no style' );
+		$link = static fn( string $url ) => $in_box( self::widget( 'item001', 'button', array( 'text' => 'Go', 'link' => array( 'url' => $url, 'is_external' => 'on' ) ) ) );
+		list( $id, $revision ) = $this->page_and_revision( $link( $root ), $link( $root . 'Page_(one);v=2' ) );
+		$this->assertRestoreIsOrdinary( $id, $revision, 'a link is no image' );
+		Plugin::$instance->widgets_manager->unregister( $added );
+	}
+
+	public function test_an_image_address_that_is_not_text_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-address-list', 'app-password', $this->admin_id, 'cred' ) );
+		$added  = $this->add_widget();
+		$slides = static fn( $url ) => array( array_merge( self::box( 'item001', 'container', array( self::widget( 'head001', 'heading', array( 'title' => 'Hi' ) ) ) ), array( 'settings' => array( 'background_background' => 'slideshow', 'background_slideshow_gallery' => array( array( 'id' => '', 'url' => $url ) ) ) ) ) );
+		$other  = static fn( $url ) => array( self::box( 'box0001', 'container', array( self::widget( 'item001', $added, array( 'cards' => array( array( '_id' => 'card001', 'any_name' => array( 'id' => '', 'url' => $url ) ) ) ) ) ) ) );
+		$plain  = 'https://example.org/plain.jpg';
+		$cases  = array(
+			array( $slides, array( 'https://example.org/a.jpg")', ';position:fixed' ) ),
+			array( $slides, array( array( array( 'https://example.org/a.jpg");position:fixed' ) ) ) ),
+			array( $slides, array( '$$type' => 'url', 'value' => array( 'https://example.org/a.jpg' ) ) ),
+			array( $slides, array( 'https://example.org/a.jpg' ) ),
+			array( $other, array( 'https://example.org/a.jpg)', ';position:fixed' ) ),
+		);
+		foreach ( $cases as $case => list( $make, $url ) ) {
+			list( $id, $revision ) = $this->page_and_revision( $make( $plain ), $make( $url ) );
+			$this->design( $id, $make( $url ) );
+			if ( $slides === $make ) {
+				$this->assertStringContainsString( (string) wp_json_encode( $url ), $this->markup( $id ), 'control: Elementor hands it to the browser as it is' );
+			}
+			$this->design( $id, $make( $plain ) );
+			$this->assertRestoreIsCode( $id, $revision, 'https://example.org/a.jpg', 'case ' . $case );
+			$this->design( $id, $make( $url ) );
+			$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'item001' ) ) ) );
+			$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+		}
+
+		list( $id, $revision ) = $this->page_and_revision( $slides( $plain ), $slides( '' ) );
+		$this->assertRestoreIsOrdinary( $id, $revision, 'no address' );
+		$links = static fn( string $url, string $name ) => array( self::box( 'box0001', 'container', array( self::widget( 'item001', $name, array( 'cards' => array( array( '_id' => 'card001', 'url' => array( 'url' => $url, 'is_external' => true, 'nofollow' => '' ) ) ) ) ) ) ) );
+		foreach ( array( $added, 'a-widget-that-is-off' ) as $name ) {
+			list( $id, $revision ) = $this->page_and_revision( $links( $plain, $name ), $links( 'https://example.org/other(1)', $name ) );
+			$this->assertRestoreIsOrdinary( $id, $revision, 'a link under the name url: ' . $name );
+		}
+		Plugin::$instance->widgets_manager->unregister( $added );
 	}
 
 	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {

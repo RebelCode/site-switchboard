@@ -713,7 +713,7 @@ final class ElementorSettings {
 			return self::code_error( $key );
 		}
 		$reason = self::unsafe( $value, $key, self::is_style( $control ), $may );
-		if ( null === $reason && ! $may && ElementorMedia::ends_style( $name, $key, $value ) ) {
+		if ( null === $reason && ! $may && ElementorMedia::ends_style( $control, $value ) ) {
 			$reason = self::needs_code_rights();
 		}
 		return null === $reason ? null : self::unsafe_error( $key, $reason );
@@ -902,7 +902,7 @@ final class ElementorSettings {
 			}
 			return $found;
 		}
-		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $name, $key, $value );
+		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $control, $value );
 		return $is_code ? array( $key . ':' . Write::exact( $value ) ) : array();
 	}
 

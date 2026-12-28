@@ -53,35 +53,35 @@ final class ElementorMedia {
 	}
 
 	/**
-	 * Whether an address in a setting ends the background image it is printed
-	 * as in a style attribute, so what follows becomes a style of its own.
-	 * Elementor prints one there for a video's overlay, a background slideshow
-	 * and the poster of its newer video, where the image can also come from a
-	 * component that holds the video.
+	 * Whether a value holds an image address that ends the url() it may be
+	 * printed in, so what follows becomes a style of its own. Any widget can
+	 * print one in a style attribute, so where it is used makes no difference.
+	 * An address that isn't text counts too: a script joins a list with commas.
 	 *
-	 * @param string $name  Element or widget type.
-	 * @param mixed  $value
+	 * @param array<string,mixed> $control
+	 * @param mixed               $value
 	 */
-	public static function ends_style( string $name, string $key, $value ): bool {
-		$slides = 'background_slideshow_gallery' === $key;
-		return self::has_ending( $value, $slides || ( 'video' === $name && 'image_overlay' === $key ), $slides );
+	public static function ends_style( array $control, $value ): bool {
+		return 'url' !== ( $control['type'] ?? '' ) && self::has_ending( $value, false );
 	}
 
 	/**
 	 * @param mixed $value
-	 * @param bool  $inline Whether the addresses in it are printed in a style attribute.
-	 * @param bool  $quoted Whether they are in quotes there.
+	 * @param bool  $is_url Whether the value stands where an address belongs.
 	 */
-	private static function has_ending( $value, bool $inline, bool $quoted, bool $is_url = false ): bool {
-		if ( is_string( $value ) ) {
-			return $inline && $is_url && self::ends_url( $value, $quoted );
+	private static function has_ending( $value, bool $is_url ): bool {
+		if ( $is_url && is_string( $value ) ) {
+			return self::ends_url( $value );
 		}
 		if ( ! is_array( $value ) ) {
-			return false;
+			return $is_url && ! empty( $value );
 		}
-		$inline = $inline || 'image-src' === ( $value['$$type'] ?? null );
+		// A newer element keeps an address with its type, and a list item can have a link named "url".
+		if ( $is_url && $value && ! isset( $value['$$type'] ) && ! isset( $value['url'] ) ) {
+			return true;
+		}
 		foreach ( $value as $key => $item ) {
-			if ( self::has_ending( $item, $inline, $quoted, 'url' === $key || ( $is_url && 'value' === $key ) ) ) {
+			if ( self::has_ending( $item, 'url' === $key || ( $is_url && 'value' === $key ) ) ) {
 				return true;
 			}
 		}
@@ -89,17 +89,18 @@ final class ElementorMedia {
 	}
 
 	/**
-	 * Whether an address ends the url() around it and another style can follow,
-	 * read the way a browser reads what Elementor prints. A slideshow gets its
-	 * addresses from JSON in an attribute.
+	 * Whether an address closes a bracket and a ";" follows, read the way a
+	 * browser reads it from an attribute, on its own or in JSON.
 	 */
-	private static function ends_url( string $url, bool $quoted ): bool {
-		$seen = html_entity_decode( esc_attr( $quoted ? (string) wp_json_encode( $url ) : $url ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		if ( ! $quoted ) {
-			return 1 === preg_match( '/\)[^;]*;/', $seen );
+	private static function ends_url( string $url ): bool {
+		foreach ( array( $url, (string) wp_json_encode( $url ) ) as $form => $printed ) {
+			$seen = html_entity_decode( esc_attr( $printed ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			$seen = 1 === $form ? json_decode( $seen ) : $seen;
+			if ( ! is_string( $seen ) || 1 === preg_match( '/\)[^;]*;/', $seen ) ) {
+				return true;
+			}
 		}
-		$seen = json_decode( $seen );
-		return ! is_string( $seen ) || 1 === preg_match( '/["\r\n\f][^)]*\)[^;]*;/', $seen );
+		return false;
 	}
 
 	/**
