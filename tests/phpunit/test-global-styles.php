@@ -1,0 +1,115 @@
+<?php
+
+namespace RebelCode\SiteSwitchboard\Tests;
+
+use RebelCode\SiteSwitchboard\Safety\Journal;
+
+class Test_Global_Styles extends SiteBuildingTestCase {
+
+	private function read(): array {
+		return $this->assertOk( $this->run_ability( 'get-global-styles' ) );
+	}
+
+	private function saved(): array {
+		return get_posts( array( 'post_type' => 'wp_global_styles', 'post_status' => 'any', 'numberposts' => -1 ) );
+	}
+
+	private function stored(): array {
+		return json_decode( $this->saved()[0]->post_content, true );
+	}
+
+	public function test_reading_returns_the_saved_layer_and_the_merged_result_without_creating_anything(): void {
+		$read = $this->read();
+		$this->assertSame( array(), $read['user'] );
+		$this->assertArrayHasKey( 'styles', $read['merged'] );
+		$this->assertCount( 0, $this->saved() );
+		$part = $this->assertOk( $this->run_ability( 'get-global-styles', array( 'path' => array( 'styles', 'typography' ) ) ) );
+		$this->assertArrayHasKey( 'fontSize', $part['merged'] );
+	}
+
+	public function test_an_update_merges_after_approval_and_undo_restores_the_exact_state(): void {
+		$input  = array(
+			'styles'   => array( 'color' => array( 'background' => '#111111', 'text' => '#eeeeee' ) ),
+			'settings' => array( 'color' => array( 'palette' => array( 'custom' => array( array( 'slug' => 'brand', 'name' => 'Brand', 'color' => '#ff0000' ) ) ) ) ),
+			'expected' => $this->read()['version'],
+		);
+		$asked  = $this->preview_of( $this->run_ability( 'update-global-styles', $input ) );
+		$this->assertStringContainsString( 'Every page of the site', $asked );
+		$this->assertStringContainsString( 'styles.color.background: not set becomes #111111', $asked );
+		$this->assertCount( 0, $this->saved() );
+
+		$first = $this->assertOk( $this->approved( 'update-global-styles', $input ) );
+		$this->assertJournaled( $first, 'global_styles', 'update-global-styles' );
+		$this->assertSame( '#111111', $this->read()['merged']['styles']['color']['background'] );
+		$content = $this->saved()[0]->post_content;
+
+		$second = $this->assertOk( $this->approved( 'update-global-styles', array( 'styles' => array( 'color' => array( 'text' => null ), 'typography' => array( 'lineHeight' => '2' ) ) ) ) );
+		$this->assertSame( array( 'background' => '#111111' ), $this->stored()['styles']['color'] );
+		$this->assertCount( 1, $this->stored()['settings']['color']['palette']['custom'] );
+
+		$this->undo( $second );
+		$this->assertSame( $content, $this->saved()[0]->post_content );
+		$this->undo( $first );
+		$this->assertCount( 0, $this->saved() );
+	}
+
+	public function test_undo_refuses_after_a_person_changed_the_styles(): void {
+		$result = $this->assertOk( $this->approved( 'update-global-styles', array( 'styles' => array( 'color' => array( 'text' => '#000000' ) ) ) ) );
+		wp_update_post( array( 'ID' => $this->saved()[0]->ID, 'post_content' => wp_slash( '{"version":3,"isGlobalStylesUserThemeJSON":true}' ) ) );
+		$this->assertFalse( Journal::undo_change( (int) $result['change_id'] ) );
+		$this->assertSame( Journal::ERROR_CHANGED_SINCE, Journal::last_error() );
+	}
+
+	public function test_stale_version_nothing_to_change_and_permission(): void {
+		$version = $this->read()['version'];
+		$this->assertOk( $this->approved( 'update-global-styles', array( 'styles' => array( 'color' => array( 'text' => '#000000' ) ) ) ) );
+		$this->assertCode( 'site_switchboard_conflict', $this->run_ability( 'update-global-styles', array( 'styles' => array( 'color' => array( 'text' => '#222222' ) ), 'expected' => $version ) ) );
+		$this->assertCode( 'site_switchboard_nothing_to_change', $this->run_ability( 'update-global-styles', array( 'styles' => array( 'color' => array( 'text' => '#000000' ) ) ) ) );
+		$this->assertCode( 'site_switchboard_nothing_to_change', $this->run_ability( 'update-global-styles', array() ) );
+		$this->assertDeniedFor( 'editor', 'get-global-styles' );
+		$this->assertDeniedFor( 'editor', 'update-global-styles', array( 'css' => 'body{color:red}' ) );
+	}
+
+	public function test_css_needs_edit_css_and_unsafe_values_need_raw_html(): void {
+		$this->limit_to_role();
+		$this->assertFalse( current_user_can( 'edit_css' ) );
+		foreach ( array(
+			array( 'css' => 'body{color:red}' ),
+			array( 'styles' => array( 'css' => 'body{color:red}' ) ),
+			array( 'styles' => array( 'blocks' => array( 'core/paragraph' => array( 'css' => 'color:red' ) ) ) ),
+		) as $input ) {
+			$this->assertCode( 'site_switchboard_css_forbidden', $this->run_ability( 'update-global-styles', $input ) );
+		}
+		foreach ( array(
+			array( 'styles' => array( 'color' => array( 'text' => 'red;}</style><script>alert(1)</script>' ) ) ),
+			array( 'settings' => array( 'color' => array( 'palette' => array( 'custom' => array( array( 'slug' => 'a', 'name' => '<script>x</script>', 'color' => '#000' ) ) ) ) ) ),
+			array( 'settings' => array( 'custom' => array( 'x' => '</style><script>' ) ) ),
+		) as $input ) {
+			$this->assertCode( 'site_switchboard_unsafe_styles', $this->run_ability( 'update-global-styles', $input ) );
+		}
+		$this->assertCount( 0, $this->saved() );
+		$this->assertOk( $this->approved( 'update-global-styles', array( 'styles' => array( 'color' => array( 'text' => '#123456' ) ) ) ) );
+		$this->assertSame( '#123456', $this->stored()['styles']['color']['text'] );
+	}
+
+	public function test_an_owners_css_survives_a_change_and_undo_by_a_role_that_cannot_edit_css(): void {
+		$first = $this->assertOk( $this->approved( 'update-global-styles', array( 'css' => 'body > p { color: red; }' ) ) );
+		$this->assertOk( $first );
+		$content = $this->saved()[0]->post_content;
+		$this->limit_to_role();
+		kses_init();
+		$second = $this->assertOk( $this->approved( 'update-global-styles', array( 'styles' => array( 'color' => array( 'text' => '#123456' ) ) ) ) );
+		$this->assertSame( 'body > p { color: red; }', $this->stored()['styles']['css'] );
+		$this->assertCode( 'site_switchboard_css_forbidden', $this->run_ability( 'update-global-styles', array( 'styles' => array( 'css' => null ) ) ) );
+		$this->undo( $second );
+		$this->assertSame( $content, $this->saved()[0]->post_content );
+		kses_remove_filters();
+	}
+
+	public function test_closing_tags_are_refused_in_css(): void {
+		if ( ! current_user_can( 'edit_css' ) ) {
+			$this->markTestSkipped( 'No role here may edit CSS.' );
+		}
+		$this->assertCode( 'site_switchboard_bad_value', $this->run_ability( 'update-global-styles', array( 'css' => 'a{}</style><script>alert(1)</script>' ) ) );
+	}
+}

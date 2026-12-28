@@ -1,0 +1,63 @@
+<?php
+
+namespace RebelCode\SiteSwitchboard\Tests;
+
+class Test_Synced_Patterns extends SiteBuildingTestCase {
+
+	private function pattern( string $status = 'publish' ): int {
+		return self::factory()->post->create( array( 'post_type' => 'wp_block', 'post_status' => $status, 'post_title' => 'Offer', 'post_content' => '<!-- wp:paragraph --><p>Old offer</p><!-- /wp:paragraph -->' ) );
+	}
+
+	private function insert( int $pattern, int $times ): void {
+		for ( $i = 0; $i < $times; $i++ ) {
+			self::factory()->post->create( array( 'post_content' => '<!-- wp:block {"ref":' . $pattern . '} /-->' ) );
+		}
+	}
+
+	public function test_the_post_tools_list_read_and_create_patterns(): void {
+		$id   = $this->pattern();
+		$list = $this->assertOk( $this->run_ability( 'list-posts', array( 'post_type' => 'wp_block' ) ) );
+		$this->assertContains( $id, array_column( $list['items'], 'id' ) );
+		$this->assertStringContainsString( 'Old offer', $this->assertOk( $this->run_ability( 'get-post', array( 'post_id' => $id ) ) )['content'] );
+		$made = $this->assertOk( $this->run_ability( 'create-post', array( 'post_type' => 'wp_block', 'title' => 'New', 'content' => '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->' ) ) );
+		$this->assertSame( 'wp_block', get_post_type( $made['id'] ) );
+		$this->undo( $made );
+	}
+
+	public function test_editing_a_used_pattern_waits_says_how_many_use_it_and_undoes(): void {
+		$id = $this->pattern();
+		$this->insert( $id, 3 );
+		// A longer ID that starts with the same digits is another pattern.
+		self::factory()->post->create( array( 'post_content' => '<!-- wp:block {"ref":' . $id . '1} /-->' ) );
+		$this->require_approval();
+		$input = array( 'post_id' => $id, 'content' => '<!-- wp:paragraph --><p>New offer</p><!-- /wp:paragraph -->' );
+		$asked = $this->preview_of( $this->run_ability( 'update-post', $input ) );
+		$this->assertStringContainsString( '3 posts, pages or templates', $asked );
+		$result = $this->assertOk( $this->approved_again( 'update-post', $input ) );
+		$this->assertStringContainsString( 'New offer', get_post( $id )->post_content );
+		$this->undo( $result );
+		$this->assertStringContainsString( 'Old offer', get_post( $id )->post_content );
+	}
+
+	private function approved_again( string $name, array $input ) {
+		global $wpdb;
+		$wpdb->query( 'UPDATE ' . \RebelCode\SiteSwitchboard\Schema::table( 'approvals' ) . " SET status = 'approved' WHERE status = 'pending'" );
+		return $this->run_ability( $name, $input );
+	}
+
+	public function test_other_edit_tools_wait_too_and_an_unused_or_unsynced_pattern_does_not(): void {
+		$used = $this->pattern();
+		$this->insert( $used, 1 );
+		$unused   = $this->pattern();
+		$unsynced = $this->pattern();
+		$this->insert( $unsynced, 1 );
+		update_post_meta( $unsynced, 'wp_pattern_sync_status', 'unsynced' );
+		// A connection that may edit live content without asking still asks for a pattern in use.
+		\RebelCode\SiteSwitchboard\Profiles\Profiles::activate( array_merge( \RebelCode\SiteSwitchboard\Profiles\Profiles::legacy( 'administrator' ), array( 'approve_published_edits' => false ) ) );
+		\RebelCode\SiteSwitchboard\Safety\Context::set( new \RebelCode\SiteSwitchboard\Safety\Context( 'agent-session', 'app-password', $this->admin_id, 'cred-a' ) );
+		$this->assertStringContainsString( '1 post, page or template', $this->preview_of( $this->run_ability( 'replace-in-post', array( 'post_id' => $used, 'find' => 'Old', 'replace' => 'Big' ) ) ) );
+		$this->preview_of( $this->run_ability( 'update-post-blocks', array( 'post_id' => $used, 'path' => array( 0 ), 'block' => array( 'blockName' => 'core/paragraph', 'innerHTML' => '<p>b</p>' ) ) ) );
+		$this->assertOk( $this->run_ability( 'update-post', array( 'post_id' => $unused, 'title' => 'Renamed' ) ) );
+		$this->assertOk( $this->run_ability( 'update-post', array( 'post_id' => $unsynced, 'title' => 'Renamed' ) ) );
+	}
+}
