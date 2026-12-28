@@ -10,6 +10,8 @@ use RebelCode\SiteSwitchboard\Schema;
 
 class Test_Coupon_Status extends AbilitiesTestCase {
 
+	private int $cron_ran = 0;
+
 	public function set_up(): void {
 		parent::set_up();
 		if ( ! class_exists( 'WooCommerce' ) ) {
@@ -354,6 +356,147 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 		$this->assertCouponStatus( $status, $id, 'edit2' );
 	}
 
+	private function set_schedule( int $id, int $time ): void {
+		global $wpdb;
+		$gmt = gmdate( 'Y-m-d H:i:s', $time );
+		$wpdb->update( $wpdb->posts, array( 'post_status' => 'future', 'post_date' => get_date_from_gmt( $gmt ), 'post_date_gmt' => $gmt ), array( 'ID' => $id ) );
+		clean_post_cache( $id );
+		wp_clear_scheduled_hook( 'publish_future_post', array( $id ) );
+		wp_schedule_single_event( $time, 'publish_future_post', array( $id ) );
+	}
+
+	/**
+	 * Another plugin schedules the coupon two seconds ahead when WooCommerce saves it.
+	 */
+	private function schedule_on( string $hook, string $how ): void {
+		add_action(
+			$hook,
+			function ( $id ) use ( $how ) {
+				$this->set_schedule( (int) $id, time() + 2 );
+				if ( 'blocked' === $how ) {
+					add_filter( 'wp_insert_post_empty_content', '__return_true', PHP_INT_MAX );
+				}
+			}
+		);
+		if ( 'always' === $how ) {
+			$this->force_status( 'future', true );
+		}
+	}
+
+	private function run_cron_after_the_date( int $id ): void {
+		sleep( 3 );
+		$ran = 0;
+		foreach ( wp_get_ready_cron_jobs() as $time => $hooks ) {
+			foreach ( $hooks['publish_future_post'] ?? array() as $event ) {
+				wp_unschedule_event( $time, 'publish_future_post', $event['args'] );
+				do_action_ref_array( 'publish_future_post', $event['args'] );
+				++$ran;
+			}
+		}
+		$this->cron_ran = $ran;
+		clean_post_cache( $id );
+	}
+
+	public function test_control_cron_publishes_a_scheduled_coupon(): void {
+		$id = $this->make( 'control' )['id'];
+		$this->set_schedule( $id, time() + 2 );
+		$this->run_cron_after_the_date( $id );
+		$this->assertSame( 1, $this->cron_ran );
+		$this->assertCouponStatus( 'publish', $id, 'control' );
+	}
+
+	/**
+	 * @return array<string,array{0:string,1:string}>
+	 */
+	public function data_scheduled(): array {
+		return array(
+			'draft, once'                              => array( 'draft', 'once' ),
+			'draft, every time'                        => array( 'draft', 'always' ),
+			'draft, and WordPress updates are blocked' => array( 'draft', 'blocked' ),
+			'private, once'                            => array( 'private', 'once' ),
+			'private, every time'                      => array( 'private', 'always' ),
+			'private, WordPress updates are blocked'   => array( 'private', 'blocked' ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_scheduled
+	 */
+	public function test_an_edit_another_plugin_schedules_never_goes_live( string $status, string $how ): void {
+		$id = $this->make( 'sched' )['id'];
+		wp_update_post( array( 'ID' => $id, 'post_status' => $status ) );
+		$this->schedule_on( 'woocommerce_update_coupon', $how );
+
+		$result = $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90' ) );
+		if ( 'once' === $how ) {
+			$this->assertSame( $status, $this->assertOk( $result )['status'] );
+		} else {
+			$this->assertWPError( $result );
+			$this->assertStringContainsString( 'was scheduled to go live', $result->get_error_message() );
+			$this->assertStringContainsString( 'Its status is ' . ucfirst( $status ) . '.', $result->get_error_message() );
+			$this->assertSame( $status, $result->get_error_data()['coupon_status'] );
+			$this->assertContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+		}
+		$change = 'once' === $how ? $result['change_id'] : $result->get_error_data()['change_id'];
+		$this->assertSame( array( 'amount' => '90' ), $this->recorded( $change, 'after' ) );
+
+		$this->assertCouponStatus( $status, $id, 'sched' );
+		$this->assertFalse( wp_next_scheduled( 'publish_future_post', array( $id ) ) );
+		$this->run_cron_after_the_date( $id );
+		$this->assertCouponStatus( $status, $id, 'sched' );
+	}
+
+	/**
+	 * @return array<string,array{0:string}>
+	 */
+	public function data_scheduled_create(): array {
+		return array(
+			'once'                              => array( 'once' ),
+			'every time'                        => array( 'always' ),
+			'and WordPress updates are blocked' => array( 'blocked' ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_scheduled_create
+	 */
+	public function test_a_new_draft_another_plugin_schedules_never_goes_live( string $how ): void {
+		$this->schedule_on( 'woocommerce_new_coupon', $how );
+		$result = $this->run_ability( 'create-woo-coupon', array( 'code' => 'newsched', 'discount_type' => 'percent', 'amount' => '5' ) );
+		$status = 'once' === $how ? 'draft' : 'trash';
+		if ( 'once' === $how ) {
+			$id = $this->assertOk( $result )['id'];
+		} else {
+			$this->assertWPError( $result );
+			$this->assertStringContainsString( 'was scheduled to go live', $result->get_error_message() );
+			$this->assertStringContainsString( 'Its status is Trash.', $result->get_error_message() );
+			$id = $result->get_error_data()['coupon_id'];
+		}
+		$this->assertCouponStatus( $status, $id, 'newsched' );
+		$this->assertFalse( wp_next_scheduled( 'publish_future_post', array( $id ) ) );
+		$this->run_cron_after_the_date( $id );
+		$this->assertCouponStatus( $status, $id, 'newsched' );
+	}
+
+	public function test_a_scheduled_coupon_whose_time_comes_during_an_edit_stays_published(): void {
+		$id = $this->make( 'ontime' )['id'];
+		$this->set_schedule( $id, time() + HOUR_IN_SECONDS );
+		$this->assertSame( 'future', get_post_status( $id ) );
+		add_action(
+			'woocommerce_update_coupon',
+			function ( $saved ) {
+				$this->set_schedule( (int) $saved, time() - 1 );
+				check_and_publish_future_post( $saved );
+			}
+		);
+		$done = $this->assertOk( $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90' ) ) );
+		$this->assertSame( 'publish', $done['status'] );
+		$this->assertCouponStatus( 'publish', $id, 'ontime' );
+		$this->assertSame( '90', ( new \WC_Coupon( $id ) )->get_amount() );
+		$this->assertSame( 'publish', $this->recorded( $done['change_id'], 'after' )['status'] );
+		$this->assertNotContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+	}
+
 	public function test_the_coupon_tool_does_not_create_private_coupons(): void {
 		$args = array( 'code' => 'hidden', 'discount_type' => 'percent', 'amount' => '5', 'status' => 'private' );
 		$this->assertWPError( $this->run_ability( 'create-woo-coupon', $args ) );
@@ -368,12 +511,16 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 		return array(
 			'new, a draft was asked for'       => array( '', 'draft', 'publish', true ),
 			'new, private was asked for'       => array( '', 'private', 'publish', true ),
-			'new, a schedule was asked for'    => array( '', 'future', 'publish', true ),
+			'new, a schedule was asked for'    => array( '', 'future', 'publish', false ),
+			'new draft, scheduled'             => array( '', 'draft', 'future', true ),
 			'new, approved'                    => array( '', 'publish', 'publish', false ),
 			'new, stored as private'           => array( '', 'draft', 'private', false ),
 			'edit of a draft'                  => array( 'draft', 'draft', 'publish', true ),
 			'edit of a private coupon'         => array( 'private', 'private', 'publish', true ),
-			'edit of a scheduled coupon'       => array( 'future', 'future', 'publish', true ),
+			'edit of a draft, scheduled'       => array( 'draft', 'draft', 'future', true ),
+			'edit of a private one, scheduled' => array( 'private', 'private', 'future', true ),
+			'scheduled, and its time came'     => array( 'future', 'future', 'publish', false ),
+			'live already, now scheduled'      => array( 'publish', 'draft', 'future', false ),
 			'draft, publishing was approved'   => array( 'draft', 'publish', 'publish', false ),
 			'live already, a draft asked for'  => array( 'publish', 'draft', 'publish', false ),
 		);

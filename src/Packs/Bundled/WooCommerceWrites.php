@@ -23,6 +23,7 @@ final class WooCommerceWrites {
 	private const COUPON_STATUSES  = array( 'publish', 'draft' );
 	private const COUPON_LISTS     = array( 'product_ids', 'excluded_product_ids', 'product_categories', 'excluded_product_categories' );
 	private const COUPON_LIVE      = array( 'publish', 'private', 'future' );
+	private const COUPON_ON_SALE   = array( 'publish', 'future' );
 	private const DATE_PATTERN     = '^[0-9]{4}-[0-9]{2}-[0-9]{2}';
 
 	/**
@@ -1463,13 +1464,24 @@ final class WooCommerceWrites {
 	}
 
 	/**
-	 * Shoppers can only use a published coupon, so a private or scheduled one
-	 * that ends up published went live too.
+	 * Shoppers can use a published coupon, and WordPress publishes a scheduled
+	 * one by itself. A private one is neither.
 	 *
 	 * @param string $before Its status before the call, empty for a new coupon.
 	 */
 	private static function went_live_unapproved( string $before, string $wanted, string $now ): bool {
-		return 'publish' === $now && 'publish' !== $wanted && 'publish' !== $before;
+		return in_array( $now, self::COUPON_ON_SALE, true )
+			&& ! in_array( $wanted, self::COUPON_ON_SALE, true )
+			&& ! in_array( $before, self::COUPON_ON_SALE, true );
+	}
+
+	/**
+	 * Did a scheduled coupon become published because its time came? WordPress
+	 * publishes up to a minute early.
+	 */
+	private static function came_due( int $id, string $wanted, string $now ): bool {
+		return 'future' === $wanted && 'publish' === $now
+			&& strtotime( get_post_field( 'post_date_gmt', $id, 'raw' ) . ' GMT' ) < time() + MINUTE_IN_SECONDS;
 	}
 
 	/**
@@ -1491,12 +1503,13 @@ final class WooCommerceWrites {
 			);
 		}
 		$now = self::coupon_status_now( $id );
-		if ( 'publish' === $now ) {
+		if ( in_array( $now, self::COUPON_ON_SALE, true ) ) {
 			// Whatever published it can block this the same way, and nobody approved a live coupon.
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 			$wpdb->update( $wpdb->posts, array( 'post_status' => $status ), array( 'ID' => $id ), array( '%s' ), array( '%d' ) );
 			$now = self::coupon_status_now( $id );
 		}
+		wp_clear_scheduled_hook( 'publish_future_post', array( $id ) );
 		self::forget_coupon_codes();
 		Audit::log(
 			'unapproved_coupon_unpublished',
@@ -1508,6 +1521,28 @@ final class WooCommerceWrites {
 			)
 		);
 		return $now;
+	}
+
+	/**
+	 * @param string $was The status nobody approved: publish or future.
+	 * @param string $now The status after unpublish_coupon().
+	 */
+	private static function unapproved_coupon_message( string $was, string $now ): string {
+		$what = 'future' === $was
+			? __( 'The coupon was scheduled to go live, probably by another plugin, and nobody approved that.', 'site-switchboard' )
+			: __( 'The coupon was published, probably by another plugin, and nobody approved that.', 'site-switchboard' );
+		if ( in_array( $now, self::COUPON_ON_SALE, true ) ) {
+			/* translators: %s: status the coupon has */
+			$then = sprintf( __( 'It could not be changed back. Its status is %s. Ask the site owner to unpublish it now.', 'site-switchboard' ), self::status_name( $now ) );
+		} elseif ( '' === $now ) {
+			$then = __( 'It was deleted, because this site does not use the trash. Tell the site owner.', 'site-switchboard' );
+		} elseif ( 'trash' === $now ) {
+			$then = __( 'It was moved to the trash. Its status is Trash. Tell the site owner.', 'site-switchboard' );
+		} else {
+			/* translators: %s: status the coupon has */
+			$then = sprintf( __( 'It was changed back. Its status is %s. The other changes were saved. Tell the site owner.', 'site-switchboard' ), self::status_name( $now ) );
+		}
+		return $what . ' ' . $then;
 	}
 
 	/**
@@ -1789,16 +1824,11 @@ final class WooCommerceWrites {
 					return Support::error( 'woo_rejected', $e->getMessage() );
 				}
 				if ( self::went_live_unapproved( $before, $changes['status'], $now ) ) {
+					$was = $now;
 					$now = self::unpublish_coupon( 'update-woo-coupon', $id, $before );
-					if ( 'publish' === $now ) {
-						$message = __( 'The coupon was published during this edit, probably by another plugin, and it could not be unpublished. Its status is Published, and nobody approved that. Ask the site owner to unpublish it now.', 'site-switchboard' );
-					} else {
-						/* translators: %s: status the coupon has */
-						$message = sprintf( __( 'The coupon was published during this edit, probably by another plugin. Nobody approved a live coupon, so it was unpublished. Its status is %s. The other changes were saved. Tell the site owner.', 'site-switchboard' ), self::status_name( $now ) );
-					}
-					return self::coupon_status_error( $id, $changes['status'], $now, $message );
+					return self::coupon_status_error( $id, $changes['status'], $now, self::unapproved_coupon_message( $was, $now ) );
 				}
-				if ( $now !== $changes['status'] ) {
+				if ( $now !== $changes['status'] && ! self::came_due( $id, $changes['status'], $now ) ) {
 					return self::coupon_status_error( $id, $changes['status'], $now, self::coupon_status_message( $changes['status'], $now ) );
 				}
 				return self::coupon_row( $id );
@@ -1858,21 +1888,14 @@ final class WooCommerceWrites {
 		if ( $id <= 0 ) {
 			return Support::error( 'create_failed', __( 'WooCommerce did not save the coupon.', 'site-switchboard' ), 500 );
 		}
-		$unapproved = self::went_live_unapproved( '', $status, $now );
-		if ( $unapproved ) {
-			$now = self::unpublish_coupon( 'create-woo-coupon', $id, 'trash' );
+		$message = self::coupon_status_message( $status, $now );
+		if ( self::went_live_unapproved( '', $status, $now ) ) {
+			$was     = $now;
+			$now     = self::unpublish_coupon( 'create-woo-coupon', $id, 'trash' );
+			$message = self::unapproved_coupon_message( $was, $now );
 		}
 		$change_id = Write::record( Registry::PREFIX . 'create-woo-coupon', 'woo_coupon', (string) $id, null, self::coupon_snapshot( $id ) );
 		if ( $now !== $status ) {
-			$message = self::coupon_status_message( $status, $now );
-			if ( $unapproved && 'trash' === $now ) {
-				$message = __( 'The coupon was published although a draft was asked for, probably by another plugin, and setting it to draft did not help. Nobody approved a live coupon, so it was moved to the trash. Its status is Trash. Tell the site owner.', 'site-switchboard' );
-			} elseif ( $unapproved && '' === $now ) {
-				$message = __( 'The coupon was published although a draft was asked for, probably by another plugin, and setting it to draft did not help. Nobody approved a live coupon, so it was deleted; this site does not use the trash. Tell the site owner.', 'site-switchboard' );
-			} elseif ( $unapproved ) {
-				/* translators: %s: status the coupon has */
-				$message = sprintf( __( 'The coupon was published although a draft was asked for, and it could not be moved to the trash. Its status is %s, and nobody approved that. Ask the site owner to unpublish it now.', 'site-switchboard' ), self::status_name( $now ) );
-			}
 			return self::coupon_status_error( $id, $status, $now, $message, array( 'change_id' => $change_id ) );
 		}
 		return array_merge( self::coupon_row( $id ), array( 'change_id' => $change_id ) );
