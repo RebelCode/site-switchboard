@@ -203,11 +203,13 @@ class Test_Approval_Links extends TestCase {
 	}
 
 	public function test_a_token_expires(): void {
+		$now = time();
+		$this->hold_clock( $now );
 		$approval = $this->low();
-		$this->assertSame( '', Links::create( $approval, Links::APPROVE, self::CLIENT, 0, time() - 1 ) );
-		$token = Links::create( $approval, Links::APPROVE, self::CLIENT, 0, time() + 1 );
+		$this->assertSame( '', Links::create( $approval, Links::APPROVE, self::CLIENT, 0, $now ) );
+		$token = Links::create( $approval, Links::APPROVE, self::CLIENT, 0, $now + 1 );
 		$this->assertNotNull( Links::check( $token ), 'control: valid until it expires' );
-		sleep( 2 );
+		$this->hold_clock( $now + 1 );
 		$this->assertNull( Links::check( $token ) );
 		$this->assertSame( 'invalid', $this->get( $token )['state'] );
 
