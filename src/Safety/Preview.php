@@ -6,6 +6,7 @@ namespace RebelCode\SiteSwitchboard\Safety;
 
 use RebelCode\SiteSwitchboard\Abilities\Catalog;
 use RebelCode\SiteSwitchboard\Abilities\Patterns;
+use RebelCode\SiteSwitchboard\Abilities\PostPreview;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\Revisions;
@@ -89,7 +90,7 @@ final class Preview {
 			$raw = null;
 			if ( Catalog::is_ours( $ability ) ) {
 				$raw = Registry::PREFIX . 'restore-revision' === $ability ? Revisions::preview( $input ) : Packs::preview( $ability, $input );
-				$raw = $raw ?? Patterns::preview( $ability, $input );
+				$raw = $raw ?? Patterns::preview( $ability, $input ) ?? PostPreview::build( $ability, $input );
 			}
 			if ( null === $raw && ( ! Catalog::is_ours( $ability ) || Packs::is_third_party_ability( $ability ) ) ) {
 				$raw = self::bridged( $ability, $input );
