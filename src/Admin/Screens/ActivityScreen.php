@@ -202,10 +202,16 @@ final class ActivityScreen {
 			Journal::ERROR_NOT_REVERSIBLE   => __( 'was made by another plugin\'s tool, which this plugin can record but not reverse. Undo it in that plugin if needed.', 'site-switchboard' ),
 		);
 		$reasons[ Journal::ERROR_COUPON_PUBLISHED ]   = __( 'could not be fully put back. The coupon is still published, so shoppers can use it.', 'site-switchboard' );
+		$reasons[ Journal::ERROR_COUPON_SCHEDULED ]   = __( 'could not be fully put back. The coupon is scheduled and goes live on its date.', 'site-switchboard' );
 		$reasons[ Journal::ERROR_COUPON_UNPUBLISHED ] = __( 'could not be fully put back. The coupon is not published, so shoppers cannot use it.', 'site-switchboard' );
 		echo '<div class="site-switchboard-undo-report"><p><strong>' . esc_html__( 'Left alone by the session undo:', 'site-switchboard' ) . '</strong></p><ul>';
 		foreach ( $report as $item ) {
 			$reason = $reasons[ (string) ( $item['reason'] ?? '' ) ] ?? $reasons[ Journal::ERROR_RESTORE_FAILED ];
+			$live   = Journal::ERROR_COUPON_SCHEDULED === ( $item['reason'] ?? '' ) ? get_post_timestamp( (int) $item['object_id'] ) : false;
+			if ( $live ) {
+				/* translators: %s: date and time */
+				$reason = sprintf( __( 'could not be fully put back. The coupon is scheduled and goes live on %s.', 'site-switchboard' ), wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $live ) );
+			}
 			printf(
 				'<li><code>%1$s</code> %2$s (#%3$d): %4$s</li>',
 				esc_html( (string) ( $item['ability'] ?? '' ) ),

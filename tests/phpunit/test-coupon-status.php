@@ -2,6 +2,8 @@
 
 namespace RebelCode\SiteSwitchboard\Tests;
 
+use RebelCode\SiteSwitchboard\Admin\Screens\Actions;
+use RebelCode\SiteSwitchboard\Admin\Screens\ActivityScreen;
 use RebelCode\SiteSwitchboard\Admin\Screens\Screens;
 use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerceWrites;
 use RebelCode\SiteSwitchboard\Safety\Guard;
@@ -18,6 +20,11 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 			$this->fail( 'WooCommerce must be installed in the test site for these tests.' );
 		}
 		update_option( 'woocommerce_enable_coupons', 'yes' );
+		// WordPress schedules posts of every registered type. Its test suite drops WooCommerce's types, and that hook after each test.
+		if ( ! post_type_exists( 'shop_coupon' ) ) {
+			register_post_type( 'shop_coupon', array( 'capability_type' => 'shop_coupon', 'map_meta_cap' => true, 'public' => false ) );
+		}
+		add_action( 'future_shop_coupon', '_future_post_hook', 5, 2 );
 	}
 
 	private function make( string $code, array $args = array() ): array {
@@ -447,6 +454,75 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 	}
 
 	/**
+	 * Undoes an agent's edit of a draft while another plugin schedules the coupon.
+	 *
+	 * @return array{0:int,1:string} Coupon ID and where the undo sent the browser.
+	 */
+	private function undo_scheduled_by_a_plugin( string $action ): array {
+		$this->grant_network_power();
+		Screens::boot();
+		$coupon = new \WC_Coupon();
+		$coupon->set_code( 'undosched' );
+		$coupon->set_amount( '5' );
+		$coupon->save();
+		$id = $coupon->get_id();
+		wp_update_post( array( 'ID' => $id, 'post_status' => 'draft' ) );
+		$change = $this->assertOk( $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90' ) ) )['change_id'];
+		$this->schedule_on( 'woocommerce_update_coupon', 'always' );
+
+		$_POST    = array( 'change_id' => $change, 'session_id' => 'test-session', '_wpnonce' => wp_create_nonce( $action ) );
+		$_REQUEST = $_POST;
+		$location = '';
+		$redirect = static function ( $to ) use ( &$location ) {
+			$location = (string) $to;
+			throw new \RuntimeException( 'redirected' );
+		};
+		add_filter( 'wp_redirect', $redirect );
+		try {
+			do_action( 'admin_post_' . $action );
+		} catch ( \RuntimeException $e ) {
+			unset( $e );
+		}
+		remove_filter( 'wp_redirect', $redirect );
+		$_POST    = array();
+		$_REQUEST = array();
+
+		$this->assertNull( Journal::get_change( $change )['undone_at'] );
+		$this->assertCouponStatus( 'future', $id, 'undosched' );
+		return array( $id, $location );
+	}
+
+	public function test_the_undo_notice_says_a_scheduled_coupon_goes_live(): void {
+		list( , $location ) = $this->undo_scheduled_by_a_plugin( Actions::UNDO_CHANGE );
+		$this->assertStringContainsString( 'site_switchboard_notice=undo_coupon_scheduled', $location );
+
+		$_GET['site_switchboard_notice'] = 'undo_coupon_scheduled';
+		ob_start();
+		Screens::notice();
+		unset( $_GET['site_switchboard_notice'] );
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'the coupon is scheduled and goes live on its date', $html );
+		$this->assertStringNotContainsString( 'cannot use it', $html );
+	}
+
+	public function test_the_activity_reason_says_when_a_scheduled_coupon_goes_live(): void {
+		$report = new \ReflectionProperty( ActivityScreen::class, 'report' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$report->setAccessible( true );
+		}
+		$report->setValue( null, null );
+		list( $id ) = $this->undo_scheduled_by_a_plugin( Actions::UNDO_SESSION );
+
+		ob_start();
+		ActivityScreen::render();
+		$html = (string) ob_get_clean();
+		$report->setValue( null, null );
+		$date = wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), get_post_timestamp( $id ) );
+		$this->assertStringContainsString( 'The coupon is scheduled and goes live on ' . $date . '.', $html );
+		$this->assertStringNotContainsString( 'cannot use it', $html );
+	}
+
+	/**
 	 * @return array<string,array{0:string}>
 	 */
 	public function data_scheduled_create(): array {
@@ -480,12 +556,12 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 
 	public function test_a_scheduled_coupon_whose_time_comes_during_an_edit_stays_published(): void {
 		$id = $this->make( 'ontime' )['id'];
-		$this->set_schedule( $id, time() + HOUR_IN_SECONDS );
+		$this->set_schedule( $id, time() + 2 );
 		$this->assertSame( 'future', get_post_status( $id ) );
 		add_action(
 			'woocommerce_update_coupon',
-			function ( $saved ) {
-				$this->set_schedule( (int) $saved, time() - 1 );
+			static function ( $saved ) {
+				sleep( 3 );
 				check_and_publish_future_post( $saved );
 			}
 		);
@@ -497,6 +573,115 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 		$this->assertNotContains( 'unapproved_coupon_unpublished', $this->audit_events() );
 	}
 
+	/**
+	 * Another plugin publishes a scheduled coupon ahead of its date.
+	 */
+	private function publish_early( string $how, bool $move_date ): void {
+		add_action(
+			'woocommerce_update_coupon',
+			static function ( $id ) use ( $how, $move_date ) {
+				global $wpdb;
+				$fields = array( 'post_status' => 'publish' );
+				if ( $move_date ) {
+					$fields += array( 'post_date' => '2020-01-01 00:00:00', 'post_date_gmt' => '2020-01-01 00:00:00' );
+				}
+				$wpdb->update( $wpdb->posts, $fields, array( 'ID' => $id ) );
+				clean_post_cache( $id );
+				wp_clear_scheduled_hook( 'publish_future_post', array( (int) $id ) );
+				if ( 'blocked' === $how ) {
+					add_filter( 'wp_insert_post_empty_content', '__return_true', PHP_INT_MAX );
+				}
+			}
+		);
+		if ( 'always' === $how ) {
+			$this->force_status( 'publish' );
+		}
+	}
+
+	/**
+	 * @return array<string,array{0:string,1:bool}>
+	 */
+	public function data_early(): array {
+		return array(
+			'once'                                             => array( 'once', false ),
+			'once, and its date moved'                         => array( 'once', true ),
+			'every time'                                       => array( 'always', false ),
+			'every time, and its date moved'                   => array( 'always', true ),
+			'WordPress updates are blocked'                    => array( 'blocked', false ),
+			'WordPress updates are blocked and its date moved' => array( 'blocked', true ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_early
+	 */
+	public function test_a_scheduled_coupon_published_early_goes_back_to_its_schedule( string $how, bool $move_date ): void {
+		global $wpdb;
+		update_option( 'timezone_string', 'Asia/Tokyo' );
+		$id   = $this->make( 'early' )['id'];
+		$when = time() + HOUR_IN_SECONDS;
+		$this->set_schedule( $id, $when );
+		$dates = static fn() => $wpdb->get_row( $wpdb->prepare( 'SELECT post_date, post_date_gmt FROM %i WHERE ID = %d', $wpdb->posts, $id ), ARRAY_A );
+		$start = $dates();
+		$this->assertNotSame( $start['post_date'], $start['post_date_gmt'] );
+		$this->publish_early( $how, $move_date );
+
+		$result = $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90' ) );
+		if ( 'once' === $how ) {
+			$change = $this->assertOk( $result )['change_id'];
+			$this->assertSame( 'future', $result['status'] );
+		} else {
+			$this->assertWPError( $result );
+			$this->assertStringContainsString( 'The coupon was published', $result->get_error_message() );
+			$this->assertStringContainsString( 'It was changed back. Its status is Scheduled.', $result->get_error_message() );
+			$this->assertSame( 'future', $result->get_error_data()['coupon_status'] );
+			$this->assertContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+			$change = $result->get_error_data()['change_id'];
+		}
+		$this->assertSame( array( 'amount' => '90' ), $this->recorded( $change, 'after' ) );
+		$this->assertCouponStatus( 'future', $id, 'early' );
+		$this->assertSame( $start, $dates() );
+		$this->assertSame( $when, wp_next_scheduled( 'publish_future_post', array( $id ) ) );
+
+		$this->stop_publishing();
+		do_action( 'publish_future_post', $id );
+		$this->assertCouponStatus( 'future', $id, 'early' );
+		$this->assertSame( $when, wp_next_scheduled( 'publish_future_post', array( $id ) ) );
+
+		$this->set_schedule( $id, time() - 1 );
+		$this->run_cron_after_the_date( $id );
+		$this->assertCouponStatus( 'publish', $id, 'early' );
+	}
+
+	public function test_an_approved_change_from_scheduled_to_draft_that_is_forced_live_ends_as_a_draft(): void {
+		$id = $this->make( 'pulled' )['id'];
+		$this->set_schedule( $id, time() + HOUR_IN_SECONDS );
+		$this->require_approval();
+		$args = array( 'coupon_id' => $id, 'status' => 'draft' );
+		$held = $this->run_ability( 'update-woo-coupon', $args );
+		$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code() );
+		$this->assertTrue( Guard::decide( (int) $held->get_error_data()['approval_id'], 'approved', $this->admin_id ) );
+		$this->publish_early( 'always', true );
+
+		$result = $this->run_ability( 'update-woo-coupon', $args );
+		$this->assertWPError( $result );
+		$this->assertStringContainsString( 'Its status is Draft.', $result->get_error_message() );
+		$this->assertCouponStatus( 'draft', $id, 'pulled' );
+		$this->assertFalse( wp_next_scheduled( 'publish_future_post', array( $id ) ) );
+		$this->assertSame( array( 'status' => 'draft' ), $this->recorded( $result->get_error_data()['change_id'], 'after' ) );
+	}
+
+	public function test_a_due_coupon_that_should_have_become_a_draft_keeps_the_honest_error(): void {
+		$id = $this->make( 'toolate' )['id'];
+		$this->set_schedule( $id, time() - 1 );
+		$this->publish_early( 'always', false );
+		$result = $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'status' => 'draft' ) );
+		$this->assertWPError( $result );
+		$this->assertStringContainsString( 'its status is Published, not Draft', $result->get_error_message() );
+		$this->assertCouponStatus( 'publish', $id, 'toolate' );
+		$this->assertNotContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+	}
+
 	public function test_the_coupon_tool_does_not_create_private_coupons(): void {
 		$args = array( 'code' => 'hidden', 'discount_type' => 'percent', 'amount' => '5', 'status' => 'private' );
 		$this->assertWPError( $this->run_ability( 'create-woo-coupon', $args ) );
@@ -505,21 +690,32 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 	}
 
 	/**
-	 * @return array<string,array{0:string,1:string,2:string,3:bool}>
+	 * @return array<string,array{0:string,1:string,2:string,3:bool,4?:int|string}> The last one is the date before the save: seconds from now, or as stored.
 	 */
 	public function data_went_live(): array {
 		return array(
 			'new, a draft was asked for'       => array( '', 'draft', 'publish', true ),
 			'new, private was asked for'       => array( '', 'private', 'publish', true ),
-			'new, a schedule was asked for'    => array( '', 'future', 'publish', false ),
+			'new, a schedule was asked for'    => array( '', 'future', 'publish', true ),
 			'new draft, scheduled'             => array( '', 'draft', 'future', true ),
 			'new, approved'                    => array( '', 'publish', 'publish', false ),
+			'new, approved but scheduled'      => array( '', 'publish', 'future', false ),
 			'new, stored as private'           => array( '', 'draft', 'private', false ),
 			'edit of a draft'                  => array( 'draft', 'draft', 'publish', true ),
 			'edit of a private coupon'         => array( 'private', 'private', 'publish', true ),
 			'edit of a draft, scheduled'       => array( 'draft', 'draft', 'future', true ),
 			'edit of a private one, scheduled' => array( 'private', 'private', 'future', true ),
-			'scheduled, and its time came'     => array( 'future', 'future', 'publish', false ),
+			'draft with a past date'           => array( 'draft', 'draft', 'publish', true, -HOUR_IN_SECONDS ),
+			'scheduled, published early'       => array( 'future', 'future', 'publish', true, HOUR_IN_SECONDS ),
+			'scheduled, published 2 min early' => array( 'future', 'future', 'publish', true, 2 * MINUTE_IN_SECONDS ),
+			'scheduled, and its time came'     => array( 'future', 'future', 'publish', false, -1 ),
+			'scheduled, due within a minute'   => array( 'future', 'future', 'publish', false, 30 ),
+			'scheduled with a zero date'       => array( 'future', 'future', 'publish', true, '0000-00-00 00:00:00' ),
+			'scheduled with a broken date'     => array( 'future', 'future', 'publish', true, 'soon' ),
+			'scheduled, draft asked, early'    => array( 'future', 'draft', 'publish', true, HOUR_IN_SECONDS ),
+			'scheduled, draft asked, due'      => array( 'future', 'draft', 'publish', false, -1 ),
+			'scheduled, publishing approved'   => array( 'future', 'publish', 'publish', false, HOUR_IN_SECONDS ),
+			'scheduled and left scheduled'     => array( 'future', 'future', 'future', false, HOUR_IN_SECONDS ),
 			'live already, now scheduled'      => array( 'publish', 'draft', 'future', false ),
 			'draft, publishing was approved'   => array( 'draft', 'publish', 'publish', false ),
 			'live already, a draft asked for'  => array( 'publish', 'draft', 'publish', false ),
@@ -528,13 +724,20 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 
 	/**
 	 * @dataProvider data_went_live
+	 * @param int|string $date
 	 */
-	public function test_what_counts_as_going_live_without_approval( string $before, string $wanted, string $now, bool $expected ): void {
-		$rule = new \ReflectionMethod( WooCommerceWrites::class, 'went_live_unapproved' );
+	public function test_what_counts_as_going_live_without_approval( string $before, string $wanted, string $now, bool $expected, $date = 0 ): void {
+		$gmt  = is_int( $date ) ? gmdate( 'Y-m-d H:i:s', time() + $date ) : $date;
+		$due  = $this->private_method( 'was_due', array( 'post_status' => $before, 'post_date' => $gmt, 'post_date_gmt' => $gmt ) );
+		$this->assertSame( $expected, $this->private_method( 'went_live_unapproved', $before, $wanted, $now, $due ) );
+	}
+
+	private function private_method( string $name, ...$args ) {
+		$method = new \ReflectionMethod( WooCommerceWrites::class, $name );
 		if ( PHP_VERSION_ID < 80100 ) {
-			$rule->setAccessible( true );
+			$method->setAccessible( true );
 		}
-		$this->assertSame( $expected, $rule->invoke( null, $before, $wanted, $now ) );
+		return $method->invoke( null, ...$args );
 	}
 
 	/**
