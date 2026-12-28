@@ -1036,11 +1036,22 @@ final class Elementor {
 		$sides = array();
 		foreach ( array( $before, $after ) as $side ) {
 			$parts             = self::parts( $side );
-			$parts['settings'] = self::active() ? ElementorSettings::mask( $parts['settings'] ) : array();
+			$parts['settings'] = self::active() ? ElementorSettings::mask( $parts['settings'] ) + array( 'template' => 'default' ) : array();
 			$sides[]           = $parts;
 		}
+		if ( ! self::active() ) {
+			$lines = array( __( 'Turn Elementor on to see what changed.', 'site-switchboard' ) );
+		} else {
+			$lines = array_merge(
+				ElementorTree::compare( $sides[0]['elements'], $sides[1]['elements'] ),
+				ElementorKit::compare( $sides[0]['settings'], $sides[1]['settings'] )
+			);
+			foreach ( array_merge( ...array_values( ElementorKit::LISTS ) ) as $list ) {
+				unset( $sides[0]['settings'][ $list ], $sides[1]['settings'][ $list ] );
+			}
+		}
 		return array(
-			'lines'  => self::active() ? ElementorTree::compare( $sides[0]['elements'], $sides[1]['elements'] ) : array( __( 'Turn Elementor on to see what changed.', 'site-switchboard' ) ),
+			'lines'  => $lines,
 			'before' => array_udiff_assoc( $sides[0]['settings'], $sides[1]['settings'], array( __CLASS__, 'differ' ) ),
 			'after'  => array_udiff_assoc( $sides[1]['settings'], $sides[0]['settings'], array( __CLASS__, 'differ' ) ),
 		);

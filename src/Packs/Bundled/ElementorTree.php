@@ -261,7 +261,15 @@ final class ElementorTree {
 				$lines[] = $name . '. ' . $line;
 			}
 		}
-		if ( ! $lines && self::shape( $before ) !== self::shape( $after ) ) {
+		$order = array( array(), array() );
+		foreach ( array( $old, $new ) as $side => $entries ) {
+			foreach ( $entries as $id => $entry ) {
+				if ( isset( $old[ $id ], $new[ $id ] ) && $old[ $id ]['parent'] === $new[ $id ]['parent'] ) {
+					$order[ $side ][ $entry['parent'] ][] = $id;
+				}
+			}
+		}
+		if ( $order[0] != $order[1] || ( ! $lines && self::shape( $before ) !== self::shape( $after ) ) ) { // phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- the order of the parents themselves does not matter.
 			$lines[] = __( 'The order of the elements changed', 'site-switchboard' );
 		}
 		return $lines;

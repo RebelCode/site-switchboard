@@ -831,6 +831,35 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertStringNotContainsString( 'anna@example.com', $html );
 	}
 
+	public function test_the_activity_screen_mentions_a_new_order_next_to_other_changes(): void {
+		$id     = $this->boxes();
+		$text   = array( 'op' => 'update', 'id' => 'text001', 'settings' => array( 'editor' => '<p>Use the form</p>' ) );
+		$result = $this->assertOk( $this->change( $id, array( $text, array( 'op' => 'move', 'id' => 'box0002', 'parent' => 'box0001', 'position' => 0 ) ) ) );
+		$html   = Diff::render( Journal::get_change( $result['change_id'] ) );
+		$this->assertStringContainsString( 'Use the form', $html );
+		$this->assertStringContainsString( 'The order of the elements changed', $html );
+
+		$other  = $this->boxes();
+		$result = $this->assertOk( $this->change( $other, array( $text, array( 'op' => 'remove', 'id' => 'head002' ) ) ) );
+		$this->assertStringNotContainsString( 'The order', Diff::render( Journal::get_change( $result['change_id'] ) ), 'a removal alone is not a new order' );
+	}
+
+	public function test_the_activity_screen_shows_a_site_style_change_in_words(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-words', 'app-password', $this->admin_id, 'cred' ) );
+		// A new site style has no colours saved, so Elementor's defaults are in use.
+		$meta = (array) get_post_meta( $this->kit, '_elementor_page_settings', true );
+		unset( $meta['system_colors'] );
+		update_post_meta( $this->kit, '_elementor_page_settings', $meta );
+		$was  = array_column( $this->style()['colors'], 'color', 'id' )['primary'];
+		$done = $this->assertOk( $this->update_style( array( 'colors' => array( array( 'id' => 'primary', 'color' => '#112233' ), array( 'title' => 'Sand', 'color' => '#eeddcc' ) ) ) ) );
+		$html = wp_specialchars_decode( Diff::render( Journal::get_change( $done['change_id'] ) ), ENT_QUOTES );
+		$this->assertStringContainsString( 'Colour "Primary": ' . $was . ' to #112233', $html );
+		$this->assertStringContainsString( 'New colour "Sand"', $html );
+		$this->assertStringNotContainsString( 'system_colors', $html );
+		$this->assertStringNotContainsString( 'Secondary', $html, 'only what changed is listed' );
+	}
+
 	/* Permissions ------------------------------------------------------------ */
 
 	public function test_writes_are_refused_without_the_right_to_edit(): void {
