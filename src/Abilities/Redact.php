@@ -78,13 +78,19 @@ final class Redact {
 				return '[redacted]';
 			}
 		}
-		// Long runs are blanked last, except those that are plainly an address slug.
+		// Long runs are blanked last, except a slug that is a segment of an address.
 		$text = preg_replace_callback(
 			'#\b[A-Za-z0-9+_-]{40,}={0,2}#',
-			static function ( array $run ): string {
-				return self::is_slug( $run[0] ) ? $run[0] : '[redacted]';
+			static function ( array $run ) use ( $text ): string {
+				list( $found, $at ) = $run[0];
+				$in_address = $at > 0 && '/' === $text[ $at - 1 ]
+					&& 1 === preg_match( '~\G(?:\z|[/?#.,)\]"\'<>\s])~', $text, $unused, 0, $at + strlen( $found ) );
+				return $in_address && self::is_slug( $found ) ? $found : '[redacted]';
 			},
-			$text
+			$text,
+			-1,
+			$count,
+			PREG_OFFSET_CAPTURE
 		);
 		return null === $text ? '[redacted]' : $text;
 	}
