@@ -394,7 +394,8 @@ final class WooCommerce {
 
 	/**
 	 * What tells an approver which product a request is about. WooCommerce
-	 * leaves the attributes out of some variation names.
+	 * leaves the attributes out of some variation names, and a shared term can
+	 * be renamed while its slug stays.
 	 *
 	 * @return array<string,mixed>
 	 */
@@ -403,6 +404,7 @@ final class WooCommerce {
 		if ( $product->is_type( 'variation' ) ) {
 			$parent                 = self::product( (int) $product->get_parent_id( 'edit' ) );
 			$identity['attributes'] = $product->get_attributes( 'edit' );
+			$identity['options']    = wc_get_formatted_variation( $product, true );
 			$identity['parent']     = null === $parent ? '' : (string) $parent->get_name( 'edit' );
 		}
 		return $identity;

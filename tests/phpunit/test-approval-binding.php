@@ -1194,6 +1194,58 @@ class Test_Approval_Binding extends TestCase {
 		}
 	}
 
+	/**
+	 * With three attributes WooCommerce leaves them out of the variation's name.
+	 */
+	public function test_an_approval_does_not_carry_over_to_a_variation_whose_term_was_renamed(): void {
+		$this->approver( 'renamed-term' );
+		register_taxonomy( 'pa_size', 'product' );
+		$small  = self::factory()->term->create( array( 'taxonomy' => 'pa_size', 'name' => 'Small', 'slug' => 'small' ) );
+		$large  = self::factory()->term->create( array( 'taxonomy' => 'pa_size', 'name' => 'Large', 'slug' => 'large' ) );
+		$id     = $this->woo_product( array( 'variation' => true ) );
+		$chosen = array( 'pa_size' => 'small', 'colour' => 'Red', 'cut' => 'Slim' );
+		$all    = array();
+		foreach ( $chosen as $name => $option ) {
+			$all[ $name ] = new \WC_Product_Attribute();
+			$all[ $name ]->set_name( $name );
+			$all[ $name ]->set_options( array( $option ) );
+			$all[ $name ]->set_variation( true );
+		}
+		$this->change( wc_get_product( $id )->get_parent_id(), 'attributes', $all );
+		$this->change( $id, 'attributes', $chosen );
+		$this->assertSame( $chosen, wc_get_product( $id )->get_attributes( 'edit' ) );
+		$this->assertSame( 'Shirt', wc_get_product( $id )->get_name( 'edit' ) );
+
+		$price    = array( 'product_id' => $id, 'regular_price' => '25.00' );
+		$stock    = array( 'product_id' => $id, 'stock_quantity' => 50 );
+		$bulk     = array( 'product_ids' => array( $id ), 'mode' => 'set', 'value' => 25 );
+		$bulk     = $bulk + array( 'token' => $this->ability( 'bulk-update-prices', $bulk )['token'], 'confirm' => true );
+		$approval = $this->approved_call( 'update-woo-product-price', $price );
+		$this->approved_call( 'update-woo-product-stock', $stock );
+		$this->approved_call( 'bulk-update-prices', $bulk );
+		wp_update_term( $small, 'pa_size', array( 'name' => 'XL' ) );
+		$this->assertSame( 'small', get_term( $small )->slug );
+
+		foreach ( array( 'update-woo-product-price' => $price, 'update-woo-product-stock' => $stock ) as $tool => $input ) {
+			$held = $this->ability( $tool, $input );
+			$this->assertWPError( $held, $tool );
+			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $tool );
+		}
+		$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
+		$voided = $this->ability( 'bulk-update-prices', $bulk );
+		$this->assertWPError( $voided );
+		$this->assertSame( 'site_switchboard_preview_changed', $voided->get_error_code() );
+		$this->assertSame( '20.00', wc_get_product( $id )->get_regular_price( 'edit' ) );
+		$this->assertSame( 10, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ) );
+
+		$price['regular_price'] = '26.00';
+		$this->approved_call( 'update-woo-product-price', $price );
+		wp_update_term( $large, 'pa_size', array( 'name' => 'XXL' ) );
+		$this->assertIsArray( $this->ability( 'update-woo-product-price', $price ), 'control: another size renamed leaves it' );
+		$this->assertSame( '26.00', wc_get_product( $id )->get_regular_price( 'edit' ) );
+		unregister_taxonomy( 'pa_size' );
+	}
+
 	public function test_a_sale_that_changes_which_products_match_voids_a_bulk_price_token(): void {
 		$term  = self::factory()->term->create( array( 'taxonomy' => 'product_cat' ) );
 		$ids   = array( $this->woo_product( array( 'category_ids' => array( $term ) ) ), $this->woo_product( array( 'category_ids' => array( $term ) ) ) );
