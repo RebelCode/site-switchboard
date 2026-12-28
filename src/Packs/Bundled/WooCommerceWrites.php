@@ -2021,7 +2021,10 @@ final class WooCommerceWrites {
 				Support::text( (string) $after->get_name( 'edit' ) )
 			),
 			'facts' => array_merge(
-				array( array( __( 'Product', 'site-switchboard' ), self::arrow( self::item_label( $product ), self::item_label( $after ) ) ) ),
+				array(
+					array( __( 'Product', 'site-switchboard' ), self::arrow( self::item_label( $product ), self::item_label( $after ) ) ),
+					array( __( 'Visible to visitors now', 'site-switchboard' ), self::visible( $product ) ),
+				),
 				self::product_facts( $product, $after )
 			),
 			'lists' => array(
@@ -2063,10 +2066,6 @@ final class WooCommerceWrites {
 		if ( ! $after instanceof \WC_Product ) {
 			return null;
 		}
-		// Saving works the stock status out from a tracked quantity.
-		if ( true === $after->get_manage_stock( 'edit' ) ) {
-			$after->validate_props();
-		}
 		return array(
 			'kind'  => 'woo_product',
 			'title' => sprintf( $title, self::item_label( $product ) ),
@@ -2107,7 +2106,10 @@ final class WooCommerceWrites {
 			return null;
 		}
 		$parent = WooCommerce::product( (int) $variation->get_parent_id() );
-		$facts  = array( array( __( 'Variation', 'site-switchboard' ), self::item_label( $variation ) ) );
+		$facts  = array(
+			array( __( 'Variation', 'site-switchboard' ), self::item_label( $variation ) ),
+			array( __( 'Visible to visitors now', 'site-switchboard' ), self::visible( $variation ) ),
+		);
 		if ( null !== $parent ) {
 			$facts[] = array( __( 'Product', 'site-switchboard' ), self::item_label( $parent ) . ', ' . self::status_name( (string) $parent->get_status( 'edit' ) ) );
 		}
@@ -2320,6 +2322,10 @@ final class WooCommerceWrites {
 	 * @return array<int,array{0:string,1:string}>
 	 */
 	private static function product_facts( \WC_Product $before, \WC_Product $after ): array {
+		// Saving works the stock status out from a tracked quantity; $after is a copy.
+		if ( true === $after->get_manage_stock( 'edit' ) ) {
+			$after->validate_props();
+		}
 		$facts = array(
 			array( __( 'Regular price', 'site-switchboard' ), self::arrow( self::price_text( (string) $before->get_regular_price( 'edit' ) ), self::price_text( (string) $after->get_regular_price( 'edit' ) ) ) ),
 			array( __( 'Sale price', 'site-switchboard' ), self::arrow( self::price_text( (string) $before->get_sale_price( 'edit' ) ), self::price_text( (string) $after->get_sale_price( 'edit' ) ) ) ),
