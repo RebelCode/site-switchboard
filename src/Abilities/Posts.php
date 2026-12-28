@@ -518,6 +518,9 @@ final class Posts {
 		if ( 'trash' === $post->post_status ) {
 			return Support::error( 'already_trashed', __( 'That post is already in the trash.', 'site-switchboard' ), 409 );
 		}
+		if ( ! EMPTY_TRASH_DAYS ) {
+			return Support::error( 'trash_off', __( 'The Trash is turned off on this site, so this would delete the post for good. Nothing was changed.', 'site-switchboard' ), 409 );
+		}
 		return self::move( $post, 'trash-post', $input, true, 'wp_trash_post', 'trash_failed', __( 'The post could not be trashed.', 'site-switchboard' ) );
 	}
 

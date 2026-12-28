@@ -8,6 +8,7 @@ use RebelCode\SiteSwitchboard\Abilities\Posts;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Support;
 use RebelCode\SiteSwitchboard\Abilities\Write;
+use RebelCode\SiteSwitchboard\Safety\Journal;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -554,7 +555,7 @@ final class WooCommerce {
 			return false;
 		}
 		if ( null === $before ) {
-			return false !== $product->delete( false );
+			return EMPTY_TRASH_DAYS ? false !== $product->delete( false ) : Journal::refuse( Journal::ERROR_TRASH_OFF );
 		}
 		if ( ! is_array( $before ) ) {
 			return false;

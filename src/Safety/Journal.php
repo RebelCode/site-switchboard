@@ -71,6 +71,9 @@ final class Journal {
 
 	public const ERROR_NOT_REVERSIBLE = 'not_reversible';
 
+	/** WordPress deletes for good where it would trash, so what an agent created can't be undone. */
+	public const ERROR_TRASH_OFF = 'trash_off';
+
 	/**
 	 * Object type of a call to another plugin's ability. Kept as a record of
 	 * what ran; there is nothing to restore it from.
@@ -715,7 +718,7 @@ final class Journal {
 			if ( ! get_post( $post_id ) ) {
 				return true;
 			}
-			return (bool) wp_trash_post( $post_id );
+			return EMPTY_TRASH_DAYS ? (bool) wp_trash_post( $post_id ) : self::refuse( self::ERROR_TRASH_OFF );
 		}
 		if ( ! self::is_post_shaped( $before ) ) {
 			return false;

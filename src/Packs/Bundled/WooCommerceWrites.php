@@ -1643,6 +1643,9 @@ final class WooCommerceWrites {
 		}
 		$coupon = new \WC_Coupon( $id );
 		if ( null === $before ) {
+			if ( ! EMPTY_TRASH_DAYS ) {
+				return Journal::refuse( Journal::ERROR_TRASH_OFF );
+			}
 			$coupon->delete( false );
 			self::forget_coupon_codes();
 			return in_array( self::coupon_status_now( $id ), array( '', 'trash' ), true );
