@@ -45,7 +45,7 @@ final class AuditScreen {
 			return;
 		}
 
-		echo '<table class="widefat striped site-switchboard-table site-switchboard-stack"><thead><tr>';
+		echo '<table class="widefat striped site-switchboard-table site-switchboard-stack site-switchboard-audit"><thead><tr>';
 		foreach ( array( __( 'Time', 'site-switchboard' ), __( 'Event', 'site-switchboard' ), __( 'Client', 'site-switchboard' ), __( 'User', 'site-switchboard' ), __( 'Details', 'site-switchboard' ) ) as $heading ) {
 			echo '<th scope="col">' . esc_html( $heading ) . '</th>';
 		}
