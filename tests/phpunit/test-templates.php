@@ -226,6 +226,11 @@ class Test_Templates extends SiteBuildingTestCase {
 			'the SVG moved out of its group'   => array( $inside . self::SVG, self::SVG . "\n\n<!-- wp:group -->\n" . $inside ),
 			'new block CSS'                    => array( self::HEAD, self::HEAD . "\n\n<!-- wp:paragraph {\"style\":{\"css\":\"color:blue\"}} -->\n<p>More</p>\n<!-- /wp:paragraph -->" ),
 			'block CSS altered'                => array( 'color:red', 'color:blue' ),
+			'a closer with attributes'         => array( '<!-- /wp:group -->', '<!-- /wp:group {"x":1} -->' ),
+			'a script in a closer'             => array( '<!-- /wp:group -->', '<!-- /wp:group {"a":"--><script>alert(1)</script>"} -->' ),
+			'a closer ending like a void one'  => array( '<!-- /wp:group -->', '<!-- /wp:group /-->' ),
+			'an opener ending inside itself'   => array( '<!-- wp:group -->', '<!-- wp:group {"a":"-->"} -->' ),
+			'an opener WordPress does not see' => array( '<!-- wp:group -->', "<!--\x0Bwp:group -->" ),
 		);
 	}
 
@@ -243,6 +248,43 @@ class Test_Templates extends SiteBuildingTestCase {
 		$this->assertCode( 'site_switchboard_unsafe_markup', $this->run_ability( 'update-template', array( 'id' => $id, 'content' => $content ) ) );
 		$this->assertSame( $before, $this->count_rows( 'approvals' ) );
 		$this->assertSame( $this->branded(), $this->stored() );
+	}
+
+	public function test_a_template_wordpress_parses_differently_is_refused(): void {
+		$id      = $this->branded_template();
+		$content = str_replace( 'Old heading', 'New heading', $this->branded() );
+		$parser  = static function () {
+			return get_class(
+				new class() extends \WP_Block_Parser {
+					public function parse( $document ) {
+						// A block only the structure check sees: it serializes to nothing.
+						return array_merge( parent::parse( $document ), array( array_merge( (array) $this->freeform( 'unseen' ), array( 'innerContent' => array() ) ) ) );
+					}
+				}
+			);
+		};
+		add_filter( 'block_parser_class', $parser );
+		$result = $this->run_ability( 'update-template', array( 'id' => $id, 'content' => $content ) );
+		remove_filter( 'block_parser_class', $parser );
+		$this->assertCode( 'site_switchboard_unsafe_markup', $result );
+	}
+
+	public function closers_read_two_ways(): array {
+		return array(
+			'a closer ending like a void one' => array( '<!-- wp:group --><!-- /wp:group /-->' ),
+			'an opener WordPress does not see' => array( "<!--\x0Bwp:group --><!-- /wp:group -->" ),
+			'an opener ending inside itself'  => array( '<!-- wp:group {"a":"-->"} --><!-- /wp:group -->' ),
+		);
+	}
+
+	/**
+	 * @dataProvider closers_read_two_ways
+	 */
+	public function test_a_block_edit_cannot_change_the_structure_of_a_post_unnoticed( string $html ): void {
+		$content = "<!-- wp:paragraph -->\n<p>One</p>\n<!-- /wp:paragraph -->\n\n<!-- wp:paragraph -->\n<p>Two</p>\n<!-- /wp:paragraph -->";
+		$id      = self::factory()->post->create( array( 'post_status' => 'draft', 'post_content' => wp_slash( $content ) ) );
+		$this->assertCode( 'site_switchboard_breaks_blocks', $this->run_ability( 'update-post-blocks', array( 'post_id' => $id, 'path' => array( 0 ), 'block' => array( 'blockName' => null, 'innerHTML' => $html ) ) ) );
+		$this->assertSame( $content, get_post( $id )->post_content );
 	}
 
 	public function test_nothing_can_be_slipped_into_a_script_left_open_across_blocks(): void {

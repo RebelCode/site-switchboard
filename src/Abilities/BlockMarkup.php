@@ -11,6 +11,20 @@ final class BlockMarkup {
 	private const DELIMITER = '/<!--\s+(\/)?wp:([a-z][a-z0-9_-]*(?:\/[a-z][a-z0-9_-]*)?)(\s+(\{.*?\}))?\s+(\/)?-->/s';
 
 	/**
+	 * Whether every WordPress parser reads this delimiter as it looks. A closer
+	 * ending in /--> is a block of its own to them, a comment that ends before
+	 * the delimiter does is no delimiter to the newer ones, and they don't all
+	 * count a vertical tab as space.
+	 */
+	public static function reads_one_way( string $delimiter ): bool {
+		$inside = substr( $delimiter, 4, -3 );
+		return false === strpos( $inside, '-->' )
+			&& false === strpos( $inside, '--!>' )
+			&& false === strpos( $delimiter, "\x0B" )
+			&& ( 1 !== preg_match( '#^<!--\s+/#', $delimiter ) || '/-->' !== substr( $delimiter, -4 ) );
+	}
+
+	/**
 	 * Are the block comments balanced, with attributes that decode as JSON?
 	 */
 	public static function is_valid( string $content ): bool {
@@ -25,7 +39,7 @@ final class BlockMarkup {
 		foreach ( $matches as $m ) {
 			$closing = '/' === $m[1];
 			$self    = isset( $m[5] ) && '/' === $m[5];
-			if ( '' !== ( $m[4] ?? '' ) && null === json_decode( $m[4], true ) ) {
+			if ( ! self::reads_one_way( $m[0] ) || ( '' !== ( $m[4] ?? '' ) && null === json_decode( $m[4], true ) ) ) {
 				return false;
 			}
 			if ( $closing ) {

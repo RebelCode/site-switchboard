@@ -80,6 +80,9 @@ final class TemplateMarkup {
 			}
 			preg_match( '/^<!--\s+(\/)?wp:(\S+)/', $part, $m );
 			$name = $m[2];
+			if ( ! BlockMarkup::reads_one_way( $part ) || ( '/' === $m[1] && 1 !== preg_match( '#^<!--[ \t\f\r\n]+/wp:[a-z0-9_/-]+[ \t\f\r\n]+-->$#', $part ) ) ) {
+				return null;
+			}
 			if ( '/' === $m[1] ) {
 				$node = array_pop( $stack );
 				if ( ! $stack || $node['name'] !== $name ) {
@@ -103,7 +106,59 @@ final class TemplateMarkup {
 				);
 			}
 		}
-		return 1 === count( $stack ) ? $stack[0]['children'] : null;
+		if ( 1 !== count( $stack ) ) {
+			return null;
+		}
+		$tree = $stack[0]['children'];
+		return self::shape( $tree ) === self::parsed_shape( parse_blocks( $content ) ) ? $tree : null;
+	}
+
+	/**
+	 * Block names, nesting and the text between them.
+	 *
+	 * @param array<int,array<string,mixed>> $nodes
+	 * @return array<int,mixed>
+	 */
+	private static function shape( array $nodes ): array {
+		$out = array();
+		foreach ( $nodes as $node ) {
+			if ( null === $node['name'] ) {
+				$out[] = $node['raw'];
+				continue;
+			}
+			$name  = false === strpos( $node['name'], '/' ) ? 'core/' . $node['name'] : $node['name'];
+			$out[] = array( $name, self::shape( $node['children'] ?? array() ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * The same, as WordPress parses it.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks
+	 * @return array<int,mixed>
+	 */
+	private static function parsed_shape( array $blocks ): array {
+		$out = array();
+		foreach ( $blocks as $block ) {
+			if ( null === $block['blockName'] ) {
+				if ( '' !== trim( $block['innerHTML'] ) ) {
+					$out[] = $block['innerHTML'];
+				}
+				continue;
+			}
+			$children = array();
+			$next     = 0;
+			foreach ( $block['innerContent'] as $piece ) {
+				if ( null === $piece ) {
+					$children = array_merge( $children, self::parsed_shape( array( $block['innerBlocks'][ $next++ ] ) ) );
+				} elseif ( '' !== trim( $piece ) ) {
+					$children[] = $piece;
+				}
+			}
+			$out[] = array( $block['blockName'], $children );
+		}
+		return $out;
 	}
 
 	/**
@@ -167,7 +222,7 @@ final class TemplateMarkup {
 					return false;
 				}
 				$was = $old[ $next++ ];
-				if ( $was['open'] !== $node['open'] && ( self::clean( $was['open'] . $was['close'] ) !== $was['open'] . $was['close'] || self::clean( $node['open'] . $node['close'] ) !== $node['open'] . $node['close'] ) ) {
+				if ( ( $was['open'] !== $node['open'] || $was['close'] !== $node['close'] ) && ( self::clean( $was['open'] . $was['close'] ) !== $was['open'] . $was['close'] || self::clean( $node['open'] . $node['close'] ) !== $node['open'] . $node['close'] ) ) {
 					return false;
 				}
 				if ( ! self::keeps( $was['children'], $node['children'] ) ) {

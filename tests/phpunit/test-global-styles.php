@@ -168,6 +168,22 @@ class Test_Global_Styles extends SiteBuildingTestCase {
 		return 'edit_css' === $cap ? array( 'edit_theme_options' ) : $caps;
 	}
 
+	/**
+	 * @dataProvider dotted_and_nested_keys
+	 */
+	public function test_the_card_shows_both_the_dotted_and_the_nested_value( array $styles ): void {
+		if ( ! current_user_can( 'unfiltered_html' ) ) {
+			$this->markTestSkipped( 'No role here may save raw values.' );
+		}
+		$asked = $this->run_ability( 'update-global-styles', array( 'styles' => $styles ) );
+		$this->preview_of( $asked );
+		$code = $this->stored_preview( $asked )['code'];
+		$this->assertStringContainsString( '=== styles["color.text"]', $code );
+		$this->assertStringContainsString( '=== styles.color.text', $code );
+		$this->assertStringContainsString( '<script>alert(1)</script>', $code );
+		$this->assertStringContainsString( '  #000000', $code );
+	}
+
 	public function test_the_card_lists_a_dotted_key_and_a_nested_one_apart(): void {
 		$asked = $this->run_ability( 'update-global-styles', array( 'settings' => array( 'custom' => array( 'a.b' => '1px', 'a' => array( 'b' => '2px' ), "x\n=== fake" => '3px' ) ) ) );
 		$this->preview_of( $asked );
