@@ -126,6 +126,11 @@ final class Endpoint {
 		$action  = (string) $link['action'];
 		$allowed = Mailer::enabled() && Mailer::is_approver( (string) $link['recipient'], $user_id ) && in_array( $action, Mailer::actions_for( $row, $user_id ), true );
 		if ( ! $allowed ) {
+			if ( 0 === $user_id && ! Mailer::shows_change( $row ) ) {
+				$page         = self::page( 403, 'refused', __( 'Review this change in WordPress', 'site-switchboard' ), Mailer::review_note(), $row );
+				$page['link'] = Mailer::screen_url( (int) $row['id'] );
+				return $page;
+			}
 			$page         = $user_id > 0
 				? self::page( 403, 'refused', __( 'Decide this change in WordPress', 'site-switchboard' ), __( 'Requests sent to site users are decided on the Approvals screen.', 'site-switchboard' ), $row )
 				: self::page( 403, 'refused', __( 'Sign in to decide this change', 'site-switchboard' ), __( 'This change has to be approved by a site administrator signed in to WordPress.', 'site-switchboard' ), $row );

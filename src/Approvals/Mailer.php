@@ -29,8 +29,8 @@ defined( 'ABSPATH' ) || exit;
  * their mail is not enough to approve. Other addresses get buttons for
  * low-risk edits, which can be undone; everything else needs a signed-in
  * administrator. Those buttons are bearer tokens: anything that reads that
- * mailbox can use them. A request the email can't show whole gets no
- * buttons at all.
+ * mailbox can use them. A request the email can't show whole, or whose
+ * changed text it leaves out, gets no buttons at all.
  *
  * phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
  */
@@ -150,15 +150,38 @@ final class Mailer {
 	}
 
 	/**
-	 * What a link may do for this request: approve or reject it once when
-	 * Guard::link_decidable() allows it, else nothing.
+	 * What a link may do for this request: approve or reject it once, as far
+	 * as Guard::link_decidable() allows each.
 	 *
 	 * @param array<string,mixed> $row
 	 * @param int                 $user_id The recipient's site user, 0 for an approver outside the site.
 	 * @return array<int,string>
 	 */
 	public static function actions_for( array $row, int $user_id ): array {
-		return Guard::link_decidable( $row, $user_id ) ? array( Links::APPROVE, Links::REJECT ) : array();
+		$decisions = array(
+			Links::APPROVE => Guard::STATUS_APPROVED,
+			Links::REJECT  => Guard::STATUS_REJECTED,
+		);
+		$allowed   = static function ( string $status ) use ( $row, $user_id ): bool {
+			return Guard::link_decidable( $row, $user_id, $status );
+		};
+		return array_keys( array_filter( $decisions, $allowed ) );
+	}
+
+	/**
+	 * Whether the email and the confirm page show the text a request changes.
+	 * Both leave out the preview's code block, where tools put the text before
+	 * and after, and name a revision to restore by its ID only.
+	 *
+	 * @param array<string,mixed> $row
+	 */
+	public static function shows_change( array $row ): bool {
+		$request = Shown::request( $row );
+		if ( is_array( $request['raw_input'] ) && array_key_exists( 'revision_id', $request['raw_input'] ) ) {
+			return false;
+		}
+		$code = (string) ( $request['raw_preview']['code'] ?? '' );
+		return '' === $code || false !== strpos( self::preview_text( $row ), $code );
 	}
 
 	/**
@@ -212,20 +235,22 @@ final class Mailer {
 	/**
 	 * The preview for an email, and whether it is the whole of it. A shortened
 	 * one, or one with part of the request blanked out as a secret or masked
-	 * as contact details, gets no buttons: nobody decides from a part of the
-	 * request.
+	 * as contact details, or one that leaves out the text it changes, gets no
+	 * buttons: nobody decides from a part of the request.
 	 *
 	 * @param array<string,mixed> $row
-	 * @return array{text:string,complete:bool,hidden:bool}
+	 * @return array{text:string,complete:bool,hidden:bool,unshown:bool}
 	 */
 	public static function email_preview( array $row ): array {
-		$text   = self::preview_text( $row );
-		$fits   = mb_strlen( $text ) <= self::EMAIL_PREVIEW_MAX;
-		$hidden = self::partly_hidden( $row );
+		$text    = self::preview_text( $row );
+		$fits    = mb_strlen( $text ) <= self::EMAIL_PREVIEW_MAX;
+		$hidden  = self::partly_hidden( $row );
+		$unshown = ! self::shows_change( $row );
 		return array(
 			'text'     => $fits ? $text : mb_substr( $text, 0, self::EMAIL_PREVIEW_MAX ) . '…',
-			'complete' => $fits && ! $hidden,
+			'complete' => $fits && ! $hidden && ! $unshown,
 			'hidden'   => $hidden,
+			'unshown'  => $unshown,
 		);
 	}
 
@@ -280,8 +305,9 @@ final class Mailer {
 				'preview'  => $preview['text'],
 				'complete' => $preview['complete'],
 				'hidden'   => $preview['hidden'],
+				'unshown'  => $preview['unshown'],
 				'links'    => $links,
-				'screen'   => $recipient['user_id'] > 0 ? self::screen_url( (int) $row['id'] ) : '',
+				'screen'   => $recipient['user_id'] > 0 || $preview['unshown'] ? self::screen_url( (int) $row['id'] ) : '',
 			);
 		}
 
@@ -356,12 +382,19 @@ final class Mailer {
 		return $out;
 	}
 
+	public static function review_note(): string {
+		return __( 'The text this changes is not shown here, so the change has to be reviewed on the Approvals screen.', 'site-switchboard' );
+	}
+
 	/**
 	 * Why an email shows no buttons for a request it can't show whole.
 	 *
 	 * @param array<string,mixed> $item
 	 */
 	private static function partial_note( array $item, bool $outside = false ): string {
+		if ( $item['unshown'] ) {
+			return self::review_note();
+		}
 		if ( $item['hidden'] ) {
 			return $outside ? __( 'Part of this request is blanked out or masked in email, so a site administrator decides it in WordPress.', 'site-switchboard' ) : __( 'Part of this request is blanked out or masked in email, so it is decided in WordPress.', 'site-switchboard' );
 		}
