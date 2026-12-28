@@ -258,7 +258,7 @@ final class ElementorTree {
 			$controls = ElementorSettings::controls( $type );
 			$was      = Support::arr( $old[ $id ]['element']['settings'] ?? null );
 			$now      = Support::arr( $entry['element']['settings'] ?? null );
-			foreach ( ElementorSettings::describe( $type, $controls, ElementorSettings::changed_keys( $was, $now ), ElementorSettings::display( $controls, $was ), ElementorSettings::display( $controls, $now ), true ) as $line ) {
+			foreach ( ElementorSettings::changes( $type, $controls, ElementorSettings::changed_keys( $was, $now ), $was, $now, true ) as $line ) {
 				$lines[] = $name . '. ' . $line;
 			}
 		}
@@ -551,7 +551,7 @@ final class ElementorTree {
 			self::walk(
 				array( $element ),
 				function ( array $moved ): void {
-					foreach ( ElementorSettings::mixed_up_media( ElementorSettings::controls( self::type_of( $moved ) ), Support::arr( $moved['settings'] ?? null ) ) as $file ) {
+					foreach ( ElementorSettings::mixed_up_media( ElementorSettings::controls( self::type_of( $moved ) ), Support::arr( $moved['settings'] ?? null ), $this->masked ) as $file ) {
 						/* translators: 1: element, 2: one of its settings and the file it shows */
 						$note            = sprintf( __( 'In the moved %1$s. %2$s', 'site-switchboard' ), self::name( $moved ), $file );
 						$this->lines[]   = $note;
@@ -586,8 +586,9 @@ final class ElementorTree {
 				} elseif ( ! ElementorSettings::may_place_code( $name ) && ElementorSettings::code_in( $name, Support::arr( $element['settings'] ?? null ) ) ) {
 					$error = ElementorSettings::code_error( self::name( $element ) );
 				} else {
+					$controls = ElementorSettings::controls( $name );
 					$settings = Support::arr( $element['settings'] ?? null );
-					$error    = ElementorSettings::settle_media( $name, ElementorSettings::controls( $name ), array(), $settings );
+					$error    = ElementorSettings::settle_media( $name, $controls, array(), $settings, ElementorSettings::files_in( $controls, $settings ) );
 				}
 			}
 		);
@@ -623,12 +624,13 @@ final class ElementorTree {
 			array( $source ),
 			function ( array $element ): void {
 				$name     = self::type_of( $element );
+				$controls = ElementorSettings::controls( $name );
 				$settings = Support::arr( $element['settings'] ?? null );
 				$keys     = array_keys( ElementorSettings::code_in( $name, $settings ) );
 				if ( $keys ) {
-					$this->detail_new( $element, ElementorSettings::describe( $name, ElementorSettings::controls( $name ), $keys, array(), ElementorSettings::display( ElementorSettings::controls( $name ), $settings ), true ) );
+					$this->detail_new( $element, ElementorSettings::changes( $name, $controls, $keys, array(), $settings, true ) );
 					$this->code   = true;
-					$this->masked = $this->masked || ElementorSettings::hides( $settings, $keys );
+					$this->masked = $this->masked || ElementorSettings::hides( $controls, $settings, $keys );
 				}
 			}
 		);

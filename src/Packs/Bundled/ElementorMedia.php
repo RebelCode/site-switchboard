@@ -87,19 +87,63 @@ final class ElementorMedia {
 	}
 
 	/**
-	 * Adds the address to files that were given by id only.
+	 * The files a value holds in the places Elementor reads them from. An id
+	 * anywhere else, such as next to a link, is not one of them.
 	 *
 	 * @param mixed $value
+	 * @return array<int,array{id:int,url:mixed}>
+	 */
+	public static function files( string $kind, $value ): array {
+		$found = array();
+		$ids   = self::WIDGET === $kind && is_array( $value ) ? self::ids( $value['ids'] ?? null ) : array();
+		foreach ( $ids as $id ) {
+			$found[] = array(
+				'id'  => self::id( $id ),
+				'url' => '',
+			);
+		}
+		self::map(
+			$kind,
+			$value,
+			static function ( array $file ) use ( &$found ): array {
+				$found[] = array(
+					'id'  => self::id( $file['id'] ?? null ),
+					'url' => $file['url'] ?? '',
+				);
+				return $file;
+			}
+		);
+		return $found;
+	}
+
+	/**
+	 * Adds the address to files that were given by id only, and drops a query
+	 * this site doesn't use itself from the address of a file, since nobody
+	 * would expect it there. What the setting already held stays as it is.
+	 *
+	 * @param mixed                              $value
+	 * @param array<int,array{id:int,url:mixed}> $known Files the setting already held.
 	 * @return mixed
 	 */
-	public static function fill( string $kind, $value ) {
+	public static function fill( string $kind, $value, array $known ) {
 		return self::map(
 			$kind,
 			$value,
-			static function ( array $file ): array {
-				$id = self::id( $file['id'] ?? null );
-				if ( $id > 0 && '' === ( $file['url'] ?? '' ) ) {
-					$file['url'] = self::address( $id );
+			static function ( array $file ) use ( $known ): array {
+				$id  = self::id( $file['id'] ?? null );
+				$url = $file['url'] ?? '';
+				if ( $id < 1 || ! is_string( $url ) ) {
+					return $file;
+				}
+				$stored = array(
+					'id'  => $id,
+					'url' => $url,
+				);
+				if ( '' === $url ) {
+					$file['url'] = self::reach( $id, $known );
+				} elseif ( false !== strpos( $url, '?' ) && ! in_array( $stored, $known, true ) && self::is_address_of( $id, $url ) && ! in_array( $url, self::given( $id ), true ) ) {
+					$bare        = explode( '?', $url, 2 )[0];
+					$file['url'] = self::is_address_of( $id, $bare ) ? $bare : self::reach( $id, $known );
 				}
 				return $file;
 			}
@@ -109,35 +153,37 @@ final class ElementorMedia {
 	/**
 	 * Why a value can't be stored, or null.
 	 *
-	 * @param string $name Element or widget type.
-	 * @param mixed  $value
+	 * @param string                             $name  Element or widget type.
+	 * @param mixed                              $value
+	 * @param array<int,array{id:int,url:mixed}> $known Files the setting already held.
 	 */
-	public static function error( string $name, string $key, string $kind, $value ): ?\WP_Error {
+	public static function error( string $name, string $key, string $kind, $value, array $known ): ?\WP_Error {
 		$error = null;
 		$by_id = self::ICONS === $kind || ( self::BY_ID[ $name ] ?? '' ) === $key;
 		$items = $by_id && self::GALLERY === $kind;
 		self::map(
 			$kind,
 			$value,
-			static function ( array $file ) use ( &$error, $key, $by_id, $items ): array {
-				$error = $error ?? self::file_error( $key, $file, $by_id, $items );
+			static function ( array $file ) use ( &$error, $key, $known, $by_id, $items ): array {
+				$error = $error ?? self::file_error( $key, $file, $known, $by_id, $items );
 				return $file;
 			}
 		);
 		if ( null === $error && self::WIDGET === $kind && is_array( $value ) && ! empty( $value['ids'] ) ) {
 			foreach ( self::ids( $value['ids'] ) as $id ) {
-				$error = $error ?? self::file_error( $key, array( 'id' => $id ), true );
+				$error = $error ?? self::file_error( $key, array( 'id' => $id ), $known, true );
 			}
 		}
 		return $error;
 	}
 
 	/**
-	 * @param array<string,mixed> $file
-	 * @param bool                $by_id  Whether an address on its own doesn't show.
-	 * @param bool                $filled Whether the file may not be left empty.
+	 * @param array<string,mixed>                $file
+	 * @param array<int,array{id:int,url:mixed}> $known
+	 * @param bool                               $by_id  Whether an address on its own doesn't show.
+	 * @param bool                               $filled Whether the file may not be left empty.
 	 */
-	private static function file_error( string $key, array $file, bool $by_id, bool $filled = false ): ?\WP_Error {
+	private static function file_error( string $key, array $file, array $known, bool $by_id, bool $filled = false ): ?\WP_Error {
 		$given = $file['id'] ?? null;
 		$url   = $file['url'] ?? '';
 		$id    = self::id( $given );
@@ -149,7 +195,7 @@ final class ElementorMedia {
 			/* translators: %s: setting name */
 			return $filled || ( $by_id && '' !== $url ) ? Support::error( 'bad_media', sprintf( __( 'Elementor shows "%s" from the media library only, so pass the id of a media library item. Nothing was changed.', 'site-switchboard' ), $key ) ) : null;
 		}
-		$address = self::address( $id );
+		$address = self::reach( $id, $known );
 		if ( '' === $address ) {
 			/* translators: 1: setting name, 2: id */
 			return Support::error( 'bad_media', sprintf( __( '"%1$s" points to media library item %2$s, which does not exist. Find the right one with list-media, or leave the id out to use an address on its own. Nothing was changed.', 'site-switchboard' ), $key, is_scalar( $given ) ? '#' . $given : (string) wp_json_encode( $given ) ), 404 );
@@ -251,8 +297,9 @@ final class ElementorMedia {
 	}
 
 	/**
-	 * The addresses behind the ids in a call's settings, so an approval ends
-	 * when one of them comes to mean another file.
+	 * The addresses behind the ids in settings, so an approval ends when one
+	 * of them comes to mean another file. Any key can hold more settings: the
+	 * items of a list go by an _id that may well be "id".
 	 *
 	 * @param mixed $settings
 	 * @return array<int,string>
@@ -267,7 +314,8 @@ final class ElementorMedia {
 						$found[ $id ] = self::address( $id );
 					}
 				}
-			} elseif ( is_array( $value ) ) {
+			}
+			if ( is_array( $value ) ) {
 				$found += self::addresses( $value );
 			}
 		}
@@ -304,6 +352,31 @@ final class ElementorMedia {
 	}
 
 	/**
+	 * The address of an item the current user may put in a setting, or ''. An
+	 * item out of reach has to look like one that doesn't exist.
+	 *
+	 * @param array<int,array{id:int,url:mixed}> $known Files the setting already held.
+	 */
+	private static function reach( int $id, array $known ): string {
+		$address = self::address( $id );
+		return '' !== $address && ( in_array( $id, array_column( $known, 'id' ), true ) || ( current_user_can( 'upload_files' ) && current_user_can( 'read_post', $id ) ) ) ? $address : '';
+	}
+
+	/**
+	 * The addresses this site itself gives for an item and its other sizes.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function given( int $id ): array {
+		$given = array( self::address( $id ) );
+		$meta  = Support::arr( wp_get_attachment_metadata( $id ) );
+		foreach ( array_keys( Support::arr( $meta['sizes'] ?? null ) ) as $size ) {
+			$given[] = (string) wp_get_attachment_image_url( $id, (string) $size );
+		}
+		return $given;
+	}
+
+	/**
 	 * Whether an address leads to this media library item: the file itself or
 	 * one of its other sizes, where this site stores it or where a CDN or
 	 * offload plugin says it is.
@@ -327,11 +400,8 @@ final class ElementorMedia {
 				$known[] = dirname( explode( '?', $root, 2 )[0] ) . '/' . wp_basename( $name );
 			}
 		}
-		foreach ( array_keys( $sizes ) as $size ) {
-			$known[] = (string) wp_get_attachment_image_url( $id, (string) $size );
-		}
 		$given = self::plain( $url );
-		$known = array_map( array( __CLASS__, 'plain' ), array_filter( $known, 'strlen' ) );
+		$known = array_map( array( __CLASS__, 'plain' ), array_filter( array_merge( $known, self::given( $id ) ), 'strlen' ) );
 		if ( in_array( $given, $known, true ) ) {
 			return true;
 		}

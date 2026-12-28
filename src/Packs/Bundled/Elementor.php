@@ -349,9 +349,41 @@ final class Elementor {
 	 */
 	public static function page_state( $input = null ): string {
 		$input   = Support::arr( $input );
-		$version = self::version( (int) ( $input['post_id'] ?? 0 ) );
-		$files   = ElementorMedia::addresses( array_column( Support::arr( $input['operations'] ?? null ), 'settings' ) );
+		$id      = (int) ( $input['post_id'] ?? 0 );
+		$version = self::version( $id );
+		$calls   = Support::arr( $input['operations'] ?? null );
+		$files   = ElementorMedia::addresses( array_column( $calls, 'settings' ) );
+		$named   = array_map( 'strval', array_filter( array_column( $calls, 'id' ), 'is_scalar' ) );
+		ElementorTree::walk(
+			$named ? self::stored( $id ) : array(),
+			static function ( array $element ) use ( &$files, $named ): void {
+				if ( in_array( (string) ( $element['id'] ?? '' ), $named, true ) ) {
+					$files += ElementorMedia::addresses( array( $element ) );
+				}
+			}
+		);
 		return '' === $version || ! $files ? $version : Write::hash( array( $version, $files ) );
+	}
+
+	/**
+	 * What an approval to restore a revision is bound to when the revision
+	 * holds an Elementor design, which comes back with it: the page now, that
+	 * design and the files in it. Empty for other revisions.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	public static function revision_state( array $input ): string {
+		$revision = (int) ( $input['revision_id'] ?? 0 );
+		$elements = self::active() ? self::stored( $revision ) : array();
+		$settings = $elements ? self::page_settings( $revision ) : array();
+		return $elements ? Write::hash( array( self::version( (int) ( $input['post_id'] ?? 0 ) ), $elements, $settings, ElementorMedia::addresses( array( $elements, $settings ) ) ) ) : '';
+	}
+
+	/**
+	 * @return array<int,mixed>
+	 */
+	private static function stored( int $id ): array {
+		return Support::arr( json_decode( (string) get_post_meta( $id, Document::ELEMENTOR_DATA_META_KEY, true ), true ) );
 	}
 
 	/**

@@ -1190,6 +1190,193 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 	}
 
 
+	/**
+	 * Asks for a change, approves it, points a library item to another file
+	 * and repeats the call: it has to ask again and change nothing.
+	 *
+	 * @param callable():mixed $call
+	 */
+	private function assert_asks_again_for_another_file( callable $call, int $file, int $id, string $case ): void {
+		$held = $call();
+		$this->approve( $held );
+		update_post_meta( $file, '_wp_attached_file', '2026/12/swapped-' . $file . '.jpg' );
+		$state = $this->state( $id );
+		$again = $call();
+		$this->assertRefused( 'approval_required', $again, $id, $state );
+		$this->assertNotSame( $held->get_error_data()['approval_id'], $again->get_error_data()['approval_id'], $case );
+		$this->approve( $again );
+		$this->assertOk( $call() );
+	}
+
+	public function test_an_approval_holds_on_to_a_file_in_an_item_with_any_id(): void {
+		$this->require_approval();
+		Context::set( new Context( 'elementor-items', 'app-password', $this->admin_id, 'cred' ) );
+		foreach ( array( 'id', 'ids', 'attachment_id', 'aaa' ) as $item ) {
+			$file = $this->upload( 'icon.svg', 'image/svg+xml' );
+			$id   = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'list001', 'icon-list', array( 'icon_list' => array( array( '_id' => $item, 'text' => 'One' ) ) ) ) ) ) ), array( 'post_status' => 'publish' ) );
+			$edit = array( array( 'op' => 'update', 'id' => 'list001', 'settings' => array( 'icon_list' => array( $item => array( 'selected_icon' => array( 'value' => array( 'id' => $file ), 'library' => 'svg' ) ) ) ) ) );
+			$call = function () use ( $id, $edit ) {
+				return $this->change( $id, $edit );
+			};
+			$this->assert_asks_again_for_another_file( $call, $file, $id, $item );
+			$this->assertSame( $file, $this->find( $id, 'list001' )['settings']['icon_list'][0]['selected_icon']['value']['id'] );
+		}
+	}
+
+	public function test_an_approval_to_move_or_copy_holds_on_to_the_files_inside(): void {
+		$this->require_approval();
+		Context::set( new Context( 'elementor-copies', 'app-password', $this->admin_id, 'cred' ) );
+		foreach ( array( 'move', 'duplicate' ) as $op ) {
+			$file  = $this->upload( 'inside.jpg' );
+			$image = self::widget( 'imag001', 'image', array( 'image' => array( 'id' => $file, 'url' => '' ) ) );
+			$id    = $this->build( array( self::box( 'box0001', 'container', array( $image ) ), self::box( 'box0002', 'container', array( self::widget( 'head001', 'heading', array( 'title' => 'Hi' ) ) ) ) ), array( 'post_status' => 'publish' ) );
+			$call  = function () use ( $id, $op ) {
+				return $this->change( $id, array( array( 'op' => $op, 'id' => 'box0001', 'position' => 1 ) ) );
+			};
+			$this->assert_asks_again_for_another_file( $call, $file, $id, $op );
+		}
+	}
+
+	public function test_an_approval_to_restore_a_revision_holds_on_to_the_files_in_its_design(): void {
+		$this->require_approval();
+		Context::set( new Context( 'elementor-revision', 'app-password', $this->admin_id, 'cred' ) );
+		$file = $this->upload( 'before.jpg' );
+		$now  = $this->upload( 'now.jpg' );
+		$page = static function ( int $image ): array {
+			return array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => array( 'id' => $image, 'url' => wp_get_attachment_url( $image ) ) ) ) ) ) );
+		};
+		$id       = $this->build( $page( $file ), array( 'post_status' => 'publish' ) );
+		$revision = (int) _wp_put_post_revision( $id );
+		Plugin::$instance->db->copy_elementor_meta( $id, $revision );
+		update_post_meta( $id, '_elementor_data', wp_slash( wp_json_encode( $page( $now ) ) ) );
+		$call = function () use ( $id, $revision ) {
+			return $this->run_ability(
+				'restore-revision',
+				array(
+					'post_id'     => $id,
+					'revision_id' => $revision,
+				)
+			);
+		};
+		$this->assert_asks_again_for_another_file( $call, $file, $id, 'revision' );
+		$this->assertSame( $file, $this->find( $id, 'imag001' )['settings']['image']['id'] );
+	}
+
+	/**
+	 * @return array{0:mixed,1:string,2:mixed} The error, without the id in it.
+	 */
+	private function refusal( int $page, array $operations, int $file ): array {
+		$result = Elementor::plan_page( array( 'post_id' => $page, 'operations' => $operations ) );
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_bad_media', $result->get_error_code() );
+		$this->assertStringContainsString( '#' . $file . ', which does not exist', $result->get_error_message() );
+		return array( $result->get_error_code(), str_replace( '#' . $file, '#N', $result->get_error_message() ), $result->get_error_data() );
+	}
+
+	public function test_a_file_the_agent_may_not_see_looks_like_one_that_does_not_exist(): void {
+		$hidden = $this->upload( 'board-minutes.jpg' );
+		$url    = wp_get_attachment_url( $hidden );
+		$shown  = $this->upload( 'shown.jpg' );
+		$id     = $this->gallery_of_everything();
+		$state  = $this->state( $id );
+		$rules  = array(
+			'user_has_cap' => static function ( array $caps ): array {
+				return array_merge( $caps, array( 'upload_files' => false ) );
+			},
+			'map_meta_cap' => static function ( array $caps, string $cap, int $user, array $args ) use ( $hidden ): array {
+				return 'read_post' === $cap && (int) ( $args[0] ?? 0 ) === $hidden ? array( 'do_not_allow' ) : $caps;
+			},
+		);
+		$gallery = static function ( int $file ): array {
+			return array( array( 'op' => 'update', 'id' => 'wpim001', 'settings' => array( 'wp' => array( 'ids' => array( $file ) ) ) ) );
+		};
+		foreach ( $rules as $hook => $rule ) {
+			add_filter( $hook, $rule, 99, 4 );
+			foreach ( self::places() as $name => $place ) {
+				foreach ( array( array(), array( 'url' => $url ), array( 'url' => wp_get_attachment_url( $shown ) ) ) as $more ) {
+					$missing = $this->refusal( $id, $this->set_file( $place, array( 'id' => 99999999 ) + $more ), 99999999 );
+					$answer  = $this->refusal( $id, $this->set_file( $place, array( 'id' => $hidden ) + $more ), $hidden );
+					$this->assertSame( $missing, $answer, $hook . ', ' . $name );
+					$this->assertStringNotContainsString( 'board-minutes', (string) wp_json_encode( $answer ) );
+				}
+			}
+			$this->assertSame( $this->refusal( $id, $gallery( 99999999 ), 99999999 ), $this->refusal( $id, $gallery( $hidden ), $hidden ), $hook . ', list of ids' );
+			remove_filter( $hook, $rule, 99 );
+		}
+		add_filter( 'map_meta_cap', $rules['map_meta_cap'], 99, 4 );
+		$this->assertRefused( 'bad_media', $this->change( $id, $this->set_file( self::places()['widget'], array( 'id' => $hidden ) ) ), $id, $state );
+		$link = array( array( 'op' => 'update', 'id' => 'list001', 'settings' => array( 'icon_list' => array( 'bbb' => array( 'link' => array( 'url' => 'https://example.com/', 'id' => $hidden ) ) ) ) ) );
+		$this->assertOk( $this->change( $id, $link ) );
+		$this->refusal( $id, $this->set_file( self::places()['icon in a list item'], array( 'id' => $hidden ) ), $hidden );
+
+		$image = array( 'id' => $hidden, 'url' => $url );
+		$icon  = array( 'value' => $image, 'library' => 'svg' );
+		$held  = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => $image ) ), self::widget( 'list001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'aaa', 'selected_icon' => $icon ) ) ) ) ) ) ) );
+		$this->assertOk( $this->change( $held, array( array( 'op' => 'update', 'id' => 'imag001', 'settings' => array( 'image' => array( 'id' => $hidden, 'alt' => 'Us' ) ) ) ) ) );
+		$this->assertOk( $this->change( $held, array( array( 'op' => 'update', 'id' => 'list001', 'settings' => array( 'icon_list' => array( array( 'text' => 'New', 'selected_icon' => $icon ) ) ) ) ) ) );
+		$this->assertOk( $this->change( $held, array( array( 'op' => 'duplicate', 'id' => 'box0001' ) ) ) );
+		$this->refusal( $held, array( array( 'op' => 'update', 'id' => 'imag001', 'settings' => array( '_background_image' => array( 'id' => $hidden ) ) ) ), $hidden );
+		remove_filter( 'map_meta_cap', $rules['map_meta_cap'], 99 );
+	}
+
+	public function test_a_query_this_site_does_not_use_is_not_stored(): void {
+		$file = $this->upload( 'boat.jpg' );
+		$url  = wp_get_attachment_url( $file );
+		$id   = $this->gallery_of_everything();
+		foreach ( self::places() as $name => $place ) {
+			$edit = $this->set_file( $place, array( 'id' => $file, 'url' => $url . '?next=//elsewhere.example.net' ) );
+			list( $lines ) = $this->preview( $id, $edit );
+			$this->assertLine( $url . '"', $lines );
+			$this->assertStringNotContainsString( '?', implode( "\n", $lines ), $name );
+			$this->assertOk( $this->change( $id, $edit ) );
+			$this->assertStringNotContainsString( 'elsewhere', (string) wp_json_encode( $this->tree( $id ) ), $name );
+		}
+
+		$signed = static function ( $address ) {
+			return $address . '?v=7';
+		};
+		$place  = self::places()['widget'];
+		add_filter( 'wp_get_attachment_url', $signed );
+		$this->assertOk( $this->change( $id, $this->set_file( $place, array( 'id' => $file, 'url' => $url . '?v=7' ) ) ) );
+		$this->assertSame( $url . '?v=7', $this->find( $id, 'imag001' )['settings']['image']['url'] );
+		remove_filter( 'wp_get_attachment_url', $signed );
+		$this->assertOk( $this->change( $id, $this->set_file( $place, array( 'alt' => 'A boat' ) ) ) );
+		$this->assertSame( $url . '?v=7', $this->find( $id, 'imag001' )['settings']['image']['url'], 'what the page had stays' );
+	}
+
+	public function test_code_next_to_a_file_is_found_in_what_is_stored(): void {
+		$file  = $this->upload( 'real.jpg' );
+		$image = array( 'id' => $file, 'url' => 'javascript:alert(1)' );
+		$icon  = array( 'value' => $image, 'library' => 'svg' );
+		$id    = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => $image ) ), self::widget( 'list001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'aaa', 'text' => 'One', 'selected_icon' => $icon ) ) ) ) ) ) ) );
+		$new   = array( 'id' => $this->upload( 'new.jpg' ) );
+		list( $lines ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'imag001', 'settings' => array( 'image' => $new ) ) ) );
+		$this->assertLine( 'Choose Image (contains code', $lines );
+		list( $lines ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'list001', 'settings' => array( 'icon_list' => array( 'aaa' => array( 'selected_icon' => array( 'value' => $new, 'library' => 'svg' ) ) ) ) ) ) );
+		$this->assertLine( 'Icon (contains code', $lines );
+	}
+
+	public function test_contact_details_next_to_a_moved_file_are_masked(): void {
+		$file  = $this->upload( 'real.jpg' );
+		$image = array( 'id' => $file, 'url' => 'https://example.com/a.jpg?for=someone@example.com' );
+		$id    = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => $image ) ), self::widget( 'head001', 'heading', array( 'title' => 'Hi' ) ) ) ) ) );
+		$move  = array( array( 'op' => 'move', 'id' => 'imag001', 'position' => 1 ) );
+		list( $lines, $facts ) = $this->preview( $id, $move );
+		$this->assertLine( wp_get_attachment_url( $file ), $lines );
+		$this->assertStringNotContainsString( 'someone@example.com', implode( "\n", $lines ) );
+		$this->assertArrayHasKey( 'Partly hidden', $facts );
+		$this->assertStringNotContainsString( 'someone@example.com', (string) wp_json_encode( $this->assertOk( $this->change( $id, $move ) ) ) );
+	}
+
+	public function test_the_card_says_so_when_only_the_words_about_a_file_are_masked(): void {
+		$long  = $this->upload( 'the-whole-team-at-the-autumn-gathering-by-the-lake.jpg' );
+		$short = $this->upload( 'short.jpg' );
+		$id    = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => array( 'id' => $long, 'url' => wp_get_attachment_url( $short ) ) ) ) ) ) ) );
+		list( $lines, $facts ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'imag001', 'settings' => array( 'image' => array( 'id' => $short ) ) ) ) );
+		$this->assertLine( '[redacted]', $lines );
+		$this->assertArrayHasKey( 'Partly hidden', $facts );
+	}
+
 	public function test_a_wordpress_gallery_names_its_files(): void {
 		$one   = $this->upload( 'one.jpg' );
 		$two   = $this->upload( 'two.jpg' );

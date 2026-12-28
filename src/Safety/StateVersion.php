@@ -8,6 +8,7 @@ use RebelCode\SiteSwitchboard\Abilities\Catalog;
 use RebelCode\SiteSwitchboard\Abilities\Posts;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\Write;
+use RebelCode\SiteSwitchboard\Packs\Bundled\Elementor;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 
 defined( 'ABSPATH' ) || exit;
@@ -60,6 +61,9 @@ final class StateVersion {
 				$input  = array_fill_keys( array_map( 'strval', $fields ), true );
 			}
 			return null === $post ? '' : 'post:' . $post->ID . ':' . Write::post_version( $post->ID, $input );
+		}
+		if ( 'restore-revision' === $short ) {
+			return Elementor::revision_state( $input );
 		}
 		return Packs::state_version( $ability, $input );
 	}
