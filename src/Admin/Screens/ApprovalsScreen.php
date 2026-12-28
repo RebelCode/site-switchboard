@@ -22,6 +22,14 @@ final class ApprovalsScreen {
 
 	private const PER_PAGE = 20;
 
+	/** Past this many bytes, with LINE_COST added per line for the table rows a diff draws, a card shows only the start of each text. */
+	private const CARD_MAX  = 400000;
+	private const LINE_COST = 100;
+
+	/** What a card that is too large shows: characters of a text, and entries of a list. */
+	private const START = 1000;
+	private const FIRST = 10;
+
 	public static function pending_count(): int {
 		global $wpdb;
 		$table = Schema::table( 'approvals' );
@@ -75,6 +83,7 @@ final class ApprovalsScreen {
 		}
 		$ttl       = (int) Settings::get( 'approval_ttl' );
 		$highlight = isset( $_GET['site_switchboard_highlight'] ) ? absint( wp_unslash( $_GET['site_switchboard_highlight'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only marks a card.
+		$whole     = isset( $_GET['site_switchboard_whole'] ) ? absint( wp_unslash( $_GET['site_switchboard_whole'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks how much of a card is shown.
 		echo '<div class="site-switchboard-cards">';
 		foreach ( $rows['items'] as $row ) {
 			$shown    = Shown::request( $row );
@@ -82,6 +91,9 @@ final class ApprovalsScreen {
 			$input    = $revealed ? $shown['raw_input'] : $shown['input'];
 			$preview  = $revealed ? $shown['raw_preview'] : $shown['preview'];
 			$sections = null === $preview ? null : self::sections( $preview, $shown['raw_preview'] );
+			$stored   = $row['input'] . $row['preview'];
+			$large    = strlen( $stored ) + self::LINE_COST * substr_count( $stored, '\n' ) > self::CARD_MAX;
+			$cut      = $large && ! $revealed && (int) $row['id'] !== $whole;
 			echo '<div class="site-switchboard-card' . ( (int) $row['id'] === $highlight ? ' is-highlighted' : '' ) . ( SiteGuide::UPDATE === $row['ability'] || $sections ? ' is-wide' : '' ) . '" id="site-switchboard-approval-' . (int) $row['id'] . '">';
 			echo '<div class="site-switchboard-card-head"><strong>' . wp_kses_post( Screens::tool_html( (string) $row['ability'] ) ) . '</strong>';
 			echo '<span class="site-switchboard-muted">' . esc_html( Screens::age( (string) $row['created_at'] ) ) . '</span></div>';
@@ -97,8 +109,11 @@ final class ApprovalsScreen {
 				echo ' <span class="site-switchboard-badge site-switchboard-badge-' . esc_attr( Tier::LOW === $row['tier'] ? 'write' : 'destructive' ) . '">' . esc_html( $tier ) . '</span>';
 			}
 			echo '</p>';
+			if ( $large ) {
+				self::large_notice( (int) $row['id'], strlen( $stored ), $cut );
+			}
 			if ( null !== $preview ) {
-				self::preview( $preview, is_array( $input ) ? $input : array(), $sections );
+				self::preview( $preview, is_array( $input ) ? $input : array(), $sections, $large, $cut );
 			} else {
 				echo '<p class="site-switchboard-summary">' . esc_html( Screens::summarize( $input ) ) . '</p>';
 			}
@@ -113,14 +128,16 @@ final class ApprovalsScreen {
 				echo ' &middot; ' . esc_html( sprintf( __( 'Expires in %s', 'site-switchboard' ), human_time_diff( time(), time() + max( 60, $left ) ) ) );
 			}
 			echo '</p>';
-			if ( ! $shown['hidden'] ) {
+			if ( $cut ) {
+				$label = $shown['hidden'] ? __( 'Start of the input, partly hidden', 'site-switchboard' ) : __( 'Start of the input', 'site-switchboard' );
+			} elseif ( ! $shown['hidden'] ) {
 				$label = __( 'Full input', 'site-switchboard' );
 			} elseif ( $revealed ) {
 				$label = __( 'Full input, hidden values shown', 'site-switchboard' );
 			} else {
 				$label = __( 'Input, partly hidden', 'site-switchboard' );
 			}
-			echo '<details class="site-switchboard-raw"' . ( $revealed ? ' open' : '' ) . '><summary>' . esc_html( $label ) . '</summary><pre>' . esc_html( Diff::pretty( $input ) ) . '</pre></details>';
+			echo '<details class="site-switchboard-raw"' . ( $revealed ? ' open' : '' ) . '><summary>' . esc_html( $label ) . '</summary><pre>' . esc_html( self::start( Diff::pretty( $input ), $cut ) ) . '</pre></details>';
 			if ( $shown['hidden'] ) {
 				self::hidden_warning( (int) $row['id'], $shown['hidden'], $revealed );
 			}
@@ -167,6 +184,42 @@ final class ApprovalsScreen {
 		echo '</div>';
 	}
 
+	private static function large_notice( int $approval_id, int $bytes, bool $cut ): void {
+		/* translators: %s: size such as "3 MB" */
+		$text = sprintf( __( 'This change is too large to compare here: the request holds %s.', 'site-switchboard' ), size_format( $bytes ) );
+		echo '<div class="site-switchboard-hidden" role="alert"><p><strong>' . esc_html( $text ) . '</strong> ';
+		if ( $cut ) {
+			$url = Screens::url(
+				'approvals',
+				array(
+					'site_switchboard_whole'     => $approval_id,
+					'site_switchboard_highlight' => $approval_id,
+				)
+			);
+			echo esc_html__( 'You see only the start of each text.', 'site-switchboard' ) . '</p><p><a href="' . esc_url( $url . '#site-switchboard-approval-' . $approval_id ) . '">' . esc_html__( 'Show the full text', 'site-switchboard' ) . '</a>';
+		} else {
+			echo esc_html__( 'The full text is below.', 'site-switchboard' );
+		}
+		echo '</p></div>';
+	}
+
+	private static function start( string $text, bool $cut ): string {
+		return $cut && mb_strlen( $text ) > self::START
+			/* translators: 1: the start of a text, 2: size of the whole text, such as "3 MB" */
+			? sprintf( __( '%1$s… [cut here, %2$s in all]', 'site-switchboard' ), mb_substr( $text, 0, self::START ), size_format( strlen( $text ) ) )
+			: $text;
+	}
+
+	/**
+	 * How many entries a card leaves out of a list that is cut.
+	 */
+	private static function more( int $count ): void {
+		if ( $count > self::FIRST ) {
+			/* translators: %d: how many entries are not shown */
+			echo '<p class="site-switchboard-muted">' . esc_html( sprintf( __( 'and %d more', 'site-switchboard' ), $count - self::FIRST ) ) . '</p>';
+		}
+	}
+
 	/**
 	 * The parts of a change to show as line diffs, or null when the code has
 	 * to be shown as it is.
@@ -192,16 +245,19 @@ final class ApprovalsScreen {
 	 * @param array{kind:string,title:string,facts:array<int,array{label:string,value:string}>,lists:array<int,array{label:string,items:array<int,string>}>,code:string} $preview
 	 * @param array<string,mixed> $input
 	 * @param array<int,array{name:string,before:?string,after:?string,hidden:bool}>|null $sections
+	 * @param bool $large Too large for line diffs.
+	 * @param bool $cut   Only the start of each text is shown.
 	 */
-	private static function preview( array $preview, array $input, ?array $sections ): void {
+	private static function preview( array $preview, array $input, ?array $sections, bool $large, bool $cut ): void {
 		echo '<div class="site-switchboard-preview' . ( '' !== $preview['kind'] ? ' is-' . esc_attr( $preview['kind'] ) : '' ) . '">';
-		echo '<p class="site-switchboard-preview-title"><strong>' . esc_html__( 'What it will do:', 'site-switchboard' ) . '</strong> ' . esc_html( $preview['title'] ) . '</p>';
+		echo '<p class="site-switchboard-preview-title"><strong>' . esc_html__( 'What it will do:', 'site-switchboard' ) . '</strong> ' . esc_html( self::start( $preview['title'], $cut ) ) . '</p>';
 		if ( $preview['facts'] ) {
 			echo '<dl class="site-switchboard-preview-facts">';
-			foreach ( $preview['facts'] as $fact ) {
-				echo '<dt>' . esc_html( $fact['label'] ) . '</dt><dd>' . esc_html( $fact['value'] ) . '</dd>';
+			foreach ( $cut ? array_slice( $preview['facts'], 0, self::FIRST ) : $preview['facts'] as $fact ) {
+				echo '<dt>' . esc_html( self::start( $fact['label'], $cut ) ) . '</dt><dd>' . esc_html( self::start( $fact['value'], $cut ) ) . '</dd>';
 			}
 			echo '</dl>';
+			self::more( $cut ? count( $preview['facts'] ) : 0 );
 		}
 		// The list of changed styles is the short form of the sections below it.
 		foreach ( $sections && 'global_styles' === $preview['kind'] ? array() : $preview['lists'] as $list ) {
@@ -211,13 +267,24 @@ final class ApprovalsScreen {
 				continue;
 			}
 			echo '<ul class="site-switchboard-preview-list">';
-			foreach ( $list['items'] as $item ) {
-				echo '<li>' . esc_html( $item ) . '</li>';
+			foreach ( $cut ? array_slice( $list['items'], 0, self::FIRST ) : $list['items'] as $item ) {
+				echo '<li>' . esc_html( self::start( $item, $cut ) ) . '</li>';
 			}
 			echo '</ul>';
+			self::more( $cut ? count( $list['items'] ) : 0 );
 		}
-		$texts = SiteGuide::preview_texts( $preview );
-		if ( null !== $texts ) {
+		$texts = $large ? null : SiteGuide::preview_texts( $preview );
+		if ( $large && $sections ) {
+			foreach ( $cut ? array_slice( $sections, 0, self::FIRST ) : $sections as $section ) {
+				echo '<p class="site-switchboard-preview-list-label"><strong>' . esc_html( self::start( Diff::part_label( $section['name'] ), $cut ) ) . '</strong></p>';
+				$sides = array();
+				foreach ( array( $section['before'], $section['after'] ) as $side ) {
+					$sides[] = null === $side ? __( '(not set)', 'site-switchboard' ) : Diff::visible( self::start( $side, $cut ) );
+				}
+				self::both_texts( $sides[0], $sides[1] );
+			}
+			self::more( $cut ? count( $sections ) : 0 );
+		} elseif ( null !== $texts ) {
 			$append = 'append' === ( $input['mode'] ?? '' );
 			self::text_change( $texts[0], $texts[1], $append );
 		} elseif ( $sections ) {
@@ -233,7 +300,7 @@ final class ApprovalsScreen {
 			}
 			echo '</div>';
 		} elseif ( '' !== $preview['code'] ) {
-			echo '<pre class="site-switchboard-preview-code">' . esc_html( $preview['code'] ) . '</pre>';
+			echo '<pre class="site-switchboard-preview-code">' . esc_html( self::start( $preview['code'], $cut ) ) . '</pre>';
 		}
 		echo '</div>';
 	}
@@ -253,11 +320,15 @@ final class ApprovalsScreen {
 
 	private static function whole_texts( string $before, string $after ): void {
 		echo '<details class="site-switchboard-texts"><summary>' . esc_html__( 'Complete text before and after', 'site-switchboard' ) . '</summary>';
+		self::both_texts( $before, $after );
+		echo '</details>';
+	}
+
+	private static function both_texts( string $before, string $after ): void {
 		foreach ( array( array( __( 'Before', 'site-switchboard' ), $before ), array( __( 'After', 'site-switchboard' ), $after ) ) as $text ) {
 			echo '<p class="site-switchboard-preview-list-label">' . esc_html( $text[0] ) . '</p>';
 			echo '<pre class="site-switchboard-preview-code">' . esc_html( '' === $text[1] ? __( '(empty)', 'site-switchboard' ) : $text[1] ) . '</pre>';
 		}
-		echo '</details>';
 	}
 
 	/**
