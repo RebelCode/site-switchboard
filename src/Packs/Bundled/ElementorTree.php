@@ -25,7 +25,7 @@ final class ElementorTree {
 	/** @var array<string,int> Element id => how often it occurs. */
 	private array $ids = array();
 
-	/** @var array<string,array<string,mixed>> The elements as they were, without their children. */
+	/** @var array<string,true> Ids that were on the page before any operation. */
 	private array $original = array();
 
 	/** @var array<string,array<int,string>> Element id => settings an operation changed. */
@@ -60,7 +60,7 @@ final class ElementorTree {
 			function ( array $element ): void {
 				$id                    = (string) ( $element['id'] ?? '' );
 				$this->ids[ $id ]      = ( $this->ids[ $id ] ?? 0 ) + 1;
-				$this->original[ $id ] = isset( $element['elements'] ) ? array_replace( $element, array( 'elements' => array() ) ) : $element;
+				$this->original[ $id ] = true;
 			}
 		);
 	}
@@ -237,9 +237,9 @@ final class ElementorTree {
 	 * @param array<int,mixed> $after
 	 * @return array<int,string>
 	 */
-	public static function compare( array $before, array $after, bool &$code = false, bool &$masked = false ): array {
-		$old   = self::by_id( $before );
-		$new   = self::by_id( $after );
+	public static function compare( array $before, array $after, bool &$masked = false ): array {
+		$old   = self::entries( $before );
+		$new   = self::entries( $after );
 		$lines = array();
 		foreach ( array_diff_key( $old, $new ) as $entry ) {
 			/* translators: %s: element */
@@ -257,7 +257,15 @@ final class ElementorTree {
 			$type = self::type_of( $entry['element'] );
 			$was  = Support::arr( $old[ $id ]['element']['settings'] ?? null );
 			$now  = Support::arr( $entry['element']['settings'] ?? null );
-			foreach ( ElementorSettings::compare( $type, ElementorSettings::controls( $type ), $was, $now, $code, $masked ) as $line ) {
+			foreach ( ElementorSettings::compare( $type, ElementorSettings::controls( $type ), $was, $now, $masked ) as $line ) {
+				$lines[] = $name . '. ' . $line;
+			}
+			$was = ElementorParts::of( $old[ $id ]['element'] ?? array() );
+			$now = ElementorParts::of( $entry['element'] );
+			if ( ! isset( $old[ $id ] ) ) {
+				unset( $now['version'], $now['isInner'] );
+			}
+			foreach ( ElementorParts::compare( $was, $now, $masked ) as $line ) {
 				$lines[] = $name . '. ' . $line;
 			}
 		}
@@ -276,21 +284,42 @@ final class ElementorTree {
 	}
 
 	/**
-	 * @param array<int,mixed> $elements
+	 * Every element by its id and type. Imports and copies can repeat an id,
+	 * so those that share one are numbered in page order.
+	 *
+	 * @param array<int,mixed>                                                $elements
+	 * @param array<string,array{element:array<string,mixed>,parent:string}> $out
 	 * @return array<string,array{element:array<string,mixed>,parent:string}>
 	 */
-	private static function by_id( array $elements ): array {
-		$out = array();
-		self::walk(
-			$elements,
-			static function ( array $element, ?array $parent ) use ( &$out ): void {
-				$out[ (string) ( $element['id'] ?? '' ) ] = array(
-					'element' => $element,
-					'parent'  => (string) ( $parent['id'] ?? '' ),
-				);
+	private static function entries( array $elements, string $inside = '', array &$out = array() ): array {
+		foreach ( $elements as $element ) {
+			if ( ! is_array( $element ) ) {
+				continue;
 			}
-		);
+			$name   = (string) ( $element['id'] ?? '' ) . ':' . self::type_of( $element ) . '#';
+			$number = 1;
+			while ( isset( $out[ $name . $number ] ) ) {
+				++$number;
+			}
+			$out[ $name . $number ] = array(
+				'element' => $element,
+				'parent'  => $inside,
+			);
+			self::entries( Support::arr( $element['elements'] ?? null ), $name . $number, $out );
+		}
 		return $out;
+	}
+
+	/**
+	 * Each piece of code in an element, by setting or other part.
+	 *
+	 * @param array<string,mixed> $element
+	 * @return array<string,array<int,string>>
+	 */
+	public static function code_in( array $element ): array {
+		$found = ElementorSettings::code_in( self::type_of( $element ), Support::arr( $element['settings'] ?? null ) );
+		$parts = ElementorParts::code_in( ElementorParts::of( $element ) );
+		return $parts ? $found + array( 'parts' => $parts ) : $found;
 	}
 
 	/**
@@ -369,8 +398,11 @@ final class ElementorTree {
 		if ( self::shape( $before ) !== self::shape( $after ) ) {
 			return true;
 		}
-		$old = self::by_id( $before );
-		foreach ( self::by_id( $after ) as $id => $entry ) {
+		$old = self::entries( $before );
+		foreach ( self::entries( $after ) as $id => $entry ) {
+			if ( ElementorParts::of( $old[ $id ]['element'] ?? array() ) != ElementorParts::of( $entry['element'] ) ) { // phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- the order of the parts does not matter.
+				return true;
+			}
 			$keys = ElementorSettings::changed_keys( Support::arr( $old[ $id ]['element']['settings'] ?? null ), Support::arr( $entry['element']['settings'] ?? null ) );
 			if ( self::styles( self::type_of( $entry['element'] ), $keys ) ) {
 				return true;
@@ -385,7 +417,8 @@ final class ElementorTree {
 
 	/**
 	 * What Elementor stored, with every setting no operation touched put back
-	 * exactly as it was. Elementor cleans the whole page on each save, so for
+	 * exactly as it was. Both have the same shape, so elements are paired by
+	 * place: an id can occur twice. Elementor cleans the whole page on each save, so for
 	 * a user without unfiltered_html it would also strip what an
 	 * administrator placed elsewhere on the page.
 	 *
@@ -393,14 +426,25 @@ final class ElementorTree {
 	 * @return array<int,mixed>
 	 */
 	public function keep_untouched( array $stored ): array {
+		return $this->keep( $stored, $this->elements );
+	}
+
+	/**
+	 * @param array<int,mixed> $stored
+	 * @param array<int,mixed> $planned
+	 * @return array<int,mixed>
+	 */
+	private function keep( array $stored, array $planned ): array {
+		$stored  = array_values( $stored );
+		$planned = array_values( $planned );
 		foreach ( $stored as $index => $element ) {
 			if ( ! is_array( $element ) ) {
 				continue;
 			}
-			$children = $this->keep_untouched( Support::arr( $element['elements'] ?? null ) );
+			$original = Support::arr( $planned[ $index ] ?? null );
+			$children = $this->keep( Support::arr( $element['elements'] ?? null ), Support::arr( $original['elements'] ?? null ) );
 			$id       = (string) ( $element['id'] ?? '' );
 			if ( isset( $this->original[ $id ] ) ) {
-				$original             = $this->original[ $id ];
 				$original['settings'] = ElementorSettings::keep( Support::arr( $element['settings'] ?? null ), Support::arr( $original['settings'] ?? null ), $this->changed[ $id ] ?? array() );
 				if ( isset( $element['isInner'] ) && ( $original['isInner'] ?? false ) !== $element['isInner'] ) {
 					$original['isInner'] = $element['isInner'];
@@ -612,7 +656,7 @@ final class ElementorTree {
 				}
 				if ( ElementorSettings::is_typed( $type ) ) {
 					$error = ElementorSettings::typed_error( $name );
-				} elseif ( ! ElementorSettings::may_place_code( $name ) && ElementorSettings::code_in( $name, Support::arr( $element['settings'] ?? null ) ) ) {
+				} elseif ( ! ElementorSettings::may_place_code( $name ) && self::code_in( $element ) ) {
 					$error = ElementorSettings::code_error( self::name( $element ) );
 				} else {
 					$controls = ElementorSettings::controls( $name );

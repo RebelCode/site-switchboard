@@ -1560,6 +1560,219 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertSame( $state, $this->state( $this->kit ) );
 	}
 
+	private function typed( string $css, string $color = 'red', array $more = array() ): array {
+		$variant = array(
+			'meta'       => array( 'breakpoint' => 'desktop', 'state' => null ),
+			'props'      => array( 'color' => array( '$$type' => 'color', 'value' => $color ) ),
+			'custom_css' => '' === $css ? null : array( 'raw' => base64_encode( $css ) ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+		);
+		$element = self::widget( 'typed01', 'e-heading', array( 'title' => array( '$$type' => 'escaped-html', 'value' => 'Typed' ) ) );
+		return array( self::box( 'box0001', 'container', array( array_merge( $element, array( 'styles' => array( 'e-typed01-1' => array( 'id' => 'e-typed01-1', 'label' => 'local', 'type' => 'class', 'variants' => array( $variant ) ) ) ), $more ) ) ) );
+	}
+
+	private function twins( string $first, string $second, string $kind = 'html' ): array {
+		$field = 'html' === $kind ? 'html' : 'title';
+		return array( self::box( 'box0001', 'container', array( self::widget( 'twin001', $kind, array( $field => $first ) ), self::widget( 'twin001', $kind, array( $field => $second ) ), self::widget( 'other01', 'heading', array( 'title' => 'Other' ) ) ) ) );
+	}
+
+	/** A published page that shows one design, with a revision of another. */
+	private function page_and_revision( array $now, array $then, array $args = array() ): array {
+		$id       = $this->build( $then, $args + array( 'post_status' => 'publish' ) );
+		$revision = $this->revision( $id );
+		$this->design( $id, $now );
+		return array( $id, $revision );
+	}
+
+	private function limit_to_content(): void {
+		add_filter(
+			'elementor/editor/user/restrictions',
+			static function (): array {
+				return array( 'editor' => array( 'design' ) );
+			}
+		);
+		RoleCeiling::activate( $this->admin_id, 'editor' );
+	}
+
+	private function without_code_rights( callable $call ) {
+		add_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ), 10, 2 );
+		$result = $call();
+		remove_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ) );
+		return $result;
+	}
+
+	public function test_elements_that_share_an_id_are_each_on_the_card_of_a_restore(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-twins', 'app-password', $this->admin_id, 'cred' ) );
+		list( $id, $revision )   = $this->page_and_revision( $this->twins( '<b>One</b>', '<b>Two</b>' ), $this->twins( self::SCRIPT, '<b>Two</b>' ) );
+		list( , $lines, $facts ) = $this->card( $this->put_back( $id, $revision ) );
+		$this->assertLine( 'window.tracker', $lines );
+		$this->assertStringContainsString( 'puts code on the page', $facts['Contains code'] );
+
+		list( $id, $revision )   = $this->page_and_revision( $this->twins( self::SCRIPT, '<b>Two</b>' ), $this->twins( self::SCRIPT, self::SCRIPT ) );
+		list( , $lines, $facts ) = $this->card( $this->put_back( $id, $revision ) );
+		$this->assertStringContainsString( 'puts code on the page', $facts['Contains code'], 'a second copy of the same script is new' );
+		$this->assertRefused( 'code_not_allowed', $this->without_code_rights( fn() => $this->put_back( $id, $revision ) ), $id, $this->state( $id ) );
+
+		list( $id, $revision )   = $this->page_and_revision( $this->twins( self::SCRIPT, '<b>Two</b>' ), $this->twins( '<b>Two</b>', self::SCRIPT ) );
+		list( , $lines, $facts ) = $this->card( $this->put_back( $id, $revision ) );
+		$this->assertStringContainsString( 'already has', $facts['Contains code'], 'the same script in the other one of the two' );
+		$this->assertLine( 'window.tracker', $lines );
+
+		list( $id, $revision ) = $this->page_and_revision( $this->twins( 'One', 'Two', 'heading' ), $this->twins( 'One', 'Two', 'heading' ) );
+		$design                = json_decode( get_post_meta( $revision, '_elementor_data', true ), true );
+		$design[0]['elements'][0]['settings']['title_color'] = '#FF0000';
+		update_metadata( 'post', $revision, '_elementor_data', wp_slash( wp_json_encode( $design ) ) );
+		$state = $this->state( $id );
+		$this->limit_to_content();
+		$result = $this->put_back( $id, $revision );
+		RoleCeiling::deactivate();
+		$this->assertRefused( 'design_locked', $result, $id, $state );
+	}
+
+	public function test_an_edit_next_to_elements_that_share_an_id_leaves_each_as_it_was(): void {
+		$id   = $this->build( $this->twins( 'One', 'Two', 'heading' ) );
+		$edit = array( array( 'op' => 'update', 'id' => 'other01', 'settings' => array( 'title' => 'Changed' ) ), array( 'op' => 'move', 'id' => 'other01', 'position' => 0 ) );
+		$done = $this->assertOk( $this->change( $id, $edit ) );
+		$this->assertSame( array( 'Changed', 'One', 'Two' ), array_column( array_column( json_decode( get_post_meta( $id, '_elementor_data', true ), true )[0]['elements'], 'settings' ), 'title' ) );
+
+		$twins = json_decode( get_post_meta( $id, '_elementor_data', true ), true );
+		$twins[0]['elements'][1]['settings']['title'] = 'First of two';
+		$row  = Journal::get_change( $done['change_id'] );
+		$said = Elementor::history( json_decode( $row['after'], true ), array( 'meta' => array( '_elementor_data' => array( wp_json_encode( $twins ) ) ) ) );
+		$this->assertLine( '"One" to "First of two"', $said['lines'] );
+	}
+
+	public function test_a_restore_shows_and_checks_what_newer_elements_keep_outside_their_settings(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-typed', 'app-password', $this->admin_id, 'cred' ) );
+		$css                     = 'color:red;background:url(https://example.com/x.png)';
+		list( $id, $revision )   = $this->page_and_revision( $this->typed( '', 'blue' ), $this->typed( $css ) );
+		list( , $lines, $facts ) = $this->card( $this->put_back( $id, $revision ) );
+		$this->assertLine( 'Custom CSS (contains code)', $lines );
+		$this->assertLine( $css, $lines );
+		$this->assertLine( 'Color: "blue" to "red"', $lines );
+		$this->assertStringContainsString( 'puts code on the page', $facts['Contains code'] );
+		$state = $this->state( $id );
+		$this->assertRefused( 'code_not_allowed', $this->without_code_rights( fn() => $this->put_back( $id, $revision ) ), $id, $state );
+
+		$done = $this->assertOk( $this->restore_with_approval( $id, $revision ) );
+		$said = Diff::render( Journal::get_change( $done['change_id'] ) );
+		$this->assertStringContainsString( 'Custom CSS', $said );
+		$this->assertStringContainsString( '&quot;blue&quot; to &quot;red&quot;', $said );
+		$plain = $this->revision( $id );
+		update_metadata( 'post', $plain, '_elementor_data', wp_slash( wp_json_encode( $this->typed( '' ) ) ) );
+		$removed = $this->assertOk( $this->restore_with_approval( $id, $plain ) );
+		$this->assertFalse( $this->without_code_rights( fn() => Journal::undo_change( $removed['change_id'] ) ) );
+		$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, Journal::last_error() );
+		$this->assertTrue( Journal::undo_change( $removed['change_id'] ), (string) Journal::last_error() );
+
+		$others = array(
+			'styles'          => array( $this->typed( '', 'green' ), 'Color: "red" to "green"' ),
+			'breaks out'      => array( $this->typed( '', 'red}body{color:red' ), '(contains code)' ),
+			'interactions'    => array( $this->typed( '', 'red', array( 'interactions' => array( 'version' => 1, 'items' => array( array( 'id' => 'fade' ) ) ) ) ), 'Interactions: set to' ),
+			'editor_settings' => array( $this->typed( '', 'red', array( 'editor_settings' => array( 'title' => 'Hero' ) ) ), 'Name in the editor: set to "Hero"' ),
+			'version'         => array( $this->typed( '', 'red', array( 'version' => '0.1' ) ), 'Element version: set to "0.1"' ),
+			'isInner'         => array( $this->typed( '', 'red', array( 'isInner' => true ) ), 'Inner element: set to "yes"' ),
+			'something new'   => array( $this->typed( '', 'red', array( 'hideFrom' => 'phones' ) ), 'HideFrom: set to "phones"' ),
+		);
+		foreach ( $others as $what => list( $then, $line ) ) {
+			list( $id, $revision ) = $this->page_and_revision( $this->typed( '' ), $then );
+			list( , $lines )       = $this->card( $this->put_back( $id, $revision ) );
+			$this->assertLine( $line, $lines );
+			$state = $this->state( $id );
+			$this->limit_to_content();
+			$result = $this->put_back( $id, $revision );
+			RoleCeiling::deactivate();
+			remove_all_filters( 'elementor/editor/user/restrictions' );
+			$this->assertRefused( 'design_locked', $result, $id, $state );
+			Guard::end_call();
+		}
+	}
+
+	public function test_an_element_of_another_type_with_the_same_id_is_a_new_one(): void {
+		$then = $this->heading( 'Then' );
+		$then[0]['elements'][0]['widgetType'] = 'html';
+		$then[0]['elements'][0]['settings']   = array();
+		$said = Elementor::history( array( 'meta' => array( '_elementor_data' => array( wp_json_encode( $this->heading( 'Now' ) ) ) ) ), array( 'meta' => array( '_elementor_data' => array( wp_json_encode( $then ) ) ) ) );
+		$this->assertSame( array( 'Removed Heading "Now"', 'Added HTML' ), $said['lines'] );
+	}
+
+	public function test_a_restore_covers_every_field_elementor_copies(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-fields', 'app-password', $this->admin_id, 'cred' ) );
+		$make = function (): array {
+			$id = $this->build( $this->heading( 'Footer' ), array( 'post_type' => 'elementor_library', 'post_status' => 'publish' ) );
+			update_post_meta( $id, '_elementor_template_type', 'section' );
+			update_post_meta( $id, '_elementor_conditions', array( 'include/general', 'exclude/singular/page/12' ) );
+			update_post_meta( $id, '_elementor_popup_display_settings', array( 'triggers' => array( 'page_load' => 'yes' ) ) );
+			update_post_meta( $id, '_elementor_controls_usage', array( 'heading' => array( 'count' => 7 ) ) );
+			$revision = $this->revision( $id );
+			update_post_meta( $id, '_elementor_conditions', array( 'include/singular/page/7' ) );
+			update_post_meta( $id, '_elementor_popup_display_settings', array( 'triggers' => array( 'page_load' => '' ) ) );
+			update_post_meta( $id, '_elementor_controls_usage', array( 'heading' => array( 'count' => 1 ) ) );
+			return array( $id, $revision );
+		};
+		$edits = array(
+			array( 0, '_elementor_conditions', array( 'include/archive' ) ),
+			array( 1, '_elementor_conditions', array( 'include/archive' ) ),
+			array( 0, '_elementor_popup_display_settings', array() ),
+			array( 1, '_elementor_something_new', 'x' ),
+		);
+		foreach ( $edits as list( $side, $key, $value ) ) {
+			$pair = $make();
+			$held = $this->put_back( ...$pair );
+			$this->approve( $held );
+			update_metadata( 'post', $pair[ $side ], $key, $value );
+			$again = $this->put_back( ...$pair );
+			$this->assertWPError( $again, $key );
+			$this->assertNotSame( $held->get_error_data()['approval_id'], $again->get_error_data()['approval_id'], $key );
+		}
+
+		list( $id, $revision ) = $make();
+		$held                  = $this->put_back( $id, $revision );
+		list( , $lines )       = $this->card( $held );
+		$this->assertLine( 'Where it shows: "on page 7" to "on the whole site, not on page 12"', $lines );
+		$this->assertLine( 'Popup display settings', $lines );
+		$this->assertLine( 'count of the settings in use', $lines );
+		$this->assertStringNotContainsString( '_elementor', implode( "\n", $lines ) );
+
+		$this->approve( $held );
+		update_post_meta( $id, '_elementor_click_tracking', 41 );
+		update_post_meta( $id, '_elementor_css', array( 'time' => 1 ) );
+		$done = $this->assertOk( $this->put_back( $id, $revision ) );
+		$said = Diff::render( Journal::get_change( $done['change_id'] ) );
+		$this->assertStringContainsString( 'Where it shows', $said );
+		$this->assertStringNotContainsString( 'count of the settings', $said );
+		$this->assertTrue( Journal::undo_change( $done['change_id'] ), (string) Journal::last_error() );
+		$this->assertSame( array( 'include/singular/page/7' ), get_post_meta( $id, '_elementor_conditions', true ) );
+
+		$state = $this->state( $id );
+		$this->limit_to_content();
+		$result = $this->put_back( $id, $revision );
+		RoleCeiling::deactivate();
+		$this->assertRefused( 'design_locked', $result, $id, $state );
+	}
+
+	public function test_custom_css_in_a_field_of_the_site_style_counts_as_code(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-classes', 'app-password', $this->admin_id, 'cred' ) );
+		$css     = 'outline:3px solid red';
+		$classes = static function ( ?array $custom ): string {
+			return (string) wp_json_encode( array( 'items' => array( 'g-1' => array( 'variants' => array( array( 'custom_css' => $custom ) ) ) ) ) );
+		};
+		update_post_meta( $this->kit, '_elementor_global_classes', wp_slash( $classes( array( 'raw' => base64_encode( $css ) ) ) ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode
+		$revision = $this->revision( $this->kit );
+		update_post_meta( $this->kit, '_elementor_global_classes', wp_slash( $classes( null ) ) );
+		$this->assertRefused( 'code_not_allowed', $this->without_code_rights( fn() => $this->put_back( $this->kit, $revision ) ), $this->kit, $this->state( $this->kit ) );
+		list( , $lines, $facts ) = $this->card( $this->put_back( $this->kit, $revision ) );
+		$this->assertLine( 'Global classes (contains code)', $lines );
+		$this->assertLine( $css, $lines );
+		$this->assertStringContainsString( 'puts code', $facts['Contains code'] );
+	}
+
 	/**
 	 * @return array{0:mixed,1:string,2:mixed} The error, without the id in it.
 	 */

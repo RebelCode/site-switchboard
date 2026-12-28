@@ -716,6 +716,13 @@ final class ElementorSettings {
 	}
 
 	/**
+	 * @param mixed $value
+	 */
+	public static function is_unsafe( $value, string $key, bool $style ): bool {
+		return null !== self::unsafe( $value, $key, $style, false );
+	}
+
+	/**
 	 * Why a value can't be stored, or null. Script addresses are never
 	 * accepted; markup and styles that can run or restyle the page need
 	 * unfiltered_html, which a connection's role limit holds back.
@@ -1047,13 +1054,11 @@ final class ElementorSettings {
 	 * @param array<string,array<string,mixed>> $controls
 	 * @param array<string,mixed>               $was
 	 * @param array<string,mixed>               $now
-	 * @param bool                              $code   Set when a new value can place code.
 	 * @param bool                              $masked Set when a line hides part of a value.
 	 * @return array<int,string>
 	 */
-	public static function compare( string $name, array $controls, array $was, array $now, bool &$code, bool &$masked ): array {
+	public static function compare( string $name, array $controls, array $was, array $now, bool &$masked ): array {
 		$keys   = self::changed_keys( $was, $now );
-		$code   = $code || array_intersect_key( self::code_in( $name, $now ), array_flip( $keys ) );
 		$masked = $masked || self::hides( $controls, $was, $keys ) || self::hides( $controls, $now, $keys );
 		return self::changes( $name, $controls, $keys, $was, $now, true );
 	}

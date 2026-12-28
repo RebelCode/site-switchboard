@@ -47,6 +47,12 @@ final class Elementor {
 	);
 
 	private const CACHES         = array( '_elementor_css', '_elementor_element_cache', '_elementor_page_assets', '_elementor_markdown_cache' );
+	/** Fields with their own line on a card. */
+	private const NAMED          = array( '_elementor_edit_mode', '_elementor_data', '_elementor_page_settings' );
+	/** Written by Elementor on each save, and no part of the design. */
+	private const RECORDS        = array( '_elementor_version', '_elementor_pro_version', '_elementor_controls_usage' );
+	/** Counts visitors' clicks on a floating button. */
+	private const CLICKS         = '_elementor_click_tracking';
 	private const MAX_OPERATIONS = 50;
 	private const LONG_TEXT      = 1500;
 	private const NAMED_TEXT     = 20000;
@@ -367,7 +373,9 @@ final class Elementor {
 
 	/**
 	 * Elementor's part of what an approval to restore a revision is bound to:
-	 * the design, page settings and files of the page and of the revision.
+	 * every field a restore copies and the files in them, on the page and on
+	 * the revision. What Elementor derives from them when a page is viewed
+	 * is in no snapshot, and a visitor's click must not cancel an approval.
 	 * Empty when Elementor is in use on neither.
 	 */
 	public static function revision_state( int $id, int $revision ): string {
@@ -377,9 +385,9 @@ final class Elementor {
 		$held  = array();
 		$files = array();
 		foreach ( array( $id, $revision ) as $side ) {
-			foreach ( array( Document::BUILT_WITH_ELEMENTOR_META_KEY, Document::TYPE_META_KEY, Document::ELEMENTOR_DATA_META_KEY, PageSettings::META_KEY, '_wp_page_template', '_thumbnail_id' ) as $key ) {
-				$held[] = get_post_meta( $side, $key, true );
-			}
+			$fields = self::copied( Journal::snapshot_post( $side ) ?? array() );
+			unset( $fields[ self::CLICKS ] );
+			$held[] = $fields;
 			$files += ElementorMedia::addresses( array( self::stored( $side ), self::page_settings( $side ), array( 'id' => (string) get_post_meta( $side, '_thumbnail_id', true ) ) ) );
 		}
 		return Write::hash( array( $held, $files ) );
@@ -401,12 +409,39 @@ final class Elementor {
 		$then           = $now;
 		$then['fields'] = array_intersect_key( $kept['fields'], array_flip( array( 'post_title', 'post_content', 'post_excerpt' ) ) ) + $now['fields'];
 		unset( $then['meta'][ Document::BUILT_WITH_ELEMENTOR_META_KEY ] );
-		foreach ( self::is_built( $kept ) ? $kept['meta'] : array() as $key => $values ) {
-			if ( 0 === strpos( (string) $key, '_elementor' ) || in_array( $key, array( '_wp_page_template', '_thumbnail_id' ), true ) ) {
-				$then['meta'][ $key ] = $values;
-			}
-		}
+		$then['meta'] = ( self::is_built( $kept ) ? self::copied( $kept ) : array() ) + $then['meta'];
 		return array( $now, $then );
+	}
+
+	/**
+	 * The fields Elementor copies between a page and its revisions.
+	 *
+	 * @param array<string,mixed> $snapshot
+	 * @return array<string,mixed>
+	 */
+	private static function copied( array $snapshot ): array {
+		return array_filter(
+			Support::arr( $snapshot['meta'] ?? null ),
+			static function ( $key ): bool {
+				return 0 === strpos( (string) $key, '_elementor' ) || in_array( $key, array( '_wp_page_template', '_thumbnail_id' ), true );
+			},
+			ARRAY_FILTER_USE_KEY
+		);
+	}
+
+	/**
+	 * Elementor's fields apart from the design and page settings, such as
+	 * where a template shows.
+	 *
+	 * @param array<string,mixed> $snapshot
+	 * @return array<string,mixed>
+	 */
+	private static function other_fields( array $snapshot ): array {
+		$fields = array();
+		foreach ( array_diff_key( self::copied( $snapshot ), array_flip( array_merge( self::NAMED, array( '_wp_page_template', '_thumbnail_id' ) ) ) ) as $key => $values ) {
+			$fields[ $key ] = is_array( $values ) ? ( $values[0] ?? null ) : $values;
+		}
+		return $fields;
 	}
 
 	/**
@@ -442,7 +477,9 @@ final class Elementor {
 		}
 		if ( self::content_only() ) {
 			$seen = array_map( array( __CLASS__, 'seen' ), $sides );
-			if ( self::is_built( $sides[0] ) !== self::is_built( $sides[1] ) || Write::exact( $seen[0]['settings'] ) !== Write::exact( $seen[1]['settings'] ) || ElementorTree::redesigns( $seen[0]['elements'], $seen[1]['elements'] ) ) {
+			$records = array_flip( array_merge( self::RECORDS, array( self::CLICKS ) ) );
+			$fields  = array( array_diff_key( self::other_fields( $sides[0] ), $records ), array_diff_key( self::other_fields( $sides[1] ), $records ) );
+			if ( self::is_built( $sides[0] ) !== self::is_built( $sides[1] ) || Write::exact( array( $seen[0]['settings'], $fields[0] ) ) !== Write::exact( array( $seen[1]['settings'], $fields[1] ) ) || ElementorTree::redesigns( $seen[0]['elements'], $seen[1]['elements'] ) ) {
 				return ElementorTree::design_error();
 			}
 		}
@@ -514,7 +551,36 @@ final class Elementor {
 		}
 		$now  = Journal::snapshot_post( $id ) ?? array();
 		$then = array( 'meta' => Support::arr( $before['meta'] ?? null ) + Support::arr( $now['meta'] ?? null ) );
-		return (bool) array_diff( self::code_out_of_reach( $then ), self::is_built( $then ) && ! self::is_built( $now ) ? array() : self::code_out_of_reach( $now ) );
+		return self::adds( self::code_out_of_reach( $then ), self::is_built( $then ) && ! self::is_built( $now ) ? array() : self::code_out_of_reach( $now ) );
+	}
+
+	/**
+	 * Whether one list of code holds more than another, a second copy of the
+	 * same code included.
+	 *
+	 * @param array<int,string> $code
+	 * @param array<int,string> $known
+	 */
+	private static function adds( array $code, array $known ): bool {
+		$known = array_count_values( $known );
+		foreach ( array_count_values( $code ) as $piece => $times ) {
+			if ( $times > ( $known[ $piece ] ?? 0 ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * All the code visitors get from a page: in its design, and in its own
+	 * text.
+	 *
+	 * @param array<string,mixed> $snapshot
+	 * @return array<int,string>
+	 */
+	private static function code_on_page( array $snapshot ): array {
+		$text = ElementorSettings::code_in( '', array_intersect_key( Support::arr( $snapshot['fields'] ?? null ), array_flip( array( 'post_title', 'post_content', 'post_excerpt' ) ) ) );
+		return array_merge( self::is_built( $snapshot ) ? self::code_out_of_reach( $snapshot, true ) : array(), ...array_values( $text ) );
 	}
 
 	/**
@@ -525,13 +591,17 @@ final class Elementor {
 	 */
 	private static function code_out_of_reach( array $snapshot, bool $all = false ): array {
 		$parts  = self::parts( $snapshot );
-		$groups = ! $all && ElementorSettings::may_place_code() ? array() : ElementorSettings::code_in( '', $parts['settings'] );
+		$groups = array();
+		if ( $all || ! ElementorSettings::may_place_code() ) {
+			$groups   = ElementorSettings::code_in( '', $parts['settings'] );
+			$groups[] = ElementorParts::code_in( self::other_fields( $snapshot ) );
+		}
 		ElementorTree::walk(
 			$parts['elements'],
 			static function ( array $element ) use ( &$groups, $all ): void {
 				$name = ElementorTree::type_of( $element );
 				if ( $all || ! ElementorSettings::may_place_code( $name ) ) {
-					$groups = array_merge( array_values( $groups ), array_values( ElementorSettings::code_in( $name, Support::arr( $element['settings'] ?? null ) ) ) );
+					$groups = array_merge( array_values( $groups ), array_values( ElementorTree::code_in( $element ) ) );
 				}
 			}
 		);
@@ -1154,13 +1224,12 @@ final class Elementor {
 		$controls = array( 'template' => array( 'label' => __( 'Page layout', 'site-switchboard' ) ) ) + ( $document instanceof Document ? (array) $document->get_controls() : array() );
 		$lists    = array_flip( array_merge( ...array_values( ElementorKit::LISTS ) ) );
 		$seen     = array_map( array( __CLASS__, 'seen' ), $sides );
-		$code     = false;
 		$masked   = false;
 		$lines    = array_merge(
-			self::page_lines( $sides[0], $sides[1], $code, $masked ),
-			ElementorTree::compare( $seen[0]['elements'], $seen[1]['elements'], $code, $masked ),
+			self::page_lines( $sides[0], $sides[1], $masked ),
+			ElementorTree::compare( $seen[0]['elements'], $seen[1]['elements'], $masked ),
 			ElementorKit::compare( ElementorSettings::mask( $seen[0]['settings'] ), ElementorSettings::mask( $seen[1]['settings'] ) ),
-			ElementorSettings::compare( '', $controls, array_diff_key( $seen[0]['settings'], $lists ), array_diff_key( $seen[1]['settings'], $lists ), $code, $masked )
+			ElementorSettings::compare( '', $controls, array_diff_key( $seen[0]['settings'], $lists ), array_diff_key( $seen[1]['settings'], $lists ), $masked )
 		);
 
 		/* translators: 1: revision id, 2: date and time */
@@ -1168,9 +1237,10 @@ final class Elementor {
 		if ( $is_kit ) {
 			$facts[] = ElementorKit::reach();
 		}
-		if ( $code ) {
+		$code = array_map( array( __CLASS__, 'code_on_page' ), $sides );
+		if ( self::adds( $code[1], $code[0] ) ) {
 			$facts[] = self::code_fact();
-		} elseif ( self::is_built( $sides[1] ) && self::code_out_of_reach( $sides[1], true ) ) {
+		} elseif ( $code[1] ) {
 			$facts[] = array( __( 'Contains code', 'site-switchboard' ), __( 'The revision holds the same code the page already has.', 'site-switchboard' ) );
 		}
 		if ( $masked ) {
@@ -1188,7 +1258,7 @@ final class Elementor {
 	 * @param array<string,mixed> $after
 	 * @return array<int,string>
 	 */
-	private static function page_lines( array $before, array $after, bool &$code, bool &$masked ): array {
+	private static function page_lines( array $before, array $after, bool &$masked ): array {
 		$was_on   = self::is_built( $before );
 		$is_on    = self::is_built( $after );
 		$lines    = array();
@@ -1212,7 +1282,60 @@ final class Elementor {
 		if ( $was_on === $is_on && ! ( $is_on && ElementorSettings::code_in( '', array_diff_assoc( array_intersect_key( $sides[1], array( 'post_content' => true ) ), $sides[0] ) ) ) ) {
 			unset( $sides[0]['post_content'], $sides[1]['post_content'] );
 		}
-		return array_merge( $lines, ElementorSettings::compare( '', $controls, $sides[0], $sides[1], $code, $masked ) );
+		return array_merge( $lines, ElementorSettings::compare( '', $controls, $sides[0], $sides[1], $masked ), self::field_lines( self::other_fields( $before ), self::other_fields( $after ), $masked ) );
+	}
+
+	/**
+	 * What differs in Elementor's other fields, in words.
+	 *
+	 * @param array<string,mixed> $was
+	 * @param array<string,mixed> $now
+	 * @return array<int,string>
+	 */
+	private static function field_lines( array $was, array $now, bool &$masked ): array {
+		$labels   = array(
+			'_elementor_conditions'             => __( 'Where it shows', 'site-switchboard' ),
+			'_elementor_template_type'          => __( 'Kind of template', 'site-switchboard' ),
+			'_elementor_floating_elements_type' => __( 'Kind of floating element', 'site-switchboard' ),
+			'_elementor_version'                => __( 'Elementor version it was saved with', 'site-switchboard' ),
+			'_elementor_pro_version'            => __( 'Elementor Pro version it was saved with', 'site-switchboard' ),
+			self::CLICKS                        => __( 'Number of clicks counted', 'site-switchboard' ),
+		);
+		$controls = array();
+		$sides    = array( array(), array() );
+		foreach ( array( $was, $now ) as $side => $fields ) {
+			foreach ( $fields as $key => $value ) {
+				$name                       = str_replace( '_elementor_', '', (string) $key );
+				$controls[ $name ]['label'] = $labels[ $key ] ?? '';
+				$sides[ $side ][ $name ]    = '_elementor_conditions' === $key ? self::places( $value ) : ElementorParts::readable( $value );
+			}
+		}
+		$count = Write::exact( $sides[0]['controls_usage'] ?? '' ) !== Write::exact( $sides[1]['controls_usage'] ?? '' );
+		unset( $sides[0]['controls_usage'], $sides[1]['controls_usage'] );
+		$lines = ElementorParts::lines( $controls, $sides[0], $sides[1], $masked );
+		return $count ? array_merge( $lines, array( __( 'Elementor\'s own count of the settings in use', 'site-switchboard' ) ) ) : $lines;
+	}
+
+	/**
+	 * A template's display conditions, such as "include/singular/page/12".
+	 *
+	 * @param mixed $conditions
+	 */
+	private static function places( $conditions ): string {
+		$out = array();
+		foreach ( Support::arr( $conditions ) as $condition ) {
+			$parts = array_values( array_filter( is_array( $condition ) ? array_map( 'strval', array_filter( $condition, 'is_scalar' ) ) : explode( '/', (string) $condition ), 'strlen' ) );
+			$rule  = (string) array_shift( $parts );
+			if ( 'general' === ( $parts[0] ?? '' ) ) {
+				$place = __( 'the whole site', 'site-switchboard' );
+			} else {
+				$parts = 'singular' === ( $parts[0] ?? '' ) && isset( $parts[1] ) ? array_slice( $parts, 1 ) : $parts;
+				$place = str_replace( '_', ' ', implode( ' ', $parts ) );
+			}
+			/* translators: %s: part of the site */
+			$out[] = sprintf( 'exclude' === $rule ? __( 'not on %s', 'site-switchboard' ) : __( 'on %s', 'site-switchboard' ), $place );
+		}
+		return implode( ', ', $out );
 	}
 
 	/**
@@ -1265,10 +1388,14 @@ final class Elementor {
 		if ( ! self::active() ) {
 			$lines = array( __( 'Turn Elementor on to see what changed.', 'site-switchboard' ) );
 		} else {
-			$code   = false;
-			$masked = false;
-			$lines  = array_merge(
-				self::page_lines( $before, $after, $code, $masked ),
+			$masked  = false;
+			$records = array_flip( self::RECORDS );
+			foreach ( array( &$before, &$after ) as &$side ) {
+				$side['meta'] = array_diff_key( Support::arr( $side['meta'] ?? null ), $records );
+			}
+			unset( $side );
+			$lines = array_merge(
+				self::page_lines( $before, $after, $masked ),
 				ElementorTree::compare( $sides[0]['elements'], $sides[1]['elements'] ),
 				ElementorKit::compare( $sides[0]['settings'], $sides[1]['settings'] )
 			);
