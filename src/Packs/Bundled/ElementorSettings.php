@@ -1042,6 +1042,23 @@ final class ElementorSettings {
 	}
 
 	/**
+	 * What differs between two sets of settings, in words and in full.
+	 *
+	 * @param array<string,array<string,mixed>> $controls
+	 * @param array<string,mixed>               $was
+	 * @param array<string,mixed>               $now
+	 * @param bool                              $code   Set when a new value can place code.
+	 * @param bool                              $masked Set when a line hides part of a value.
+	 * @return array<int,string>
+	 */
+	public static function compare( string $name, array $controls, array $was, array $now, bool &$code, bool &$masked ): array {
+		$keys   = self::changed_keys( $was, $now );
+		$code   = $code || array_intersect_key( self::code_in( $name, $now ), array_flip( $keys ) );
+		$masked = $masked || self::hides( $controls, $was, $keys ) || self::hides( $controls, $now, $keys );
+		return self::changes( $name, $controls, $keys, $was, $now, true );
+	}
+
+	/**
 	 * @param array<string,array<string,mixed>> $controls
 	 */
 	public static function label( array $controls, string $key ): string {

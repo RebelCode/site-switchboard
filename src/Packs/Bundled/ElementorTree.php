@@ -237,7 +237,7 @@ final class ElementorTree {
 	 * @param array<int,mixed> $after
 	 * @return array<int,string>
 	 */
-	public static function compare( array $before, array $after ): array {
+	public static function compare( array $before, array $after, bool &$code = false, bool &$masked = false ): array {
 		$old   = self::by_id( $before );
 		$new   = self::by_id( $after );
 		$lines = array();
@@ -254,11 +254,10 @@ final class ElementorTree {
 				/* translators: %s: element */
 				$lines[] = sprintf( __( 'Moved %s', 'site-switchboard' ), $name );
 			}
-			$type     = self::type_of( $entry['element'] );
-			$controls = ElementorSettings::controls( $type );
-			$was      = Support::arr( $old[ $id ]['element']['settings'] ?? null );
-			$now      = Support::arr( $entry['element']['settings'] ?? null );
-			foreach ( ElementorSettings::changes( $type, $controls, ElementorSettings::changed_keys( $was, $now ), $was, $now, true ) as $line ) {
+			$type = self::type_of( $entry['element'] );
+			$was  = Support::arr( $old[ $id ]['element']['settings'] ?? null );
+			$now  = Support::arr( $entry['element']['settings'] ?? null );
+			foreach ( ElementorSettings::compare( $type, ElementorSettings::controls( $type ), $was, $now, $code, $masked ) as $line ) {
 				$lines[] = $name . '. ' . $line;
 			}
 		}
@@ -340,14 +339,44 @@ final class ElementorTree {
 			}
 		}
 		foreach ( $content_only ? $this->changed : array() as $id => $keys ) {
-			$controls = ElementorSettings::controls( self::type_of( (array) $this->get( (string) $id ) ) );
-			foreach ( $keys as $key ) {
-				if ( 'content' !== ( $controls[ $key ]['tab'] ?? '' ) ) {
-					return self::design_error();
-				}
+			if ( self::styles( self::type_of( (array) $this->get( (string) $id ) ), $keys ) ) {
+				return self::design_error();
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * @param array<int,string> $keys
+	 */
+	private static function styles( string $type, array $keys ): bool {
+		$controls = ElementorSettings::controls( $type );
+		foreach ( $keys as $key ) {
+			if ( 'content' !== ( $controls[ $key ]['tab'] ?? '' ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether two designs differ in more than their content.
+	 *
+	 * @param array<int,mixed> $before
+	 * @param array<int,mixed> $after
+	 */
+	public static function redesigns( array $before, array $after ): bool {
+		if ( self::shape( $before ) !== self::shape( $after ) ) {
+			return true;
+		}
+		$old = self::by_id( $before );
+		foreach ( self::by_id( $after ) as $id => $entry ) {
+			$keys = ElementorSettings::changed_keys( Support::arr( $old[ $id ]['element']['settings'] ?? null ), Support::arr( $entry['element']['settings'] ?? null ) );
+			if ( self::styles( self::type_of( $entry['element'] ), $keys ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public static function design_error(): \WP_Error {

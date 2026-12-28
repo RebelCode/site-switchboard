@@ -1262,6 +1262,304 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertSame( $file, $this->find( $id, 'imag001' )['settings']['image']['id'] );
 	}
 
+	private function heading( string $title, array $settings = array() ): array {
+		return array( self::box( 'box0001', 'container', array( self::widget( 'head001', 'heading', array( 'title' => $title ) + $settings ) ) ) );
+	}
+
+	/** A revision of the page as it is now, the way Elementor saves one. */
+	private function revision( int $id ): int {
+		$revision = (int) _wp_put_post_revision( $id );
+		if ( get_post_meta( $id, '_elementor_edit_mode', true ) ) {
+			Plugin::$instance->db->copy_elementor_meta( $id, $revision );
+		}
+		return $revision;
+	}
+
+	private function design( int $id, array $elements ): void {
+		update_post_meta( $id, '_elementor_data', wp_slash( wp_json_encode( $elements ) ) );
+	}
+
+	private function put_back( int $id, int $revision ) {
+		return $this->run_ability( 'restore-revision', array( 'post_id' => $id, 'revision_id' => $revision ) );
+	}
+
+	private function whole_state( int $id ): array {
+		return array_merge( $this->state( $id ), array( get_post_meta( $id, '_elementor_edit_mode' ), get_post_meta( $id, '_thumbnail_id' ) ) );
+	}
+
+	public function test_an_approval_to_restore_a_revision_covers_the_design_on_both_sides(): void {
+		$this->require_approval();
+		Context::set( new Context( 'elementor-both-sides', 'app-password', $this->admin_id, 'cred' ) );
+		$file  = $this->upload( 'on-the-page.jpg' );
+		$image = array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => array( 'id' => $file, 'url' => wp_get_attachment_url( $file ) ) ) ) ) ) );
+		$edits = array(
+			'the page\'s design'          => function ( int $id ): void {
+				$this->design( $id, $this->heading( 'By a person' ) );
+			},
+			'the page\'s settings'        => static function ( int $id ): void {
+				update_post_meta( $id, '_elementor_page_settings', array( 'hide_title' => 'yes' ) );
+			},
+			'a file on the page'          => static function () use ( $file ): void {
+				update_post_meta( $file, '_wp_attached_file', '2026/12/swapped.jpg' );
+			},
+			'Elementor turned off'        => static function ( int $id ): void {
+				delete_post_meta( $id, '_elementor_edit_mode' );
+				update_post_meta( $id, '_elementor_page_settings', array() );
+			},
+			'the revision\'s design'      => static function ( int $id, int $revision ): void {
+				update_metadata( 'post', $revision, '_elementor_edit_mode', 'builder' );
+				update_metadata( 'post', $revision, '_elementor_data', '[]' );
+			},
+		);
+		foreach ( $edits as $what => $edit ) {
+			$id = $this->build( $image, array( 'post_status' => 'publish' ) );
+			delete_post_meta( $id, '_elementor_edit_mode' );
+			$revision = $this->revision( $id );
+			update_post_meta( $id, '_elementor_edit_mode', 'builder' );
+			$held = $this->put_back( $id, $revision );
+			$this->approve( $held );
+			$edit( $id, $revision );
+			$state = $this->state( $id );
+			$again = $this->put_back( $id, $revision );
+			if ( 'Elementor turned off' === $what ) {
+				$this->assertWPError( $again, $what );
+			}
+			$this->assertRefused( 'approval_required', $again, $id, $state );
+			$this->assertNotSame( $held->get_error_data()['approval_id'], $again->get_error_data()['approval_id'], $what );
+		}
+	}
+
+	public function test_a_revision_brings_no_code_back_for_someone_who_may_not_place_it(): void {
+		$this->grant_network_power();
+		$plain = $this->heading( 'Plain' );
+		$cases = array(
+			'a script widget'     => function () use ( $plain ): array {
+				$id       = $this->classic();
+				$revision = $this->revision( $id );
+				$this->design( $id, $plain );
+				return array( $id, $revision );
+			},
+			'page settings'       => function () use ( $plain ): array {
+				$id = $this->build( $plain );
+				update_post_meta( $id, '_elementor_page_settings', array( 'custom_css' => 'body{background:url(https://example.com/x)}' ) );
+				$revision = $this->revision( $id );
+				delete_post_meta( $id, '_elementor_page_settings' );
+				return array( $id, $revision );
+			},
+			'a design turned off' => function (): array {
+				$id       = $this->classic();
+				$revision = $this->revision( $id );
+				delete_post_meta( $id, '_elementor_edit_mode' );
+				return array( $id, $revision );
+			},
+		);
+		foreach ( $cases as $what => $case ) {
+			list( $id, $revision ) = $case();
+			$state                 = $this->whole_state( $id );
+			$changes               = $this->count_rows( 'changes' );
+			add_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ), 10, 2 );
+			$result = $this->put_back( $id, $revision );
+			remove_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ) );
+			$this->assertWPError( $result, $what );
+			$this->assertSame( 'site_switchboard_code_not_allowed', $result->get_error_code(), $what );
+			$this->assertSame( $state, $this->whole_state( $id ), $what );
+			$this->assertSame( $changes, $this->count_rows( 'changes' ), $what );
+			$this->assertOk( $this->put_back( $id, $revision ) );
+		}
+
+		$id       = $this->classic();
+		$revision = $this->revision( $id );
+		$this->assertOk( $this->change( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => array( 'text' => 'Book' ) ) ) ) );
+		add_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ), 10, 2 );
+		$result = $this->put_back( $id, $revision );
+		remove_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ) );
+		$this->assertOk( $result );
+		$this->assertSame( 'Buy now', $this->find( $id, 'butt001' )['settings']['text'], 'code that is still on the page does not stand in the way' );
+	}
+
+	public function test_elementors_own_limits_cover_restoring_a_revision(): void {
+		$id       = $this->build( $this->heading( 'Before', array( 'title_color' => '#FF0000' ) ) );
+		$styled   = $this->revision( $id );
+		$this->design( $id, $this->heading( 'Between' ) );
+		$words = $this->revision( $id );
+		$this->design( $id, $this->heading( 'Now' ) );
+		$state = $this->whole_state( $id );
+
+		update_option( 'elementor_exclude_user_roles', array( 'editor' ) );
+		RoleCeiling::activate( $this->admin_id, 'editor' );
+		$excluded = $this->put_back( $id, $words );
+		update_option( 'elementor_exclude_user_roles', array() );
+		add_filter(
+			'elementor/editor/user/restrictions',
+			static function (): array {
+				return array( 'editor' => array( 'design' ) );
+			}
+		);
+		$design = $this->put_back( $id, $styled );
+		$this->assertRefused( 'elementor_denied', $excluded, $id, array_slice( $state, 0, 6 ) );
+		$this->assertRefused( 'design_locked', $design, $id, array_slice( $state, 0, 6 ) );
+		$allowed = $this->put_back( $id, $words );
+		RoleCeiling::deactivate();
+		$this->assertOk( $allowed );
+		$this->assertSame( 'Between', $this->find( $id, 'head001' )['settings']['title'] );
+	}
+
+	private function card( \WP_Error $held ): array {
+		global $wpdb;
+		$row  = $wpdb->get_var( $wpdb->prepare( 'SELECT preview FROM %i WHERE id = %d', \RebelCode\SiteSwitchboard\Schema::table( 'approvals' ), $held->get_error_data()['approval_id'] ) );
+		$card = Preview::decode( (string) $row );
+		$this->assertNotNull( $card, 'the approval says what a restore does' );
+		return array( $card['title'], $card['lists'][0]['items'], array_column( $card['facts'], 'value', 'label' ) );
+	}
+
+	public function test_the_card_for_a_restore_lists_the_design_that_goes_back(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-restore-card', 'app-password', $this->admin_id, 'cred' ) );
+		$id = $this->classic( array( 'post_status' => 'publish' ) );
+		update_post_meta( $id, '_wp_page_template', 'elementor_canvas' );
+		$revision = $this->revision( $id );
+		wp_update_post( array( 'ID' => $id, 'post_title' => 'Renamed' ) );
+		$this->design( $id, array( self::box( 'sec0001', 'section', array( self::box( 'col0001', 'column', array( self::widget( 'head001', 'heading', array( 'title' => 'Write to ann@example.org' ) ) ) ) ) ) ) );
+		update_post_meta( $id, '_wp_page_template', 'default' );
+
+		list( $title, $lines, $facts ) = $this->card( $this->put_back( $id, $revision ) );
+		$this->assertStringContainsString( 'with its design', $title );
+		$this->assertStringContainsString( '#' . $revision, $facts['Revision'] );
+		$this->assertStringContainsString( 'puts code on the page', $facts['Contains code'] );
+		$this->assertArrayHasKey( 'Partly hidden', $facts );
+		$this->assertLine( 'Title: "Renamed" to "Landing"', $lines );
+		$this->assertLine( 'Page layout: "default" to "elementor_canvas"', $lines );
+		$this->assertLine( 'Added Button "Buy now"', $lines );
+		$this->assertLine( 'window.tracker', $lines );
+		$this->assertLine( 'contains code', $lines );
+		$this->assertStringNotContainsString( 'ann@example.org', implode( "\n", $lines ) );
+
+		$same = $this->revision( $id );
+		$this->assertOk( $this->restore_with_approval( $id, $revision ) );
+		$again = $this->revision( $id );
+		$this->design( $id, json_decode( str_replace( 'Buy now', 'Book', get_post_meta( $id, '_elementor_data', true ) ), true ) );
+		list( , $lines, $facts ) = $this->card( $this->put_back( $id, $again ) );
+		$this->assertSame( array( 'Button "Buy now". Text: "Book" to "Buy now"' ), $lines );
+		$this->assertStringContainsString( 'already has', $facts['Contains code'] );
+		$this->assertArrayNotHasKey( 'Partly hidden', $facts );
+
+		delete_metadata( 'post', $same, '_elementor_edit_mode' );
+		list( , $lines ) = $this->card( $this->put_back( $id, $same ) );
+		$this->assertLine( 'Elementor is turned off for this page', $lines );
+		$this->assertLine( 'Removed Button "Book"', $lines );
+	}
+
+	private function restore_with_approval( int $id, int $revision ) {
+		$held = $this->put_back( $id, $revision );
+		if ( is_wp_error( $held ) ) {
+			$this->approve( $held );
+			$held = $this->put_back( $id, $revision );
+		}
+		return $held;
+	}
+
+	public function test_undoing_a_restore_puts_the_design_back(): void {
+		$this->grant_network_power();
+		$image = $this->upload( 'featured.jpg' );
+		$cases = array(
+			'both with Elementor'  => array( true, true ),
+			'turned on by it'      => array( false, true ),
+			'turned off by it'     => array( true, false ),
+		);
+		foreach ( $cases as $what => list( $now, $then ) ) {
+			$id = $this->build( $this->heading( 'Then', array( 'title_color' => '#00FF00' ) ), array( 'post_status' => 'publish', 'post_content' => 'Then' ) );
+			update_post_meta( $id, '_wp_page_template', 'elementor_canvas' );
+			update_post_meta( $id, '_thumbnail_id', $image );
+			if ( ! $then ) {
+				delete_post_meta( $id, '_elementor_edit_mode' );
+			}
+			$revision = $this->revision( $id );
+			wp_update_post( array( 'ID' => $id, 'post_title' => 'Now', 'post_content' => 'Now' ) );
+			delete_post_meta( $id, '_thumbnail_id' );
+			update_post_meta( $id, '_wp_page_template', 'elementor_header_footer' );
+			$this->design( $id, $this->heading( 'Now', array( 'title_color' => '#FF0000' ) ) );
+			if ( $now ) {
+				update_post_meta( $id, '_elementor_edit_mode', 'builder' );
+			} else {
+				delete_post_meta( $id, '_elementor_edit_mode' );
+				delete_post_meta( $id, '_elementor_data' );
+				delete_post_meta( $id, '_wp_page_template' );
+			}
+			clean_post_cache( $id );
+			$state = $this->whole_state( $id );
+
+			$done = $this->assertOk( $this->restore_with_approval( $id, $revision ) );
+			$this->assertSame( $then ? 'builder' : '', get_post_meta( $id, '_elementor_edit_mode', true ), $what );
+			$this->assertSame( 'Then', get_post( $id )->post_content, $what );
+			if ( $then ) {
+				$this->assertSame( 'Then', $this->find( $id, 'head001' )['settings']['title'], $what );
+				$this->assertSame( 'elementor_canvas', get_post_meta( $id, '_wp_page_template', true ), $what );
+				$css = PostCss::create( $id );
+				$css->update();
+				$this->assertStringContainsStringIgnoringCase( '#00FF00', $css->get_content(), $what );
+			}
+			$said = Diff::render( Journal::get_change( $done['change_id'] ) );
+			$this->assertSame( $now !== $then, false !== strpos( $said, 'Elementor is turned ' . ( $then ? 'on' : 'off' ) ), $what );
+
+			$this->assertTrue( Journal::undo_change( $done['change_id'] ), $what . (string) Journal::last_error() );
+			$this->assertSame( $state, $this->whole_state( $id ), $what );
+			$this->assertSame( '', get_post_meta( $id, '_elementor_css', true ), $what . ': its styles are built again' );
+			if ( $now ) {
+				$this->assertStringContainsStringIgnoringCase( '#FF0000', ( new PostCss( $id ) )->get_content(), $what );
+			}
+		}
+	}
+
+	public function test_undoing_a_restore_brings_no_code_back_for_someone_who_may_not_place_it(): void {
+		$this->grant_network_power();
+		foreach ( array( 'design', 'mode' ) as $case ) {
+			$id = $this->build( $this->heading( 'Then' ) );
+			if ( 'mode' === $case ) {
+				delete_post_meta( $id, '_elementor_edit_mode' );
+			}
+			$revision = $this->revision( $id );
+			update_post_meta( $id, '_elementor_edit_mode', 'builder' );
+			$this->design( $id, array( self::box( 'box0001', 'container', array( self::widget( 'html001', 'html', array( 'html' => self::SCRIPT ) ) ) ) ) );
+			$done  = $this->assertOk( $this->put_back( $id, $revision ) );
+			$state = $this->whole_state( $id );
+			add_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ), 10, 2 );
+			$undone = Journal::undo_change( $done['change_id'] );
+			$reason = Journal::last_error();
+			remove_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ) );
+			$this->assertFalse( $undone, $case );
+			$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, $reason, $case );
+			$this->assertSame( $state, $this->whole_state( $id ), $case );
+			$this->assertTrue( Journal::undo_change( $done['change_id'] ), $case );
+		}
+	}
+
+	public function test_restoring_a_revision_of_the_site_style_always_asks(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-kit-revision', 'app-password', $this->admin_id, 'cred' ) );
+		wp_update_post( array( 'ID' => $this->kit, 'post_status' => 'draft' ) );
+		$colour = static function ( string $color ): array {
+			return array( 'system_colors' => array( array( '_id' => 'primary', 'title' => 'Primary', 'color' => $color ) ) );
+		};
+		update_post_meta( $this->kit, '_elementor_page_settings', $colour( '#111111' ) );
+		$revision = $this->revision( $this->kit );
+		update_post_meta( $this->kit, '_elementor_page_settings', $colour( '#222222' ) );
+		$state = $this->state( $this->kit );
+
+		$held = $this->put_back( $this->kit, $revision );
+		$this->assertRefused( 'approval_required', $held, $this->kit, $state );
+		list( $title, $lines, $facts ) = $this->card( $held );
+		$this->assertStringContainsString( 'Elementor style', $title );
+		$this->assertArrayHasKey( 'Affects', $facts );
+		$this->assertSame( array( 'Colour "Primary": #222222 to #111111' ), $lines );
+		$this->approve( $held );
+		$done = $this->assertOk( $this->put_back( $this->kit, $revision ) );
+		$this->assertJournaled( $done, 'elementor_kit', 'restore-revision' );
+		$this->assertSame( '#111111', get_post_meta( $this->kit, '_elementor_page_settings', true )['system_colors'][0]['color'] );
+		$this->assertTrue( Journal::undo_change( $done['change_id'] ), (string) Journal::last_error() );
+		$this->assertSame( $state, $this->state( $this->kit ) );
+	}
+
 	/**
 	 * @return array{0:mixed,1:string,2:mixed} The error, without the id in it.
 	 */

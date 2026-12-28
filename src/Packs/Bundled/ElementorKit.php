@@ -515,7 +515,7 @@ final class ElementorKit {
 		return true;
 	}
 
-	private static function rebuild( int $id ): void {
+	public static function rebuild( int $id ): void {
 		if ( Elementor::active() ) {
 			Plugin::$instance->files_manager->clear_cache();
 			Plugin::$instance->documents->get( $id, false );
@@ -531,6 +531,18 @@ final class ElementorKit {
 		if ( is_wp_error( $prepared ) ) {
 			return null;
 		}
+		return array(
+			'kind'  => 'elementor',
+			'title' => __( 'Changes to the site\'s Elementor colours and fonts', 'site-switchboard' ),
+			'facts' => array( self::reach() ),
+			'lists' => array( array( __( 'What changes', 'site-switchboard' ), $prepared['lines'] ) ),
+		);
+	}
+
+	/**
+	 * @return array{0:string,1:string}
+	 */
+	public static function reach(): array {
 		$pages = new \WP_Query(
 			array(
 				'post_type'      => array_values( get_post_types_by_support( 'elementor' ) ),
@@ -543,16 +555,9 @@ final class ElementorKit {
 		);
 		$count = (int) $pages->found_posts;
 		return array(
-			'kind'  => 'elementor',
-			'title' => __( 'Changes to the site\'s Elementor colours and fonts', 'site-switchboard' ),
-			'facts' => array(
-				array(
-					__( 'Affects', 'site-switchboard' ),
-					/* translators: %d: number of pages */
-					sprintf( _n( 'The whole site: %d published page or template is built with Elementor, and it changes where it uses these colours or fonts', 'The whole site: %d published pages and templates are built with Elementor, and each changes where it uses these colours or fonts', $count, 'site-switchboard' ), $count ),
-				),
-			),
-			'lists' => array( array( __( 'What changes', 'site-switchboard' ), $prepared['lines'] ) ),
+			__( 'Affects', 'site-switchboard' ),
+			/* translators: %d: number of pages */
+			sprintf( _n( 'The whole site: %d published page or template is built with Elementor, and it changes where it uses these colours or fonts', 'The whole site: %d published pages and templates are built with Elementor, and each changes where it uses these colours or fonts', $count, 'site-switchboard' ), $count ),
 		);
 	}
 }

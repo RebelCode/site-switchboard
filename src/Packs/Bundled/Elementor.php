@@ -366,17 +366,99 @@ final class Elementor {
 	}
 
 	/**
-	 * What an approval to restore a revision is bound to when the revision
-	 * holds an Elementor design, which comes back with it: the page now, that
-	 * design and the files in it. Empty for other revisions.
-	 *
-	 * @param array<string,mixed> $input
+	 * Elementor's part of what an approval to restore a revision is bound to:
+	 * the design, page settings and files of the page and of the revision.
+	 * Empty when Elementor is in use on neither.
 	 */
-	public static function revision_state( array $input ): string {
-		$revision = (int) ( $input['revision_id'] ?? 0 );
-		$elements = self::active() ? self::stored( $revision ) : array();
-		$settings = $elements ? self::page_settings( $revision ) : array();
-		return $elements ? Write::hash( array( self::version( (int) ( $input['post_id'] ?? 0 ) ), $elements, $settings, ElementorMedia::addresses( array( $elements, $settings ) ) ) ) : '';
+	public static function revision_state( int $id, int $revision ): string {
+		if ( null === self::revision_sides( $id, $revision ) ) {
+			return '';
+		}
+		$held  = array();
+		$files = array();
+		foreach ( array( $id, $revision ) as $side ) {
+			foreach ( array( Document::BUILT_WITH_ELEMENTOR_META_KEY, Document::TYPE_META_KEY, Document::ELEMENTOR_DATA_META_KEY, PageSettings::META_KEY, '_wp_page_template', '_thumbnail_id' ) as $key ) {
+				$held[] = get_post_meta( $side, $key, true );
+			}
+			$files += ElementorMedia::addresses( array( self::stored( $side ), self::page_settings( $side ), array( 'id' => (string) get_post_meta( $side, '_thumbnail_id', true ) ) ) );
+		}
+		return Write::hash( array( $held, $files ) );
+	}
+
+	/**
+	 * A page now and as it will be once a revision is restored. Elementor
+	 * copies the revision's design over the page's, and is turned on or off
+	 * for the page to match the revision. Null when it is in use on neither.
+	 *
+	 * @return array{0:array<string,mixed>,1:array<string,mixed>}|null
+	 */
+	private static function revision_sides( int $id, int $revision ): ?array {
+		$now  = self::active() ? Journal::snapshot_post( $id ) : null;
+		$kept = self::active() ? Journal::snapshot_post( $revision ) : null;
+		if ( null === $now || null === $kept || ! ( self::is_built( $now ) || self::is_built( $kept ) ) ) {
+			return null;
+		}
+		$then           = $now;
+		$then['fields'] = array_intersect_key( $kept['fields'], array_flip( array( 'post_title', 'post_content', 'post_excerpt' ) ) ) + $now['fields'];
+		unset( $then['meta'][ Document::BUILT_WITH_ELEMENTOR_META_KEY ] );
+		foreach ( self::is_built( $kept ) ? $kept['meta'] : array() as $key => $values ) {
+			if ( 0 === strpos( (string) $key, '_elementor' ) || in_array( $key, array( '_wp_page_template', '_thumbnail_id' ), true ) ) {
+				$then['meta'][ $key ] = $values;
+			}
+		}
+		return array( $now, $then );
+	}
+
+	/**
+	 * @param array<string,mixed> $snapshot
+	 */
+	private static function is_built( array $snapshot ): bool {
+		return ! empty( $snapshot['meta'][ Document::BUILT_WITH_ELEMENTOR_META_KEY ][0] );
+	}
+
+	/**
+	 * How restoring a revision is recorded: as a change of an Elementor page
+	 * or of the site style when it touches their design, or as a change of a
+	 * plain post. An error when the user or connection may not make it.
+	 *
+	 * @return string|\WP_Error
+	 */
+	public static function revision_type( int $id, int $revision ) {
+		$sides = self::revision_sides( $id, $revision );
+		if ( null === $sides ) {
+			return 'post';
+		}
+		$document = Plugin::$instance->documents->get( $id, false );
+		if ( ! $document instanceof Document ) {
+			return Support::not_found( 'post' );
+		}
+		$denied = self::denied( $document );
+		if ( $denied ) {
+			return $denied;
+		}
+		$is_kit = $document instanceof Kit;
+		if ( $is_kit && ! ElementorKit::can_update() ) {
+			return Support::error( 'elementor_denied', __( 'This user or connection may not change the site\'s Elementor style.', 'site-switchboard' ), 403 );
+		}
+		if ( self::content_only() ) {
+			$seen = array_map( array( __CLASS__, 'seen' ), $sides );
+			if ( self::is_built( $sides[0] ) !== self::is_built( $sides[1] ) || Write::exact( $seen[0]['settings'] ) !== Write::exact( $seen[1]['settings'] ) || ElementorTree::redesigns( $seen[0]['elements'], $seen[1]['elements'] ) ) {
+				return ElementorTree::design_error();
+			}
+		}
+		if ( self::brings_back_code( $id, $sides[1] ) ) {
+			return Support::error( 'code_not_allowed', __( 'This revision holds code that is not on the page now, and this connection or its user may not place code on the site. Ask an administrator to restore it. Nothing was changed.', 'site-switchboard' ), 403 );
+		}
+		return $is_kit ? self::KIT_TYPE : self::PAGE_TYPE;
+	}
+
+	public static function revision_restored( int $id, string $type ): void {
+		if ( 'post' !== $type ) {
+			self::refresh( $id );
+		}
+		if ( self::KIT_TYPE === $type ) {
+			ElementorKit::rebuild( $id );
+		}
 	}
 
 	/**
@@ -420,8 +502,9 @@ final class Elementor {
 	}
 
 	/**
-	 * Whether undoing would put code on the page that isn't there now and
-	 * that the current user may not place.
+	 * Whether putting a page back would add code that isn't there now and
+	 * that the current user may not place. Code in a design that shows again
+	 * because Elementor is turned back on for the page counts as added.
 	 *
 	 * @param array<string,mixed> $before
 	 */
@@ -429,7 +512,9 @@ final class Elementor {
 		if ( ! self::active() ) {
 			return ! ElementorSettings::may_place_code();
 		}
-		return (bool) array_diff( self::code_out_of_reach( $before ), self::code_out_of_reach( Journal::snapshot_post( $id ) ?? array() ) );
+		$now  = Journal::snapshot_post( $id ) ?? array();
+		$then = array( 'meta' => Support::arr( $before['meta'] ?? null ) + Support::arr( $now['meta'] ?? null ) );
+		return (bool) array_diff( self::code_out_of_reach( $then ), self::is_built( $then ) && ! self::is_built( $now ) ? array() : self::code_out_of_reach( $now ) );
 	}
 
 	/**
@@ -438,14 +523,14 @@ final class Elementor {
 	 * @param array<string,mixed> $snapshot
 	 * @return array<int,string>
 	 */
-	private static function code_out_of_reach( array $snapshot ): array {
+	private static function code_out_of_reach( array $snapshot, bool $all = false ): array {
 		$parts  = self::parts( $snapshot );
-		$groups = ElementorSettings::may_place_code() ? array() : ElementorSettings::code_in( '', $parts['settings'] );
+		$groups = ! $all && ElementorSettings::may_place_code() ? array() : ElementorSettings::code_in( '', $parts['settings'] );
 		ElementorTree::walk(
 			$parts['elements'],
-			static function ( array $element ) use ( &$groups ): void {
+			static function ( array $element ) use ( &$groups, $all ): void {
 				$name = ElementorTree::type_of( $element );
-				if ( ! ElementorSettings::may_place_code( $name ) ) {
+				if ( $all || ! ElementorSettings::may_place_code( $name ) ) {
 					$groups = array_merge( array_values( $groups ), array_values( ElementorSettings::code_in( $name, Support::arr( $element['settings'] ?? null ) ) ) );
 				}
 			}
@@ -474,6 +559,25 @@ final class Elementor {
 	/**
 	 * Drops what Elementor derived from a page, so the next view rebuilds it.
 	 */
+	/**
+	 * The parts visitors see: without Elementor turned on for the page, only
+	 * its layout is left.
+	 *
+	 * @param array<string,mixed> $snapshot
+	 * @return array{elements:array<int,mixed>,settings:array<string,mixed>}
+	 */
+	private static function seen( array $snapshot ): array {
+		$parts = self::parts( $snapshot );
+		if ( ! self::is_built( $snapshot ) ) {
+			$parts = array(
+				'elements' => array(),
+				'settings' => array_intersect_key( $parts['settings'], array( 'template' => true ) ),
+			);
+		}
+		$parts['settings'] += array( 'template' => 'default' );
+		return $parts;
+	}
+
 	private static function refresh( int $id ): void {
 		foreach ( self::CACHES as $key ) {
 			delete_post_meta( $id, $key );
@@ -1017,7 +1121,7 @@ final class Elementor {
 		$tree  = $prepared['tree'];
 		$facts = array();
 		if ( $tree->adds_code() ) {
-			$facts[] = array( __( 'Contains code', 'site-switchboard' ), __( 'This puts code on the page, which can run in a visitor\'s browser. It is marked and shown in full below: read it before you approve.', 'site-switchboard' ) );
+			$facts[] = self::code_fact();
 		}
 		if ( $tree->hides() ) {
 			$facts[] = array( __( 'Partly hidden', 'site-switchboard' ), __( 'Contact details or secrets are masked below. The request\'s own input on the Approvals screen shows what was sent; for a copied element, open the page in Elementor.', 'site-switchboard' ) );
@@ -1032,6 +1136,90 @@ final class Elementor {
 	public static function preview_settings( $input = null ): ?array {
 		$prepared = self::prepare_settings( Support::arr( $input ) );
 		return is_wp_error( $prepared ) ? null : self::describe( $prepared['document']->get_main_post(), $prepared['lines'] );
+	}
+
+	/**
+	 * What restoring a revision does to an Elementor page or the site style.
+	 * Null when Elementor is in use on neither the post nor the revision.
+	 *
+	 * @return array<string,mixed>|null
+	 */
+	public static function preview_revision( \WP_Post $post, \WP_Post $revision ): ?array {
+		$sides = self::revision_sides( $post->ID, $revision->ID );
+		if ( null === $sides ) {
+			return null;
+		}
+		$document = Plugin::$instance->documents->get( $post->ID, false );
+		$is_kit   = $document instanceof Kit;
+		$controls = array( 'template' => array( 'label' => __( 'Page layout', 'site-switchboard' ) ) ) + ( $document instanceof Document ? (array) $document->get_controls() : array() );
+		$lists    = array_flip( array_merge( ...array_values( ElementorKit::LISTS ) ) );
+		$seen     = array_map( array( __CLASS__, 'seen' ), $sides );
+		$code     = false;
+		$masked   = false;
+		$lines    = array_merge(
+			self::page_lines( $sides[0], $sides[1], $code, $masked ),
+			ElementorTree::compare( $seen[0]['elements'], $seen[1]['elements'], $code, $masked ),
+			ElementorKit::compare( ElementorSettings::mask( $seen[0]['settings'] ), ElementorSettings::mask( $seen[1]['settings'] ) ),
+			ElementorSettings::compare( '', $controls, array_diff_key( $seen[0]['settings'], $lists ), array_diff_key( $seen[1]['settings'], $lists ), $code, $masked )
+		);
+
+		/* translators: 1: revision id, 2: date and time */
+		$facts = array( array( __( 'Revision', 'site-switchboard' ), sprintf( __( '#%1$d, saved %2$s', 'site-switchboard' ), $revision->ID, $revision->post_modified ) ) );
+		if ( $is_kit ) {
+			$facts[] = ElementorKit::reach();
+		}
+		if ( $code ) {
+			$facts[] = self::code_fact();
+		} elseif ( self::is_built( $sides[1] ) && self::code_out_of_reach( $sides[1], true ) ) {
+			$facts[] = array( __( 'Contains code', 'site-switchboard' ), __( 'The revision holds the same code the page already has.', 'site-switchboard' ) );
+		}
+		if ( $masked ) {
+			$facts[] = array( __( 'Partly hidden', 'site-switchboard' ), __( 'Contact details or secrets are masked below. Open the revision to read them.', 'site-switchboard' ) );
+		}
+		$card          = self::describe( $post, $lines ? $lines : array( __( 'Nothing visible: it already looks like this revision', 'site-switchboard' ) ), $facts );
+		$card['title'] = $is_kit ? __( 'Restores an earlier version of the site\'s Elementor style', 'site-switchboard' ) : __( 'Restores an earlier version of an Elementor page, with its design', 'site-switchboard' );
+		return $card;
+	}
+
+	/**
+	 * What differs in a page apart from its design, in words.
+	 *
+	 * @param array<string,mixed> $before
+	 * @param array<string,mixed> $after
+	 * @return array<int,string>
+	 */
+	private static function page_lines( array $before, array $after, bool &$code, bool &$masked ): array {
+		$was_on   = self::is_built( $before );
+		$is_on    = self::is_built( $after );
+		$lines    = array();
+		$controls = array(
+			'post_title'   => array( 'label' => __( 'Title', 'site-switchboard' ) ),
+			'post_excerpt' => array( 'label' => __( 'Excerpt', 'site-switchboard' ) ),
+			'post_content' => array( 'label' => __( 'Text without Elementor', 'site-switchboard' ) ),
+			'image'        => array( 'label' => __( 'Featured image', 'site-switchboard' ) ),
+		);
+		if ( $was_on !== $is_on ) {
+			$lines[] = $is_on
+				? __( 'Elementor is turned on for this page: visitors see its Elementor design in place of its own text', 'site-switchboard' )
+				: __( 'Elementor is turned off for this page: visitors see its own text in place of its Elementor design', 'site-switchboard' );
+		}
+		$sides = array();
+		foreach ( array( $before, $after ) as $side ) {
+			$image   = (int) ( $side['meta']['_thumbnail_id'][0] ?? 0 );
+			$sides[] = array_intersect_key( Support::arr( $side['fields'] ?? null ), $controls ) + array( 'image' => $image > 0 ? trim( '#' . $image . ' ' . wp_basename( (string) wp_get_attachment_url( $image ) ) ) : '' );
+		}
+		// Elementor keeps a copy of the design's words there, which only shows once it is turned off.
+		if ( $was_on === $is_on && ! ( $is_on && ElementorSettings::code_in( '', array_diff_assoc( array_intersect_key( $sides[1], array( 'post_content' => true ) ), $sides[0] ) ) ) ) {
+			unset( $sides[0]['post_content'], $sides[1]['post_content'] );
+		}
+		return array_merge( $lines, ElementorSettings::compare( '', $controls, $sides[0], $sides[1], $code, $masked ) );
+	}
+
+	/**
+	 * @return array{0:string,1:string}
+	 */
+	private static function code_fact(): array {
+		return array( __( 'Contains code', 'site-switchboard' ), __( 'This puts code on the page, which can run in a visitor\'s browser. It is marked and shown in full below: read it before you approve.', 'site-switchboard' ) );
 	}
 
 	/**
@@ -1077,7 +1265,10 @@ final class Elementor {
 		if ( ! self::active() ) {
 			$lines = array( __( 'Turn Elementor on to see what changed.', 'site-switchboard' ) );
 		} else {
-			$lines = array_merge(
+			$code   = false;
+			$masked = false;
+			$lines  = array_merge(
+				self::page_lines( $before, $after, $code, $masked ),
 				ElementorTree::compare( $sides[0]['elements'], $sides[1]['elements'] ),
 				ElementorKit::compare( $sides[0]['settings'], $sides[1]['settings'] )
 			);

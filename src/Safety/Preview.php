@@ -5,6 +5,8 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Safety;
 
 use RebelCode\SiteSwitchboard\Abilities\Catalog;
+use RebelCode\SiteSwitchboard\Abilities\Registry;
+use RebelCode\SiteSwitchboard\Abilities\Revisions;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 
 defined( 'ABSPATH' ) || exit;
@@ -50,6 +52,9 @@ final class Preview {
 				return self::normalize( $raw );
 			}
 			$raw = Catalog::is_ours( $ability ) ? Packs::preview( $ability, $input ) : null;
+			if ( Registry::PREFIX . 'restore-revision' === $ability ) {
+				$raw = Revisions::preview( $input );
+			}
 			if ( null === $raw && ( ! Catalog::is_ours( $ability ) || Packs::is_third_party_ability( $ability ) ) ) {
 				$raw = self::bridged( $ability, $input );
 			}
