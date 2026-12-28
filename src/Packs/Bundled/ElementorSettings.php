@@ -36,6 +36,13 @@ final class ElementorSettings {
 	private const GLOBAL_ID  = '#^globals/(?:colors|typography)\?id=[A-Za-z0-9_-]+$#D';
 	private const TYPOGRAPHY = '/^(.*)_(?:font_family|font_size|font_weight|text_transform|font_style|text_decoration|line_height|letter_spacing|word_spacing)(?:_[a-z_]+)?$/';
 
+	/** Anything written like a shortcode, since one can be added at any time. */
+	private const SHORTCODE = '~\[?\[/?[^<>&/\[\]\x00-\x20="\']++[^\]]*+(?:\z(*COMMIT)(*F)|\]\]?)~';
+	private const OPENING   = '~\[([^<>&/\[\]\x00-\x20="\']++)[^\]]*+(?:\z(*COMMIT)(*F)|(?<!/)\])~';
+
+	/** A shortcode that prints the name of a tag or, outside quotes, something in it. */
+	private const SHORTCODE_IN_TAG = '~</?(?:\[|[a-z](?:[^>"\'\[]++|"[^"]*+"|\'[^\']*+\')*+(?:\z(*COMMIT)(*F)|\[))~i';
+
 	/** A style whose quotes and brackets are all closed, as a browser reads it: url() without quotes ends at the first bracket. */
 	private const CLOSED = '~(?(DEFINE)(?<piece>(?<![\w\x80-\xff-])url\((?!\s*["\'])[^)]*+\)|[^"\'()\[\]u]++|u|"[^"\r\n\f]*+"|\'[^\'\r\n\f]*+\'|\((?&piece)*+\)|\[(?&piece)*+\]))^(?:(?&piece)|[)\]])*+$~iD';
 
@@ -830,27 +837,30 @@ final class ElementorSettings {
 		if ( ! is_string( $value ) ) {
 			return null;
 		}
-		$once   = html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		$twice  = html_entity_decode( $once, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-		$text   = self::without_controls( $twice );
-		$html   = self::without_controls( strtr( $twice, "\t\n\f\r", '    ' ) );
-		$tags   = array_map( array( __CLASS__, 'code_in_tags' ), array_unique( array( $value, $once, $twice, $html ) ) );
 		$is_url = 1 === preg_match( '/(?:^|_)(?:url|href|src|link)$/i', $key );
-		$script = $is_url
-			? 1 === preg_match( '/^(?:javascript|vbscript|data):/i', (string) preg_replace( '/\s+/', '', $text ) )
-			: 1 === preg_match( '/^\s*(?:javascript|vbscript):\S/i', $text );
-		// The pattern is for a tag that is cut off, whose attributes can't be read.
-		if ( $script || in_array( 'address', $tags, true ) || 1 === preg_match( '/<[^>]*\s(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)\s*=\s*["\']?\s*(?:javascript|vbscript|data:text)/i', $html ) ) {
-			return __( 'it holds a script address', 'site-switchboard' );
+		$code   = self::is_cut_by_shortcode( $value );
+		foreach ( self::printed_forms( $value ) as $form ) {
+			$text   = self::without_controls( $form );
+			$html   = self::without_controls( strtr( $form, "\t\n\f\r", '    ' ) );
+			$tags   = array( self::code_in_tags( $form ), self::code_in_tags( $html ) );
+			$script = $is_url
+				? 1 === preg_match( '/^(?:javascript|vbscript|data):/i', (string) preg_replace( '/\s+/', '', $text ) )
+				: 1 === preg_match( '/^\s*(?:javascript|vbscript):\S/i', $text );
+			// The pattern is for a tag that is cut off, whose attributes can't be read.
+			if ( $script || in_array( 'address', $tags, true ) || 1 === preg_match( '/<[^>]*\s(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)\s*=\s*["\']?\s*(?:javascript|vbscript|data:text)/i', $html ) ) {
+				return __( 'it holds a script address', 'site-switchboard' );
+			}
+			$code = $code || array_filter( $tags ) || 1 === preg_match( self::SHORTCODE_IN_TAG, $form )
+				|| 1 === preg_match( '#<\s*/?\s*(?:script|style|iframe|noscript|object|embed|form|link|meta|base|svg|math)\b#i', $html );
 		}
 		if ( $trusted ) {
 			return null;
 		}
-		if ( array_filter( $tags ) || 1 === preg_match( '#<\s*/?\s*(?:script|style|iframe|noscript|object|embed|form|link|meta|base|svg|math)\b#i', $html ) ) {
+		if ( $code ) {
 			return __( 'scripts, embeds and event handlers need an administrator who may post unfiltered HTML', 'site-switchboard' );
 		}
 		// Elementor prints a style as it is stored, so what decoding uses up counts too.
-		foreach ( $style ? array( $text, $value ) : array() as $css ) {
+		foreach ( $style ? array( self::without_controls( self::decoded( self::decoded( $value ) ) ), $value ) : array() as $css ) {
 			if ( 1 === preg_match( '#[{}<>;\\\\]|/\*|@import|expression\s*\(#i', $css ) ) {
 				return self::needs_code_rights();
 			}
@@ -903,6 +913,74 @@ final class ElementorSettings {
 		$json = empty( $control['frontend_available'] ) ? '' : (string) wp_json_encode( $value );
 		$seen = html_entity_decode( esc_attr( $json ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		return substr_count( $seen, '"' ) !== substr_count( $json, '"' ) || substr_count( $seen, '\\' ) !== substr_count( $json, '\\' );
+	}
+
+	/**
+	 * The text as it is stored and as it can end up on the page: Elementor
+	 * decodes entities, and a shortcode can print nothing or what it encloses.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function printed_forms( string $value ): array {
+		$forms = array( $value );
+		for ( $level = 0; $level < 3; $level++ ) {
+			foreach ( $forms as $form ) {
+				if ( $level < 2 ) {
+					$forms[] = self::decoded( $form );
+				}
+				if ( false !== strpos( $form, '[' ) ) {
+					$forms[] = (string) preg_replace( self::SHORTCODE, '', $form );
+					$forms[] = (string) preg_replace( self::SHORTCODE, '', self::without_enclosed( $form ) );
+				}
+			}
+			$forms = array_unique( $forms );
+		}
+		return $forms;
+	}
+
+	/**
+	 * The text without the shortcodes that enclose something and what is in them.
+	 */
+	private static function without_enclosed( string $text ): string {
+		$kept   = '';
+		$from   = 0;
+		$at     = 0;
+		$single = array();
+		while ( 1 === preg_match( self::OPENING, $text, $match, PREG_OFFSET_CAPTURE, $at ) ) {
+			$name  = $match[1][0];
+			$at    = $match[0][1] + strlen( $match[0][0] );
+			$close = isset( $single[ $name ] ) ? false : strpos( $text, "[/$name]", $at );
+			if ( false === $close ) {
+				$single[ $name ] = true;
+				continue;
+			}
+			$kept .= substr( $text, $from, $match[0][1] - $from );
+			$from  = $close + strlen( "[/$name]" );
+			$at    = $from;
+		}
+		return $kept . substr( $text, $from );
+	}
+
+	/**
+	 * Whether WordPress sees a tag end before the browser does, at a ">" in
+	 * quotes, in a text with shortcodes. It then takes the rest of the tag for
+	 * text and prints what a shortcode in it returns as it is.
+	 */
+	private static function is_cut_by_shortcode( string $value ): bool {
+		if ( false === strpos( $value, '[' ) ) {
+			return false;
+		}
+		foreach ( (array) preg_grep( '#^(?!<[!?]).*?</?[a-z]#is', wp_html_split( $value ) ) as $tag ) {
+			// As a "b", because some tags are also open until their closing tag.
+			if ( '' !== self::code_in_tags( (string) preg_replace( '#^.*?(</?)[a-z][^\s/>]*#is', '$1b', $tag ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static function decoded( string $text ): string {
+		return html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 	}
 
 	private static function without_controls( string $text ): string {

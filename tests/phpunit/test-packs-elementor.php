@@ -2363,6 +2363,87 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		}
 	}
 
+	public function test_code_that_a_shortcode_puts_together_is_found(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		add_shortcode( 'x', '__return_empty_string' );
+		add_shortcode( 'keep', static fn( $atts, $content = '' ) => $content );
+		add_shortcode( 'say', static fn( $atts ) => $atts['text'] );
+		$live = array(
+			'<[x]img src=x onerror=alert(1)>',
+			'<[x]script>alert(1)</script>',
+			'<[keep]img src=x onerror=alert(1)>[/keep]',
+			'<[say text="img src=x onerror=alert(1)"]>',
+			'<a [say text="onclick=alert(1)"]>Go</a>',
+			// To WordPress a tag ends at the first ">", also inside quotes.
+			'<a title=">[x]">Go</a><b title=\'>[/x]" on[keep]click[/keep]=alert(1) c="\'>Hi</b> "Hi">',
+		);
+		foreach ( $live as $title ) {
+			$tags  = new \WP_HTML_Tag_Processor( do_shortcode( $title ) );
+			$found = false;
+			while ( $tags->next_tag() ) {
+				$found = $found || 'SCRIPT' === $tags->get_tag() || $tags->get_attribute_names_with_prefix( 'on' );
+			}
+			$this->assertTrue( $found, 'control: it runs on the page: ' . $title );
+		}
+		$cases = array(
+			'<a [x]onclick=alert(1)>Go</a>',
+			'<img src=x on[x]error=alert(1)>',
+			'<img src=x on[x]zz[/x]error=alert(1)>',
+			'<i[x]mg src=x on[[x]]error=alert(1)>',
+			'&lt;[x]img src=x onerror=alert(1)&gt;',
+			'&amp;lt;[x]script&amp;gt;alert(1)&amp;lt;/script&amp;gt;',
+			'<b data-caption="&lt;[x]img src=x onerror=alert(1)&gt;">Hi</b>',
+			'<b>alert(1)</[x]b>',
+			'<<a title=">[x]">Go</a>[/x]" on[keep]click[/keep]=alert(1) c="\'>Hi</b> "Hi">',
+		);
+		$links = array(
+			'<a href="java[x]script:alert(1)">Go</a>',
+			'<a href[x]="javascript:alert(1)">Go</a>',
+			'<a href="java[x]zz[/x]script:alert(1)">Go</a>',
+			'<a href="java[keep]script[/keep]:alert(1)">Go</a>',
+			'&lt;a href="java[x]script:alert(1)"&gt;Go&lt;/a&gt;',
+			'<[x]a href="javascript:alert(1)">Go</a>',
+			'java[x]script:alert(1)',
+		);
+		foreach ( array_merge( $live, $cases, $links ) as $case => $title ) {
+			Context::set( new Context( 'elementor-shortcodes', 'client-' . $case, $this->admin_id, 'cred-' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $this->heading( 'Now' ), $this->heading( $title ) );
+			$this->assertRestoreIsCode( $id, $revision, 'alert(1)', $title );
+			$edit = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'title' => $title ) ) ) );
+			$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+			$result = $edit();
+			$this->assertSame( in_array( $title, $links, true ) ? 'site_switchboard_unsafe_value' : 'site_switchboard_approval_required', $result->get_error_code(), $title );
+			$this->design( $id, $this->heading( $title ) );
+			$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'head001' ) ) ) );
+			$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+		}
+		$link = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'link' => array( 'url' => 'java[x]script:alert(1)' ) ) ) ) );
+		$this->assertRefused( 'unsafe_value', $link(), $id, $this->state( $id ) );
+
+		$ordinary = array(
+			'[gallery ids="1,2"]',
+			'<p>[gallery]</p>',
+			'<a href="[my_url]">x</a>',
+			'See [1] and 5 < 6',
+			'<a href="/?ref=[my_url id="5"]" title="[1]">x</a> [note]<b>on</b> time[/note]',
+			'<img src="x.jpg" alt="1 > 0">',
+			'<img src="x.jpg" alt="1 &gt; 0"> [gallery]',
+			'<b data-ids="[1,2]" data-list=\'["a","b"]\'>[[gallery]] is a shortcode</b>',
+			'<textarea>[my_text]</textarea><!-- [gallery] -->',
+			'[tabs][tab title="One"]<p>1</p>[/tab][tab title="Two"]<p>2</p>[/tab][/tabs]',
+			'[javascript] and [script]: read more',
+		);
+		foreach ( $ordinary as $case => $title ) {
+			Context::set( new Context( 'elementor-shortcodes', 'plain-' . $case, $this->admin_id, 'cred-p' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $this->heading( 'Now' ), $this->heading( $title ) );
+			$this->assertRestoreIsOrdinary( $id, $revision, $title );
+			$held = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'title' => $title ) ) ) ) );
+			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $title );
+		}
+		array_map( 'remove_shortcode', array( 'x', 'keep', 'say' ) );
+	}
+
 	public function test_a_list_item_takes_only_a_plain_name_as_its_id(): void {
 		$this->grant_network_power();
 		$icon  = array( 'social_icon' => array( 'value' => 'fab fa-facebook', 'library' => 'fa-brands' ), 'item_icon_color' => 'custom', 'item_icon_primary_color' => 'red' );
