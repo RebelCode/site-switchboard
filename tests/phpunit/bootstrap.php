@@ -40,20 +40,29 @@ tests_add_filter(
 		if ( getenv( 'SITE_SWITCHBOARD_WITH_EASY' ) && file_exists( WP_PLUGIN_DIR . '/easy-mcp-ai/easy-mcp-ai.php' ) ) {
 			require_once WP_PLUGIN_DIR . '/easy-mcp-ai/easy-mcp-ai.php';
 		}
-		// Simulates an older adapter copy that another plugin loaded before ours.
+		// Simulates an older adapter copy that another plugin loaded before ours. All of it, or Elementor's autoloader fills in the rest from its own.
 		if ( getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) && class_exists( 'WooCommerce', false ) ) {
-			class_exists( '\\WP\\MCP\\Core\\McpAdapter' );
+			$site_switchboard_adapter = WP_PLUGIN_DIR . '/woocommerce/vendor/wordpress/mcp-adapter/includes/';
+			foreach ( new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( $site_switchboard_adapter, \FilesystemIterator::SKIP_DOTS ) ) as $site_switchboard_file ) {
+				if ( false === strpos( $site_switchboard_file, '/Cli/' ) ) {
+					class_exists( '\\WP\\MCP\\' . strtr( substr( $site_switchboard_file, strlen( $site_switchboard_adapter ), -4 ), '/', '\\' ) );
+				}
+			}
 		}
 		if ( file_exists( WP_PLUGIN_DIR . '/elementor/elementor.php' ) ) {
 			// Elementor loads and boots its own, older adapter copy as soon as it is included, as it does on a site.
 			// The suite runs on ours, except in the run above and when Elementor's copy is asked for.
 			$site_switchboard_own = getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) || getenv( 'SITE_SWITCHBOARD_ELEMENTOR_FIRST' ) ? null : require dirname( __DIR__, 2 ) . '/vendor/autoload.php';
 			if ( $site_switchboard_own ) {
+				$site_switchboard_own->unregister();
+				$site_switchboard_own->register( true );
 				class_exists( '\\WP\\MCP\\Core\\McpAdapter' );
 			}
 			require_once WP_PLUGIN_DIR . '/elementor/elementor.php';
-			if ( $site_switchboard_own ) {
+			if ( ! getenv( 'SITE_SWITCHBOARD_ELEMENTOR_FIRST' ) ) {
 				remove_all_actions( 'plugins_loaded', -15 );
+			}
+			if ( $site_switchboard_own ) {
 				$site_switchboard_own->unregister();
 				$site_switchboard_own->register( true );
 			}
