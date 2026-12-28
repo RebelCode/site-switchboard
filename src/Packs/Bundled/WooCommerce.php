@@ -263,6 +263,7 @@ final class WooCommerce {
 						),
 						'required'    => array( 'order_id', 'note' ),
 						'write'       => array( __CLASS__, 'plan_order_note' ),
+						'state_version' => array( __CLASS__, 'note_state' ),
 						'permission'  => array( __CLASS__, 'can_use_orders' ),
 						'risk'        => 'write',
 						'object_type' => 'woo_order',
@@ -866,6 +867,17 @@ final class WooCommerce {
 			},
 			self::is_live( $product ) || in_array( $status, Posts::PUBLISHING, true )
 		);
+	}
+
+	/**
+	 * What an approval of an order note is bound to: the order's status and
+	 * money, and who gets the email.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	public static function note_state( array $input ): string {
+		$order = self::order( (int) ( $input['order_id'] ?? 0 ) );
+		return null === $order ? '' : WooCommerceWrites::order_state( $input ) . '|' . $order->get_billing_email( 'edit' );
 	}
 
 	/**

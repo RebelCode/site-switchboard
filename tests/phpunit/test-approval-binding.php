@@ -3,6 +3,7 @@
 namespace RebelCode\SiteSwitchboard\Tests;
 
 use RebelCode\SiteSwitchboard\Admin\Screens\Actions;
+use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Profiles\Presets;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Profiles\Repository;
@@ -254,6 +255,206 @@ class Test_Approval_Binding extends TestCase {
 		);
 		$this->assertNotSame( $before, StateVersion::of( 'site-switchboard/replace-in-post', array( 'post_id' => $post_id ) ) );
 		$this->assertSame( '', StateVersion::of( 'site-switchboard/delete-thing', array( 'post_id' => $post_id ) ), 'abilities without a version have none' );
+	}
+
+	/**
+	 * What the call targets, a change of it by someone else, and one the call has nothing to do with.
+	 *
+	 * @return array<string,array{0:string,1:callable,2:callable,3:callable}>
+	 */
+	public function data_targets(): array {
+		$post  = static function ( array $input ): callable {
+			return static function () use ( $input ): array {
+				$id = self::factory()->post->create( array( 'post_content' => '<!-- wp:paragraph --><p>One</p><!-- /wp:paragraph -->', 'post_status' => 'publish' ) );
+				update_post_meta( $id, 'site_switchboard_bind_colour', 'red' );
+				return array( 'post_id' => $id ) + $input;
+			};
+		};
+		$views = static function ( array $input ): void {
+			update_post_meta( $input['post_id'], 'site_switchboard_bind_views', wp_rand() );
+		};
+		$other = static function (): void {
+			self::factory()->post->create();
+		};
+		$write = static function ( string $field, $value ): callable {
+			return static function ( array $input ) use ( $field, $value ): void {
+				$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( $field => $value ), array( 'ID' => $input['post_id'] ?? $input['menu_item_id'] ?? $input['media_id'] ) );
+				clean_post_cache( $input['post_id'] ?? $input['menu_item_id'] ?? $input['media_id'] );
+			};
+		};
+		$item  = static function ( array $input ): callable {
+			return static function () use ( $input ): array {
+				$menu = wp_create_nav_menu( 'Bound ' . wp_rand() );
+				$link = array( 'menu-item-title' => 'Shop', 'menu-item-url' => 'https://example.com/shop', 'menu-item-status' => 'publish' );
+				wp_update_nav_menu_item( $menu, 0, $link );
+				return array( 'menu_item_id' => wp_update_nav_menu_item( $menu, 0, $link ) ) + $input;
+			};
+		};
+		$meta  = static function ( string $key, $value ): callable {
+			return static function ( array $input ) use ( $key, $value ): void {
+				update_post_meta( $input['menu_item_id'] ?? $input['post_id'], $key, $value );
+			};
+		};
+		$sibling = static function ( array $input ): void {
+			$menu  = (int) wp_get_object_terms( $input['menu_item_id'], 'nav_menu', array( 'fields' => 'ids' ) )[0];
+			$items = array_diff( array_map( 'intval', get_objects_in_term( $menu, 'nav_menu' ) ), array( $input['menu_item_id'] ) );
+			update_post_meta( reset( $items ), '_menu_item_url', 'https://example.com/other' );
+		};
+		$term = static function (): array {
+			return array( 'term_id' => self::factory()->category->create(), 'taxonomy' => 'category', 'name' => 'Agent name' );
+		};
+		$comment = static function ( array $input ): callable {
+			return static function () use ( $input ): array {
+				return array( 'comment_id' => self::factory()->comment->create( array( 'comment_post_ID' => self::factory()->post->create(), 'comment_approved' => '0' ) ) ) + $input;
+			};
+		};
+		$recomment = static function ( array $input ): void {
+			wp_update_comment( array( 'comment_ID' => $input['comment_id'], 'comment_content' => 'Buy pills here' ) );
+		};
+		$block  = array( 'path' => array( 0 ), 'block' => array( 'blockName' => 'core/paragraph', 'innerHTML' => '<p>Two</p>' ) );
+		$fields = array( 'meta' => array( 'site_switchboard_bind_colour' => 'blue' ) );
+		return array(
+			'blocks'            => array( 'update-post-blocks', $post( $block ), $write( 'post_content', '<!-- wp:paragraph --><p>Theirs</p><!-- /wp:paragraph -->' ), $views ),
+			'meta'              => array( 'update-post-meta', $post( $fields ), $meta( 'site_switchboard_bind_colour', 'green' ), $views ),
+			'trash, content'    => array( 'trash-post', $post( array() ), $write( 'post_content', 'Theirs' ), $other ),
+			'trash, meta'       => array( 'trash-post', $post( array() ), $meta( 'site_switchboard_bind_colour', 'green' ), $other ),
+			'item title'        => array( 'update-menu-item', $item( array( 'title' => 'New' ) ), $write( 'post_title', 'Free money' ), $sibling ),
+			'item address'      => array( 'update-menu-item', $item( array( 'title' => 'New' ) ), $meta( '_menu_item_url', 'https://example.net/' ), $sibling ),
+			'item parent'       => array( 'update-menu-item', $item( array( 'title' => 'New' ) ), $meta( '_menu_item_menu_item_parent', '7' ), $sibling ),
+			'item position'     => array( 'update-menu-item', $item( array( 'title' => 'New' ) ), $write( 'menu_order', 9 ), $sibling ),
+			'item text'         => array( 'update-menu-item', $item( array( 'description' => 'New' ) ), $write( 'post_content', 'Theirs' ), $sibling ),
+			'item menu'         => array(
+				'update-menu-item',
+				$item( array( 'title' => 'New' ) ),
+				static function ( array $input ): void {
+					wp_set_object_terms( $input['menu_item_id'], array( wp_create_nav_menu( 'Elsewhere ' . wp_rand() ) ), 'nav_menu' );
+				},
+				$sibling,
+			),
+			'item removal'      => array( 'delete-menu-item', $item( array() ), $meta( '_menu_item_url', 'https://example.net/' ), $sibling ),
+			'term'              => array(
+				'update-term',
+				$term,
+				static function ( array $input ): void {
+					wp_update_term( $input['term_id'], 'category', array( 'description' => 'Theirs' ) );
+				},
+				static function (): void {
+					self::factory()->category->create();
+				},
+			),
+			'comment approval'  => array( 'moderate-comment', $comment( array( 'action' => 'approve' ) ), $recomment, $other ),
+			'comment edit'      => array( 'update-comment', $comment( array( 'author' => 'Pat' ) ), $recomment, $other ),
+			'settings'          => array(
+				'update-settings',
+				static function (): array {
+					return array( 'blogname' => 'Agent name' );
+				},
+				static function (): void {
+					update_option( 'blogname', 'Theirs' );
+				},
+				static function (): void {
+					update_option( 'blogdescription', 'Another tagline' );
+				},
+			),
+			'media'             => array(
+				'update-media',
+				static function (): array {
+					return array( 'media_id' => self::factory()->attachment->create( array( 'post_mime_type' => 'image/png', 'post_title' => 'Dot' ) ), 'title' => 'New' );
+				},
+				$write( 'post_title', 'Theirs' ),
+				$other,
+			),
+		);
+	}
+
+	/**
+	 * @dataProvider data_targets
+	 */
+	public function test_an_approval_covers_what_the_call_changes_as_it_was( string $tool, callable $target, callable $change, callable $unrelated ): void {
+		$this->profile();
+		Context::set( new Context( 'targets', 'app-password', $this->admin_id, 'cred' ) );
+		$input    = $target();
+		$approval = $this->approved_call( $tool, $input );
+		$change( $input );
+		$again = $this->ability( $tool, $input );
+		$this->assertWPError( $again, 'it asks again once the target changed' );
+		$this->assertSame( 'site_switchboard_approval_required', $again->get_error_code() );
+		$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
+
+		$input    = $target();
+		$approval = $this->approved_call( $tool, $input );
+		$unrelated( $input );
+		$this->assertIsArray( $this->ability( $tool, $input ), 'control: another change leaves the approval in force' );
+		$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
+	}
+
+	public function test_every_write_tool_tracks_its_target_or_has_none_to_track(): void {
+		$tracked = array_merge( array_column( $this->data_targets(), 0 ), array( 'update-post', 'replace-in-post', 'restore-revision', 'restore-post' ) );
+		// These add something new, or carry the token of a preview that is checked again.
+		$adds = array( 'create-post', 'create-term', 'create-menu', 'add-menu-item', 'create-template', 'create-redirect', 'create-woo-product', 'create-woo-coupon', 'upload-media', 'upload-media-from-url', 'create-upload-url', 'bulk-update-prices', 'bulk-update-stock' );
+		$seen = 0;
+		foreach ( wp_get_abilities() as $name => $ability ) {
+			$short = substr( $name, strlen( 'site-switchboard/' ) );
+			if ( 0 !== strpos( $name, 'site-switchboard/' ) || ! empty( $ability->get_meta()['annotations']['readonly'] ) || in_array( $short, $adds, true ) ) {
+				continue;
+			}
+			++$seen;
+			$pack = Packs::for_ability( $name );
+			$defs = $pack ? array_column( $pack->abilities, 'state_version', 'name' ) : array();
+			$this->assertTrue( in_array( $short, $tracked, true ) || isset( $defs[ $short ] ), $short );
+		}
+		$this->assertGreaterThanOrEqual( 25, $seen );
+
+		$post_id = self::factory()->post->create( array( 'post_status' => 'trash' ) );
+		$before  = StateVersion::of( 'site-switchboard/restore-post', array( 'post_id' => $post_id ) );
+		$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( 'post_content' => 'Theirs' ), array( 'ID' => $post_id ) );
+		clean_post_cache( $post_id );
+		$this->assertNotSame( $before, StateVersion::of( 'site-switchboard/restore-post', array( 'post_id' => $post_id ) ) );
+	}
+
+	public function test_a_customer_note_approval_covers_who_gets_the_email(): void {
+		$order = $this->woo_order();
+		$order->set_billing_email( 'pat@example.com' );
+		$order->save();
+		$this->approver( 'note' );
+		$input    = array( 'order_id' => $order->get_id(), 'note' => 'On its way', 'customer_note' => true );
+		$approval = $this->approved_call( 'add-woo-order-note', $input );
+		$order->set_billing_email( 'sam@example.com' );
+		$order->save();
+		$this->assertWPError( $this->ability( 'add-woo-order-note', $input ) );
+		$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
+
+		$input['note'] = 'Packed';
+		$this->approved_call( 'add-woo-order-note', $input );
+		$order->add_order_note( 'Picked from shelf 4' );
+		$this->assertIsArray( $this->ability( 'add-woo-order-note', $input ), 'control: a private note leaves it' );
+	}
+
+	public function test_an_acf_approval_covers_the_fields_it_names(): void {
+		$this->assertTrue( function_exists( 'acf_add_local_field_group' ), 'ACF is installed in the test site' );
+		acf_add_local_field_group(
+			array(
+				'key'      => 'group_site_switchboard_bind',
+				'title'    => 'Bound',
+				'fields'   => array(
+					array( 'key' => 'field_site_switchboard_bind_a', 'label' => 'Lead', 'name' => 'bind_lead', 'type' => 'text' ),
+					array( 'key' => 'field_site_switchboard_bind_b', 'label' => 'Views', 'name' => 'bind_views', 'type' => 'number' ),
+				),
+				'location' => array( array( array( 'param' => 'post_type', 'operator' => '==', 'value' => 'post' ) ) ),
+			)
+		);
+		$this->profile();
+		Context::set( new Context( 'acf', 'app-password', $this->admin_id, 'cred' ) );
+		$input    = array( 'post_id' => self::factory()->post->create(), 'values' => array( 'bind_lead' => 'Agent lead' ) );
+		$approval = $this->approved_call( 'update-acf-fields', $input );
+		update_field( 'field_site_switchboard_bind_a', 'Theirs', $input['post_id'] );
+		$this->assertWPError( $this->ability( 'update-acf-fields', $input ) );
+		$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
+
+		$input['values']['bind_lead'] = 'Second lead';
+		$this->approved_call( 'update-acf-fields', $input );
+		update_field( 'field_site_switchboard_bind_b', 7, $input['post_id'] );
+		$this->assertIsArray( $this->ability( 'update-acf-fields', $input ), 'control: another field leaves it' );
 	}
 
 	public function test_a_post_approval_ignores_meta_and_fields_the_call_does_not_touch(): void {

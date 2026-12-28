@@ -487,13 +487,33 @@ final class Menus {
 		$out = array();
 		foreach ( $ids as $id ) {
 			$post = get_post( $id );
-			if ( ! $post ) {
-				continue;
+			if ( $post ) {
+				$out[] = self::link_state( $post );
 			}
-			$item  = wp_setup_nav_menu_item( $post );
-			$out[] = array( $id, $post->post_status, (string) $item->title, (string) $item->url, (string) $item->type, (string) $item->object, (int) $item->object_id, (int) $item->menu_item_parent, (int) $item->menu_order, (string) $item->target );
 		}
 		return $out;
+	}
+
+	/**
+	 * @return array<int,mixed>
+	 */
+	private static function link_state( \WP_Post $post ): array {
+		$item = wp_setup_nav_menu_item( clone $post );
+		return array( $post->ID, $post->post_status, (string) $item->title, (string) $item->url, (string) $item->type, (string) $item->object, (int) $item->object_id, (int) $item->menu_item_parent, (int) $item->menu_order, (string) $item->target );
+	}
+
+	/**
+	 * What an approval of a change to one menu item is bound to.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	public static function item_state( array $input ): string {
+		$found = self::locate( $input );
+		if ( is_wp_error( $found ) ) {
+			return '';
+		}
+		$post = get_post( $found[1] );
+		return Write::exact( array( $found[0], self::link_state( $post ), $post->post_content ) );
 	}
 
 	/**
