@@ -417,6 +417,48 @@ class Test_Data_Lifecycle extends TestCase {
 		$this->assertStringContainsString( 'b***@e***', $values );
 	}
 
+	public function test_an_export_masks_other_people_in_every_payload_column(): void {
+		global $wpdb;
+		list( $subject, $email ) = $this->subject();
+		Settings::update( array( 'share_customer_contact' => true ) );
+		$prefixed = 'joint.' . $email;
+		$longer   = $email . '.au';
+
+		$id = $this->approval( $subject, wp_json_encode( array( 'own' => $email, 'cc' => 'carol@example.org', 'a' => $prefixed, 'b' => $longer ) ) );
+		$wpdb->update(
+			Schema::table( 'approvals' ),
+			array( 'preview' => wp_json_encode( array( 'title' => 'Card', 'facts' => array(), 'code' => 'Ring Dan Vella on +356 2123 4567' ) ) ),
+			array( 'id' => $id )
+		);
+		Audit::log(
+			'note',
+			array(
+				'to'     => $email,
+				'also'   => 'erin@example.org',
+				'before' => $prefixed,
+				'after'  => $longer,
+			)
+		);
+		$this->approval( $subject, 'not JSON: ' . $email . ' and frank@example.org' );
+		$this->approval( $subject, 'plain words for ' . $email );
+
+		$items  = Privacy::export( $email, 1 )['data'];
+		$values = array();
+		foreach ( $items as $item ) {
+			foreach ( $item['data'] as $pair ) {
+				$values[] = (string) $pair['value'];
+			}
+		}
+		$all = implode( "\n", $values );
+		foreach ( array( $prefixed, $longer, 'carol@example.org', 'erin@example.org', 'frank@example.org', 'Dan Vella', '2123 4567' ) as $other ) {
+			$this->assertStringNotContainsString( $other, $all );
+		}
+		$this->assertStringContainsString( '"own":"' . $email . '"', $all );
+		$this->assertStringContainsString( '"to":"' . $email . '"', $all );
+		$this->assertContains( 'plain words for ' . $email, $values );
+		$this->assertStringContainsString( 'not JSON: ', $all );
+	}
+
 	public function test_lookalike_addresses_are_neither_exported_nor_erased(): void {
 		list( , $email ) = $this->subject();
 

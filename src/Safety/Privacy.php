@@ -279,7 +279,7 @@ final class Privacy {
 	 * @param array<string,mixed> $row
 	 */
 	private static function holds_email( array $table, array $row, string $email ): bool {
-		$pattern = '/(?<![A-Za-z0-9._%+\-])' . preg_quote( $email, '/' ) . '(?![A-Za-z0-9\-]|\.[A-Za-z0-9])/i';
+		$pattern = self::address_pattern( $email );
 		foreach ( $table['payload'] as $column ) {
 			$raw     = (string) $row[ $column ];
 			$decoded = json_decode( $raw, true );
@@ -318,22 +318,25 @@ final class Privacy {
 	}
 
 	/**
-	 * A stored preview or snapshot with other people's contact details masked,
-	 * whether or not the site shows them to AI agents.
+	 * A stored payload with other people's contact details masked, whether or
+	 * not the site shows them to AI agents.
 	 */
-	private static function without_others( string $stored, string $email ): string {
+	private static function without_others( string $stored, string $email, bool $preview ): string {
 		$value = json_decode( $stored, true );
-		if ( ! is_array( $value ) ) {
-			return $stored;
+		$json  = null !== $value || 'null' === trim( $stored );
+		if ( ! $json ) {
+			$value = $stored;
 		}
-		// A preview keeps a copy with names masked, which leaves the text out.
-		if ( isset( $value['masked'] ) && is_array( $value['masked'] ) ) {
-			$value = array_merge( $value['masked'], array( 'code' => $value['code'] ?? '' ) );
+		// Names and phone numbers are told by their key, so a preview's plain text code stays out, as it does from the masked copy.
+		if ( $preview && is_array( $value ) ) {
+			$value = is_array( $value['masked'] ?? null ) ? $value['masked'] : $value;
+			unset( $value['code'] );
 		}
 		add_filter( 'site_switchboard_share_customer_contact', '__return_false', PHP_INT_MAX );
 		$masked = Redact::personal( $value, array(), true );
 		remove_filter( 'site_switchboard_share_customer_contact', '__return_false', PHP_INT_MAX );
-		return (string) wp_json_encode( self::keeping_own( $value, $masked, $email ), JSON_UNESCAPED_SLASHES );
+		$kept = self::keeping_own( $value, $masked, $email );
+		return $json ? (string) wp_json_encode( $kept, JSON_UNESCAPED_SLASHES ) : (string) $kept;
 	}
 
 	/**
@@ -351,7 +354,18 @@ final class Privacy {
 			}
 			return $masked;
 		}
-		return is_string( $value ) && false !== stripos( $value, $email ) && array() === Redact::contact_spans( str_ireplace( $email, ' ', $value ) ) ? $value : $masked;
+		if ( ! is_string( $value ) || ! preg_match( self::address_pattern( $email ), $value ) ) {
+			return $masked;
+		}
+		$rest = preg_replace( self::address_pattern( $email ), ' ', $value );
+		return null !== $rest && array() === Redact::contact_spans( $rest ) ? $value : $masked;
+	}
+
+	/**
+	 * Matches the whole address only, not one that merely contains it.
+	 */
+	private static function address_pattern( string $email ): string {
+		return '/(?<![A-Za-z0-9._%+\-])' . preg_quote( $email, '/' ) . '(?![A-Za-z0-9\-]|\.[A-Za-z0-9])/i';
 	}
 
 	/**
@@ -411,10 +425,9 @@ final class Privacy {
 		// Payloads can hold other people's data, so they're exported only when they hold this person's address.
 		if ( self::holds_email( $table, $row, $email ) ) {
 			foreach ( $table['payload'] as $column ) {
-				$value  = (string) $row[ $column ];
 				$data[] = array(
 					'name'  => $column,
-					'value' => in_array( $column, array( 'preview', 'before', 'after' ), true ) ? self::without_others( $value, $email ) : $value,
+					'value' => self::without_others( (string) $row[ $column ], $email, 'preview' === $column ),
 				);
 			}
 		}
