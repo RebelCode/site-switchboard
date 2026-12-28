@@ -69,7 +69,7 @@
 	.site-switchboard-preview-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
 	.site-switchboard-preview-facts dd { margin-block-end: 6px; }
 }
-@container (width >= 660px) {
+@container (width >= 760px) {
 	.site-switchboard-preview-facts { grid-template-columns: repeat(2, max-content minmax(0, 1fr)); column-gap: 16px; }
 }
 .site-switchboard-preview-list-label { font-weight: 600; margin: 6px 0 2px; }
@@ -162,7 +162,7 @@
 /* Code keeps its own reading direction on a right-to-left site. */
 .site-switchboard-raw pre, .site-switchboard-preview-code, .site-switchboard-diff table.diff td, .site-switchboard-field-value { unicode-bidi: plaintext; }
 .site-switchboard-run-banner form { margin: 0 0 8px; }
-.site-switchboard-run-panel { max-width: 640px; margin: 12px 0 16px; }
+.site-switchboard-run-panel { margin: 12px 0 16px; }
 .site-switchboard-run-abilities { display: grid; gap: 4px; max-height: 220px; overflow: auto; padding: 8px 0; }
 .site-switchboard-run-abilities label { overflow-wrap: anywhere; }
 .site-switchboard-card-actions .button { margin: 0 4px 4px 0; }
