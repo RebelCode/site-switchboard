@@ -237,7 +237,7 @@ final class ElementorTree {
 	 * @param array<int,mixed> $after
 	 * @return array<int,string>
 	 */
-	public static function compare( array $before, array $after ): array {
+	public static function compare( array $before, array $after, bool &$code = false, bool &$masked = false ): array {
 		$old   = self::by_id( $before );
 		$new   = self::by_id( $after );
 		$lines = array();
@@ -257,11 +257,19 @@ final class ElementorTree {
 			$type = self::type_of( $entry['element'] );
 			$was  = Support::arr( $old[ $id ]['element']['settings'] ?? null );
 			$now  = Support::arr( $entry['element']['settings'] ?? null );
-			foreach ( ElementorSettings::describe( $type, ElementorSettings::controls( $type ), ElementorSettings::changed_keys( $was, $now ), ElementorSettings::mask( $was ), ElementorSettings::mask( $now ), true ) as $line ) {
+			foreach ( ElementorSettings::compare( $type, ElementorSettings::controls( $type ), $was, $now, $code, $masked ) as $line ) {
 				$lines[] = $name . '. ' . $line;
 			}
 		}
-		if ( ! $lines && self::shape( $before ) !== self::shape( $after ) ) {
+		$order = array( array(), array() );
+		foreach ( array( $old, $new ) as $side => $entries ) {
+			foreach ( $entries as $id => $entry ) {
+				if ( isset( $old[ $id ], $new[ $id ] ) && $old[ $id ]['parent'] === $new[ $id ]['parent'] ) {
+					$order[ $side ][ $entry['parent'] ][] = $id;
+				}
+			}
+		}
+		if ( $order[0] != $order[1] || ( ! $lines && self::shape( $before ) !== self::shape( $after ) ) ) { // phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- the order of the parents themselves does not matter.
 			$lines[] = __( 'The order of the elements changed', 'site-switchboard' );
 		}
 		return $lines;
@@ -331,14 +339,44 @@ final class ElementorTree {
 			}
 		}
 		foreach ( $content_only ? $this->changed : array() as $id => $keys ) {
-			$controls = ElementorSettings::controls( self::type_of( (array) $this->get( (string) $id ) ) );
-			foreach ( $keys as $key ) {
-				if ( 'content' !== ( $controls[ $key ]['tab'] ?? '' ) ) {
-					return self::design_error();
-				}
+			if ( self::styles( self::type_of( (array) $this->get( (string) $id ) ), $keys ) ) {
+				return self::design_error();
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * @param array<int,string> $keys
+	 */
+	private static function styles( string $type, array $keys ): bool {
+		$controls = ElementorSettings::controls( $type );
+		foreach ( $keys as $key ) {
+			if ( 'content' !== ( $controls[ $key ]['tab'] ?? '' ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether two designs differ in more than their content.
+	 *
+	 * @param array<int,mixed> $before
+	 * @param array<int,mixed> $after
+	 */
+	public static function redesigns( array $before, array $after ): bool {
+		if ( self::shape( $before ) !== self::shape( $after ) ) {
+			return true;
+		}
+		$old = self::by_id( $before );
+		foreach ( self::by_id( $after ) as $id => $entry ) {
+			$keys = ElementorSettings::changed_keys( Support::arr( $old[ $id ]['element']['settings'] ?? null ), Support::arr( $entry['element']['settings'] ?? null ) );
+			if ( self::styles( self::type_of( $entry['element'] ), $keys ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public static function design_error(): \WP_Error {
@@ -539,6 +577,17 @@ final class ElementorTree {
 			$line            = sprintf( __( 'Move %1$s from %2$s to %3$s', 'site-switchboard' ), self::name( $element ), $from, $to );
 			$this->lines[]   = $line;
 			$this->details[] = $line . self::inside( $element );
+			self::walk(
+				array( $element ),
+				function ( array $moved ): void {
+					foreach ( ElementorSettings::mixed_up_media( ElementorSettings::controls( self::type_of( $moved ) ), Support::arr( $moved['settings'] ?? null ), $this->masked ) as $file ) {
+						/* translators: 1: element, 2: one of its settings and the file it shows */
+						$note            = sprintf( __( 'In the moved %1$s. %2$s', 'site-switchboard' ), self::name( $moved ), $file );
+						$this->lines[]   = $note;
+						$this->details[] = $note;
+					}
+				}
+			);
 		}
 		return null;
 	}
@@ -565,6 +614,10 @@ final class ElementorTree {
 					$error = ElementorSettings::typed_error( $name );
 				} elseif ( ! ElementorSettings::may_place_code( $name ) && ElementorSettings::code_in( $name, Support::arr( $element['settings'] ?? null ) ) ) {
 					$error = ElementorSettings::code_error( self::name( $element ) );
+				} else {
+					$controls = ElementorSettings::controls( $name );
+					$settings = Support::arr( $element['settings'] ?? null );
+					$error    = ElementorSettings::settle_media( $name, $controls, array(), $settings, ElementorSettings::files_in( $controls, $settings ) );
 				}
 			}
 		);
@@ -600,12 +653,13 @@ final class ElementorTree {
 			array( $source ),
 			function ( array $element ): void {
 				$name     = self::type_of( $element );
+				$controls = ElementorSettings::controls( $name );
 				$settings = Support::arr( $element['settings'] ?? null );
 				$keys     = array_keys( ElementorSettings::code_in( $name, $settings ) );
 				if ( $keys ) {
-					$this->detail_new( $element, ElementorSettings::describe( $name, ElementorSettings::controls( $name ), $keys, array(), ElementorSettings::mask( $settings ), true ) );
+					$this->detail_new( $element, ElementorSettings::changes( $name, $controls, $keys, array(), $settings, true ) );
 					$this->code   = true;
-					$this->masked = $this->masked || ElementorSettings::hides( $settings, $keys );
+					$this->masked = $this->masked || ElementorSettings::hides( $controls, $settings, $keys );
 				}
 			}
 		);

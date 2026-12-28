@@ -17,7 +17,7 @@ defined( 'ABSPATH' ) || exit;
  */
 final class ElementorKit {
 
-	private const LISTS     = array(
+	public const LISTS      = array(
 		'colors' => array( 'system_colors', 'custom_colors' ),
 		'fonts'  => array( 'system_typography', 'custom_typography' ),
 	);
@@ -251,8 +251,7 @@ final class ElementorKit {
 						'kind'  => $kind,
 						'title' => $new['title'],
 					);
-					/* translators: 1: name of the colour or font, 2: its values */
-					$lines[] = sprintf( 'colors' === $kind ? __( 'New colour "%1$s": %2$s', 'site-switchboard' ) : __( 'New font "%1$s": %2$s', 'site-switchboard' ), $new['title'], self::summary( $fields ) );
+					$lines[] = self::added_line( $kind, $fields );
 					continue;
 				}
 				$found = false;
@@ -271,8 +270,7 @@ final class ElementorKit {
 						);
 						if ( $diff ) {
 							$stored[ $list ][ $index ] = array_merge( $item, $diff );
-							/* translators: 1: name of the colour or font, 2: old values, 3: new values */
-							$lines[] = sprintf( 'colors' === $kind ? __( 'Colour "%1$s": %2$s to %3$s', 'site-switchboard' ) : __( 'Font "%1$s": %2$s to %3$s', 'site-switchboard' ), (string) ( $item['title'] ?? $id ), self::summary( array_merge( array_fill_keys( array_keys( $diff ), '' ), array_intersect_key( $item, $diff ) ) ), self::summary( $diff ) );
+							$lines[] = self::changed_line( $kind, (string) ( $item['title'] ?? $id ), $item, $diff );
 						}
 					}
 				}
@@ -297,6 +295,71 @@ final class ElementorKit {
 			'lines'    => $lines,
 			'created'  => $created,
 		);
+	}
+
+	/**
+	 * What differs between two recorded site styles, in words. A list that was
+	 * never saved holds Elementor's defaults.
+	 *
+	 * @param array<string,mixed> $before
+	 * @param array<string,mixed> $after
+	 * @return array<int,string>
+	 */
+	public static function compare( array $before, array $after ): array {
+		$lines = array();
+		foreach ( self::LISTS as $kind => $lists ) {
+			foreach ( $lists as $list ) {
+				if ( ! isset( $before[ $list ] ) && ! isset( $after[ $list ] ) ) {
+					continue;
+				}
+				$kit     = self::kit();
+				$default = is_wp_error( $kit ) ? array() : Support::arr( $kit->get_controls( $list )['default'] ?? null );
+				$old     = array_column( Support::arr( $before[ $list ] ?? $default ), null, '_id' );
+				$new     = array_column( Support::arr( $after[ $list ] ?? $default ), null, '_id' );
+				foreach ( array_diff_key( $old, $new ) as $id => $item ) {
+					/* translators: %s: element */
+					$lines[] = sprintf( __( 'Removed %s', 'site-switchboard' ), (string) ( $item['title'] ?? $id ) );
+				}
+				foreach ( $new as $id => $item ) {
+					unset( $item['_id'] );
+					if ( ! isset( $old[ $id ] ) ) {
+						$lines[] = self::added_line( $kind, $item );
+						continue;
+					}
+					$was  = array_diff_key( $old[ $id ], array( '_id' => '' ) );
+					$diff = array_filter(
+						array_udiff_assoc( $item + array_fill_keys( array_keys( $was ), '' ), $was, array( Elementor::class, 'differ' ) ),
+						static function ( $value, $key ) use ( $was ): bool {
+							// Saving fills in the fields a font never had.
+							return self::PREFIX . 'typography' !== $key && ( ! self::is_unset( $value ) || ! self::is_unset( $was[ $key ] ?? '' ) );
+						},
+						ARRAY_FILTER_USE_BOTH
+					);
+					if ( $diff ) {
+						$lines[] = self::changed_line( $kind, (string) ( $was['title'] ?? $id ), $was, $diff );
+					}
+				}
+			}
+		}
+		return $lines;
+	}
+
+	/**
+	 * @param array<string,mixed> $fields
+	 */
+	private static function added_line( string $kind, array $fields ): string {
+		$fields = array_diff_key( $fields, array_filter( $fields, array( __CLASS__, 'is_unset' ) ) );
+		/* translators: 1: name of the colour or font, 2: its values */
+		return sprintf( 'colors' === $kind ? __( 'New colour "%1$s": %2$s', 'site-switchboard' ) : __( 'New font "%1$s": %2$s', 'site-switchboard' ), (string) ( $fields['title'] ?? '' ), self::summary( $fields ) );
+	}
+
+	/**
+	 * @param array<string,mixed> $was
+	 * @param array<string,mixed> $diff
+	 */
+	private static function changed_line( string $kind, string $title, array $was, array $diff ): string {
+		/* translators: 1: name of the colour or font, 2: old values, 3: new values */
+		return sprintf( 'colors' === $kind ? __( 'Colour "%1$s": %2$s to %3$s', 'site-switchboard' ) : __( 'Font "%1$s": %2$s to %3$s', 'site-switchboard' ), $title, self::summary( array_merge( array_fill_keys( array_keys( $diff ), '' ), array_intersect_key( $was, $diff ) ) ), self::summary( $diff ) );
 	}
 
 	/**
@@ -371,6 +434,13 @@ final class ElementorKit {
 	}
 
 	/**
+	 * @param mixed $value
+	 */
+	private static function is_unset( $value ): bool {
+		return '' === ( is_array( $value ) ? (string) ( $value['size'] ?? '' ) : (string) $value );
+	}
+
+	/**
 	 * @param array<string,mixed> $fields
 	 */
 	private static function summary( array $fields ): string {
@@ -380,7 +450,7 @@ final class ElementorKit {
 				continue;
 			}
 			if ( is_array( $value ) ) {
-				$value = ( $value['size'] ?? '' ) . ( $value['unit'] ?? '' );
+				$value = self::is_unset( $value ) ? '' : $value['size'] . ( $value['unit'] ?? '' );
 			}
 			$name    = str_replace( '_', ' ', 0 === strpos( (string) $key, self::PREFIX ) ? substr( (string) $key, strlen( self::PREFIX ) ) : (string) $key );
 			$value   = '' === (string) $value ? __( 'not set', 'site-switchboard' ) : (string) $value;
@@ -445,7 +515,7 @@ final class ElementorKit {
 		return true;
 	}
 
-	private static function rebuild( int $id ): void {
+	public static function rebuild( int $id ): void {
 		if ( Elementor::active() ) {
 			Plugin::$instance->files_manager->clear_cache();
 			Plugin::$instance->documents->get( $id, false );
@@ -461,6 +531,18 @@ final class ElementorKit {
 		if ( is_wp_error( $prepared ) ) {
 			return null;
 		}
+		return array(
+			'kind'  => 'elementor',
+			'title' => __( 'Changes to the site\'s Elementor colours and fonts', 'site-switchboard' ),
+			'facts' => array( self::reach() ),
+			'lists' => array( array( __( 'What changes', 'site-switchboard' ), $prepared['lines'] ) ),
+		);
+	}
+
+	/**
+	 * @return array{0:string,1:string}
+	 */
+	public static function reach(): array {
 		$pages = new \WP_Query(
 			array(
 				'post_type'      => array_values( get_post_types_by_support( 'elementor' ) ),
@@ -473,16 +555,9 @@ final class ElementorKit {
 		);
 		$count = (int) $pages->found_posts;
 		return array(
-			'kind'  => 'elementor',
-			'title' => __( 'Changes to the site\'s Elementor colours and fonts', 'site-switchboard' ),
-			'facts' => array(
-				array(
-					__( 'Affects', 'site-switchboard' ),
-					/* translators: %d: number of pages */
-					sprintf( _n( 'The whole site: %d published page or template is built with Elementor, and it changes where it uses these colours or fonts', 'The whole site: %d published pages and templates are built with Elementor, and each changes where it uses these colours or fonts', $count, 'site-switchboard' ), $count ),
-				),
-			),
-			'lists' => array( array( __( 'What changes', 'site-switchboard' ), $prepared['lines'] ) ),
+			__( 'Affects', 'site-switchboard' ),
+			/* translators: %d: number of pages */
+			sprintf( _n( 'The whole site: %d published page or template is built with Elementor, and it changes where it uses these colours or fonts', 'The whole site: %d published pages and templates are built with Elementor, and each changes where it uses these colours or fonts', $count, 'site-switchboard' ), $count ),
 		);
 	}
 }

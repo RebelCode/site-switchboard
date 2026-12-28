@@ -7,6 +7,7 @@ namespace RebelCode\SiteSwitchboard\Safety;
 use RebelCode\SiteSwitchboard\Abilities\Catalog;
 use RebelCode\SiteSwitchboard\Abilities\Posts;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
+use RebelCode\SiteSwitchboard\Abilities\Revisions;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerce;
 use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerceWrites;
@@ -74,6 +75,9 @@ final class StateVersion {
 				);
 			}
 			return $version;
+		}
+		if ( 'restore-revision' === $short ) {
+			return Revisions::state( $input );
 		}
 		return Packs::state_version( $ability, $input );
 	}

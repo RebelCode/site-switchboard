@@ -11,9 +11,6 @@ class Test_WooCommerce_Adapter extends TestCase {
 
 	public function set_up(): void {
 		parent::set_up();
-		if ( getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) ) {
-			$this->markTestSkipped( 'These tests cover the case where our adapter copy is the one in use.' );
-		}
 		if ( ! class_exists( 'WooCommerce' ) ) {
 			$this->fail( 'WooCommerce must be installed in the test site for these tests.' );
 		}
@@ -71,7 +68,7 @@ class Test_WooCommerce_Adapter extends TestCase {
 			$body['params'] = $params;
 		}
 		$request->set_body( wp_json_encode( $body ) );
-		$response = $server->dispatch( $request );
+		$response = apply_filters( 'rest_post_dispatch', $server->dispatch( $request ), $server, $request );
 		return array(
 			'status'  => $response->get_status(),
 			'headers' => $response->get_headers(),
@@ -93,19 +90,20 @@ class Test_WooCommerce_Adapter extends TestCase {
 		return $this->fresh_rest_server();
 	}
 
-	public function test_our_adapter_copy_serves_the_site_even_with_woocommerce_active(): void {
+	public function test_the_expected_adapter_copy_serves_the_site_with_woocommerce_active(): void {
 		$info = Compat::info();
-		$this->assertSame( 'site-switchboard', $info['source'] );
-		$this->assertTrue( $info['modern'] );
-		$this->assertTrue( version_compare( $info['version'], '0.7.2', '>=' ) );
+		$ours = 'site-switchboard' === $this->expected_adapter();
+		$this->assertSame( $this->expected_adapter(), $info['source'] );
+		$this->assertSame( 'woocommerce' !== $this->expected_adapter(), $info['modern'] );
+		$this->assertSame( $ours, version_compare( $info['version'], '0.7.2', '>=' ), $info['version'] );
 	}
 
-	public function test_our_adapter_copy_is_new_enough_for_woocommerce_abilities(): void {
+	public function test_only_our_adapter_copy_is_new_enough_for_woocommerce_abilities(): void {
 		$notice = '\Automattic\WooCommerce\Internal\MCP\McpAdapterVersionNotice';
 		if ( ! class_exists( $notice ) ) {
 			$this->markTestSkipped( 'WooCommerce before 11.4 has no adapter version requirement.' );
 		}
-		$this->assertTrue( version_compare( \WP\MCP\Core\McpAdapter::VERSION, $notice::MIN_VERSION, '>=' ), \WP\MCP\Core\McpAdapter::VERSION . ' against ' . $notice::MIN_VERSION );
+		$this->assertSame( 'site-switchboard' === $this->expected_adapter(), version_compare( \WP\MCP\Core\McpAdapter::VERSION, $notice::MIN_VERSION, '>=' ), \WP\MCP\Core\McpAdapter::VERSION . ' against ' . $notice::MIN_VERSION );
 	}
 
 	public function test_woocommerce_own_mcp_server_still_lists_and_runs_tools_on_our_adapter(): void {

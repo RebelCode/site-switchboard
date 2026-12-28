@@ -9,9 +9,10 @@ defined( 'ABSPATH' ) || exit;
 final class Compat {
 
 	/**
-	 * Adapters from 0.7 on expose tool lookup by name and the list and call
-	 * filters. Older copies, such as the one WooCommerce bundles, have none of
-	 * them, so the request is handled at the REST layer instead.
+	 * Newer adapters, 0.6.1 among them, expose tool lookup by name and the list
+	 * and call filters. Older copies, such as the one WooCommerce bundled up to
+	 * 11.2, have none of them, so the request is handled at the REST layer
+	 * instead.
 	 */
 	public static function is_modern(): bool {
 		return class_exists( '\WP\MCP\Core\McpServer' ) && method_exists( '\WP\MCP\Core\McpServer', 'get_mcp_tool' );

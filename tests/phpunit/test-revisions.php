@@ -2,7 +2,10 @@
 
 namespace RebelCode\SiteSwitchboard\Tests;
 
+use RebelCode\SiteSwitchboard\Safety\Context;
+use RebelCode\SiteSwitchboard\Safety\Guard;
 use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Safety\StateVersion;
 
 class Test_Revisions extends AbilitiesTestCase {
 
@@ -65,6 +68,65 @@ class Test_Revisions extends AbilitiesTestCase {
 		$this->assertWPError( $stale );
 		$this->assertSame( 'site_switchboard_conflict', $stale->get_error_code() );
 		$this->assertSame( 'Third body', get_post( $id )->post_content );
+	}
+
+	public function test_an_approval_covers_the_post_and_the_revision_as_they_were_shown(): void {
+		$this->require_approval();
+		Context::set( new Context( 'revision-approval', 'app-password', $this->admin_id, 'cred' ) );
+		register_post_meta( 'post', 'subtitle', array( 'type' => 'string', 'single' => true, 'show_in_rest' => true, 'revisions_enabled' => true ) );
+		global $wpdb;
+		$edits = array(
+			'the post\'s text'      => static function ( int $id ): void {
+				wp_update_post( array( 'ID' => $id, 'post_content' => 'Typed by a person' ) );
+			},
+			'the post\'s own field' => static function ( int $id ): void {
+				update_post_meta( $id, 'subtitle', 'By a person' );
+			},
+			'the revision'          => static function ( int $id, int $revision ) use ( $wpdb ): void {
+				$wpdb->update( $wpdb->posts, array( 'post_content' => 'Another autosave' ), array( 'ID' => $revision ) );
+			},
+			'the revision\'s field' => static function ( int $id, int $revision ): void {
+				update_metadata( 'post', $revision, 'subtitle', 'Another autosave' );
+			},
+		);
+		foreach ( $edits as $what => $edit ) {
+			list( $id, $revisions ) = $this->post_with_revisions();
+			wp_publish_post( $id );
+			$revision = $revisions[0]->ID;
+			$input    = array( 'post_id' => $id, 'revision_id' => $revision );
+			$held     = $this->run_ability( 'restore-revision', $input );
+			$this->assertWPError( $held );
+			$approval = (int) $held->get_error_data()['approval_id'];
+			$this->assertTrue( Guard::decide( $approval, Guard::STATUS_APPROVED, $this->admin_id ) );
+
+			$edit( $id, $revision );
+			clean_post_cache( $id );
+			clean_post_cache( $revision );
+			$now   = get_post( $id )->post_content;
+			$again = $this->run_ability( 'restore-revision', $input );
+			$this->assertWPError( $again, $what );
+			$this->assertSame( 'site_switchboard_approval_required', $again->get_error_code(), $what );
+			$this->assertNotSame( $approval, (int) $again->get_error_data()['approval_id'], $what );
+			$this->assertSame( $now, get_post( $id )->post_content, $what );
+
+			$this->assertTrue( Guard::decide( (int) $again->get_error_data()['approval_id'], Guard::STATUS_APPROVED, $this->admin_id ) );
+			update_post_meta( $id, 'views', '12' );
+			$this->assertOk( $this->run_ability( 'restore-revision', $input ) );
+			$this->assertSame( get_post( $revision )->post_content, get_post( $id )->post_content, $what );
+		}
+	}
+
+	public function test_every_revision_of_a_post_has_a_state_and_no_other_has(): void {
+		list( $id, $revisions ) = $this->post_with_revisions();
+		list( $other )          = $this->post_with_revisions();
+		$states                 = array();
+		foreach ( $revisions as $revision ) {
+			$states[] = StateVersion::of( 'site-switchboard/restore-revision', array( 'post_id' => $id, 'revision_id' => $revision->ID ) );
+		}
+		$this->assertGreaterThanOrEqual( 2, count( $states ) );
+		$this->assertNotContains( '', $states );
+		$this->assertCount( count( $states ), array_unique( $states ) );
+		$this->assertSame( '', StateVersion::of( 'site-switchboard/restore-revision', array( 'post_id' => $other, 'revision_id' => $revisions[0]->ID ) ) );
 	}
 
 	public function test_people_who_cannot_edit_the_post_are_denied(): void {
