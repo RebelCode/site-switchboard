@@ -1050,6 +1050,107 @@ class Test_Approval_Binding extends TestCase {
 		$this->assertSame( '20.00', wc_get_product( $ids[1] )->get_regular_price( 'edit' ) );
 	}
 
+	/**
+	 * @return array<string,array{0:bool,1:callable,2?:callable}> Whether it's a variation, the change, and what WooCommerce names variations.
+	 */
+	public function data_changes_that_make_it_another_item(): array {
+		$rename  = static function ( int $id ): void {
+			$product = wc_get_product( $id );
+			$product->set_name( 'Chandelier' );
+			$product->save();
+		};
+		$resize  = static function ( int $id ): void {
+			$variation = wc_get_product( $id );
+			$variation->set_attributes( array( 'size' => 'M' ) );
+			$variation->save();
+		};
+		$parent  = static function ( int $id ) use ( $rename ): void {
+			$rename( wc_get_product( $id )->get_parent_id() );
+		};
+		$no_size = static function ( $title, $product, $base ) {
+			return $base;
+		};
+		$fixed   = static function () {
+			return 'Small';
+		};
+		return array(
+			'product renamed'                    => array( false, $rename ),
+			'another size'                       => array( true, $resize ),
+			'another size the name leaves out'   => array( true, $resize, $no_size ),
+			'parent renamed'                     => array( true, $parent ),
+			'parent renamed, variation name not' => array( true, $parent, $fixed ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_changes_that_make_it_another_item
+	 */
+	public function test_an_approval_does_not_carry_over_to_an_item_that_became_another( bool $variation, callable $change, ?callable $title = null ): void {
+		$this->approver( 'another-item' );
+		if ( $title ) {
+			add_filter( 'woocommerce_product_variation_title', $title, 10, 3 );
+		}
+		$own   = $variation ? array( 'update-woo-product-variation', 'variation_id' ) : array( 'update-woo-product', 'product_id' );
+		$calls = array(
+			array( 'update-woo-product-price', 'product_id', array( 'regular_price' => '25.00' ) ),
+			array( 'update-woo-product-stock', 'product_id', array( 'stock_quantity' => 50 ) ),
+			array( $own[0], $own[1], array( 'regular_price' => '25.00' ) ),
+		);
+		if ( $variation ) {
+			$calls[] = array( $own[0], $own[1], array( 'stock_quantity' => 50 ) );
+		}
+		foreach ( $calls as list( $tool, $key, $fields ) ) {
+			$label    = $tool . ' ' . key( $fields );
+			$id       = $this->woo_product( array( 'variation' => $variation ) );
+			$input    = array( $key => $id ) + $fields;
+			$approval = $this->approved_call( $tool, $input );
+			$change( $id );
+
+			$held = $this->ability( $tool, $input );
+			$this->assertWPError( $held, $label );
+			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $label );
+			$this->assertNotSame( $approval, (int) $held->get_error_data()['approval_id'], $label );
+			$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ), $label );
+			$this->assertSame( '20.00', wc_get_product( $id )->get_regular_price( 'edit' ), $label );
+			$this->assertSame( 10, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ), $label );
+
+			if ( isset( $fields['regular_price'] ) ) {
+				$sold  = $this->woo_product( array( 'variation' => $variation ) );
+				$input = array( $key => $sold ) + $fields;
+				$this->approved_call( $tool, $input );
+				$this->sell( $sold );
+				$this->assertIsArray( $this->ability( $tool, $input ), $label . ' control: a sale leaves it' );
+				$this->assertSame( '25.00', wc_get_product( $sold )->get_regular_price( 'edit' ), $label );
+			}
+		}
+	}
+
+	/**
+	 * @dataProvider data_changes_that_make_it_another_item
+	 */
+	public function test_a_bulk_token_is_void_once_an_item_became_another( bool $variation, callable $change, ?callable $title = null ): void {
+		$this->approver( 'another-bulk-item' );
+		if ( $title ) {
+			add_filter( 'woocommerce_product_variation_title', $title, 10, 3 );
+		}
+		foreach ( array( 'bulk-update-prices' => array( 'value' => 25 ), 'bulk-update-stock' => array( 'quantity' => 50 ) ) as $tool => $fields ) {
+			$ids              = array( $this->woo_product( array( 'variation' => $variation ) ), $this->woo_product() );
+			$input            = array( 'product_ids' => $ids, 'mode' => 'set' ) + $fields;
+			$input['token']   = $this->ability( $tool, $input )['token'];
+			$input['confirm'] = true;
+			$this->approved_call( $tool, $input );
+			$change( $ids[0] );
+
+			$result = $this->ability( $tool, $input );
+			$this->assertWPError( $result, $tool );
+			$this->assertSame( 'site_switchboard_preview_changed', $result->get_error_code(), $tool );
+			foreach ( $ids as $id ) {
+				$this->assertSame( '20.00', wc_get_product( $id )->get_regular_price( 'edit' ), $tool );
+				$this->assertSame( 10, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ), $tool );
+			}
+		}
+	}
+
 	public function test_a_sale_that_changes_which_products_match_voids_a_bulk_price_token(): void {
 		$term  = self::factory()->term->create( array( 'taxonomy' => 'product_cat' ) );
 		$ids   = array( $this->woo_product( array( 'category_ids' => array( $term ) ) ), $this->woo_product( array( 'category_ids' => array( $term ) ) ) );

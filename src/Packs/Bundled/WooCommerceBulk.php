@@ -839,6 +839,7 @@ final class WooCommerceBulk {
 		$manage = $product->get_manage_stock( 'edit' );
 		return array(
 			'id'           => $product->get_id(),
+			'item'         => WooCommerce::product_identity( $product ),
 			'type'         => $product->get_type(),
 			'status'       => (string) $product->get_status( 'edit' ),
 			'regular'      => (string) $product->get_regular_price( 'edit' ),

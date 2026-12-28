@@ -393,6 +393,22 @@ final class WooCommerce {
 	}
 
 	/**
+	 * What tells an approver which product a request is about. WooCommerce
+	 * leaves the attributes out of some variation names.
+	 *
+	 * @return array<string,mixed>
+	 */
+	public static function product_identity( \WC_Product $product ): array {
+		$identity = array( 'name' => (string) $product->get_name( 'edit' ) );
+		if ( $product->is_type( 'variation' ) ) {
+			$parent                 = self::product( (int) $product->get_parent_id( 'edit' ) );
+			$identity['attributes'] = $product->get_attributes( 'edit' );
+			$identity['parent']     = null === $parent ? '' : (string) $parent->get_name( 'edit' );
+		}
+		return $identity;
+	}
+
+	/**
 	 * A product with everything its page is made of: the variations of a
 	 * variable product, whatever their status, and the products of a group.
 	 *
