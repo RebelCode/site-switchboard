@@ -4,9 +4,11 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Packs\Bundled;
 
+use RebelCode\SiteSwitchboard\Abilities\PostMeta;
 use RebelCode\SiteSwitchboard\Abilities\Posts;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
+use RebelCode\SiteSwitchboard\Abilities\Seo;
 use RebelCode\SiteSwitchboard\Abilities\Support;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Safety\ApprovalMode;
@@ -354,8 +356,8 @@ final class WooCommerceWrites {
 	 * What an approval of a product or variation write is bound to: the fields
 	 * the call changes and who can see the product. Any price brings all prices
 	 * and the tax settings, any stock field brings all stock settings, and a
-	 * status brings everything it would show or hide. Stock and the modified
-	 * time are otherwise left out, because every sale moves them.
+	 * status brings everything it would show or hide, variations included. The
+	 * modified time is left out, because every sale moves it.
 	 *
 	 * @param mixed $input
 	 */
@@ -383,9 +385,62 @@ final class WooCommerceWrites {
 			$state[ $key ] = WooCommerce::plain( $product->{'get_' . self::PRODUCT_STATE[ $key ]}( 'edit' ) );
 		}
 		if ( array_key_exists( 'status', $input ) ) {
-			$state['details'] = array_diff_key( WooCommerce::product_details( $product ), array( 'price' => true ) );
+			foreach ( WooCommerce::product_family( $product ) as $shown ) {
+				$state['shown'][] = self::shown_state( $shown );
+			}
+			$state['page'] = self::page_state( $product );
 		}
 		return Write::exact( $state );
+	}
+
+	/**
+	 * What a change of status shows or hides of one product. While shoppers can
+	 * buy it, orders move its stock and visits can move its custom fields, so
+	 * those count only when they can't.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private static function shown_state( \WC_Product $product ): array {
+		$parent  = $product->is_type( 'variation' ) ? WooCommerce::product( (int) $product->get_parent_id( 'edit' ) ) : $product;
+		$selling = 'publish' === $product->get_status( 'edit' ) && null !== $parent && 'publish' === $parent->get_status( 'edit' );
+		$state   = array(
+			'details' => array_diff_key( WooCommerce::product_details( $product ), array( 'price' => true ) ),
+			'stock'   => WooCommerce::product_stock( $product ),
+		);
+		if ( $selling ) {
+			unset( $state['stock']['stock_quantity'], $state['stock']['stock_status'] );
+			return $state;
+		}
+		$post = get_post( $product->get_id() );
+		$meta = (array) get_post_meta( $product->get_id() );
+		unset( $meta['total_sales'] );
+		foreach ( $post instanceof \WP_Post ? $meta : array() as $key => $values ) {
+			if ( null === PostMeta::key_problem( (string) $key, $post ) ) {
+				$state['fields'][ $key ] = $values;
+			}
+		}
+		if ( isset( $state['fields'] ) ) {
+			ksort( $state['fields'] );
+		}
+		return $state;
+	}
+
+	/**
+	 * What else makes up the product's page and our other tools can change:
+	 * its search and sharing texts, its template and an Elementor layout.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private static function page_state( \WC_Product $product ): array {
+		$post = get_post( $product->get_id() );
+		if ( ! $post instanceof \WP_Post || 'product' !== $post->post_type ) {
+			return array();
+		}
+		$state = array( 'seo' => Seo::active() ? Seo::stored( $post ) : array() );
+		foreach ( array( '_wp_page_template', '_elementor_data', '_elementor_page_settings' ) as $key ) {
+			$state[ $key ] = get_post_meta( $post->ID, $key, true );
+		}
+		return $state;
 	}
 
 	/**

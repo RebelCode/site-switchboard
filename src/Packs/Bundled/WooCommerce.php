@@ -393,6 +393,46 @@ final class WooCommerce {
 	}
 
 	/**
+	 * A product with everything its page is made of: the variations of a
+	 * variable product, whatever their status, and the products of a group.
+	 *
+	 * @return array<int,\WC_Product> By ID.
+	 */
+	public static function product_family( \WC_Product $product ): array {
+		$family = array( $product->get_id() => $product );
+		$queue  = self::children_of( $product );
+		while ( $queue ) {
+			$id    = (int) array_shift( $queue );
+			$child = isset( $family[ $id ] ) ? null : self::product( $id );
+			if ( null !== $child ) {
+				$family[ $id ] = $child;
+				$queue         = array_merge( $queue, self::children_of( $child ) );
+			}
+		}
+		ksort( $family );
+		return $family;
+	}
+
+	/**
+	 * @return array<int,int>
+	 */
+	private static function children_of( \WC_Product $product ): array {
+		global $wpdb;
+		$ids = array();
+		if ( $product instanceof \WC_Product_Grouped ) {
+			$ids = self::sorted_ids( $product->get_children( 'edit' ) );
+		} elseif ( $product instanceof \WC_Product_Variable ) {
+			// WooCommerce's own list leaves out drafts and is cached.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$ids = self::sorted_ids( $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = 'product_variation'", $product->get_id() ) ) );
+		}
+		if ( $ids ) {
+			_prime_post_caches( $ids );
+		}
+		return $ids;
+	}
+
+	/**
 	 * @param mixed $value
 	 * @return mixed
 	 */

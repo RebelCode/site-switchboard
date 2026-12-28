@@ -426,9 +426,15 @@ final class Seo {
 	 */
 	public static function state( $input = null ): string {
 		$post = Posts::allowed_post( (int) ( Support::arr( $input )['post_id'] ?? 0 ) );
-		if ( null === $post ) {
-			return '';
-		}
+		return null === $post ? '' : 'post-seo:' . $post->ID . ':' . Write::post_version( $post->ID, array() ) . ':' . Write::exact( self::stored( $post ) );
+	}
+
+	/**
+	 * The SEO values stored for a post now.
+	 *
+	 * @return array<string,mixed>
+	 */
+	public static function stored( \WP_Post $post ): array {
 		$aioseo = 'aioseo' === self::plugin() ? self::aioseo_state( $post->ID ) : array();
 		$stored = array();
 		foreach ( self::adapter()['text'] as $key ) {
@@ -443,7 +449,7 @@ final class Seo {
 		if ( array() !== $aioseo ) {
 			$stored['twitter_use_og'] = $aioseo['twitter_use_og'];
 		}
-		return 'post-seo:' . $post->ID . ':' . Write::post_version( $post->ID, array() ) . ':' . Write::exact( $stored );
+		return $stored;
 	}
 
 	/**
