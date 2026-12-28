@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Safety;
 
+use RebelCode\SiteSwitchboard\Approvals\Mailer;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Schema;
 use RebelCode\SiteSwitchboard\Settings;
@@ -393,20 +394,24 @@ final class Guard {
 	 */
 	public static function decide_by_link( int $approval_id, string $status, int $user_id, string $email ): bool {
 		$row = self::get_approval( $approval_id );
-		return '' !== $email && null !== $row && self::link_decidable( $row, $user_id ) && self::settle( $approval_id, $status, $user_id, self::SCOPE_ONCE, $email );
+		return '' !== $email && null !== $row && self::link_decidable( $row, $user_id, $status ) && self::settle( $approval_id, $status, $user_id, self::SCOPE_ONCE, $email );
 	}
 
 	/**
 	 * Whether an email link may decide this request: low-risk edits, which
 	 * can be undone, for an approver outside the site. Site users decide
 	 * every request signed in on the Approvals screen, since an agent that
-	 * can read their inbox could otherwise open the link itself.
+	 * can read their inbox could otherwise open the link itself. A change
+	 * whose text the confirm page leaves out can be rejected there, not
+	 * approved.
 	 *
 	 * @param array<string,mixed> $row
 	 * @param int                 $user_id The link's site user, 0 for an approver outside the site.
+	 * @param string              $status  approved|rejected.
 	 */
-	public static function link_decidable( array $row, int $user_id ): bool {
-		return 0 === $user_id && empty( $row['forced'] ) && Tier::LOW === (string) ( $row['tier'] ?? '' );
+	public static function link_decidable( array $row, int $user_id, string $status ): bool {
+		return 0 === $user_id && empty( $row['forced'] ) && Tier::LOW === (string) ( $row['tier'] ?? '' )
+			&& ( self::STATUS_REJECTED === $status || Mailer::shows_change( $row ) );
 	}
 
 	private static function settle( int $approval_id, string $status, int $decided_by, string $scope, string $email ): bool {
