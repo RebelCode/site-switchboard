@@ -138,6 +138,12 @@
 	.site-switchboard-stack td { padding-inline: 12px !important; }
 	.site-switchboard-stack td::before { display: block; float: none; inline-size: auto; margin: 0; }
 }
+.site-switchboard-raw > summary, .site-switchboard-texts > summary, .site-switchboard-migrate-items > summary { padding-block: 3px; }
+.site-switchboard-hidden p > a { display: inline-block; padding-block: 3px; }
+.site-switchboard-migrate-notice .button-link { min-block-size: 24px; }
+@media (max-width: 782px) {
+	.site-switchboard-wrap .button { display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; }
+}
 .site-switchboard-run-banner form { margin: 0 0 8px; }
 .site-switchboard-run-panel { max-width: 640px; margin: 12px 0 16px; }
 .site-switchboard-run-abilities { display: grid; gap: 4px; max-height: 220px; overflow: auto; padding: 8px 0; }
