@@ -486,8 +486,8 @@ class Test_Risk_Approvals extends TestCase {
 
 		$facts = array_column( $preview['facts'], 'value', 'label' );
 		$this->assertSame( '#' . $order->get_order_number(), $facts['Order'] );
-		$this->assertStringNotContainsString( 'jane.buyer@example.com', $facts['Customer'], 'masked while contact sharing is off' );
-		$this->assertStringNotContainsString( 'Jane', $facts['Customer'] );
+		$this->assertSame( 'Jane Buyer <jane.buyer@example.com>', $facts['Customer'], 'as stored, for the person approving' );
+		$this->assertOnlyTheCardShows( array( 'Jane Buyer', 'jane.buyer@example.com' ), $result );
 		$this->assertSame( '20.00 ' . $order->get_currency(), $facts['Amount'] );
 		$this->assertStringContainsString( 'Partial', $facts['Refund'] );
 		$this->assertStringContainsString( '30.00', $facts['Refund'] );
@@ -529,7 +529,7 @@ class Test_Risk_Approvals extends TestCase {
 		$this->assertSame( 'Order #' . $order->get_order_number() . ': Processing → Completed', $preview['title'] );
 		$facts = array_column( $preview['facts'], 'value', 'label' );
 		$this->assertSame( 'Processing → Completed', $facts['Status'] );
-		$this->assertStringNotContainsString( 'jane.buyer@example.com', $facts['Customer'] );
+		$this->assertOnlyTheCardShows( array( 'jane.buyer@example.com' ), $result );
 		$this->assertSame( array( 'Completed order, to the customer' ), array_column( $preview['lists'], 'items', 'label' )['Emails WooCommerce sends'] );
 		$this->assertStringContainsString( 'Completed order, to the customer', $result->get_error_data()['preview'] );
 

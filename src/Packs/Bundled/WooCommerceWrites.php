@@ -2206,7 +2206,11 @@ final class WooCommerceWrites {
 			'email_restrictions'          => __( 'Allowed emails', 'site-switchboard' ),
 		) as $key => $label ) {
 			$now     = self::restriction_items( $after, $key );
-			$changed = null !== $before && self::restriction_items( $before, $key ) !== $now;
+			$changed = null !== $before && Redact::unmasked(
+				static function () use ( $before, $after, $key ): bool {
+					return self::restriction_items( $before, $key ) !== self::restriction_items( $after, $key );
+				}
+			);
 			if ( ! $now && ! $changed ) {
 				continue;
 			}

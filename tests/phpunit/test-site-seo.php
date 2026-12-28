@@ -71,6 +71,25 @@ class Test_Site_Seo extends SiteBuildingTestCase {
 		$this->assertSame( 'Approved title', $this->entry( $term )['wpseo_title'] );
 	}
 
+	public function test_the_card_shows_which_address_a_term_description_gets(): void {
+		$this->require_approval();
+		$term = $this->term();
+		\WPSEO_Taxonomy_Meta::set_value( $term['term_id'], 'category', 'desc', 'Write to info@mysite.com' );
+		$asked = $this->run_ability( 'update-term-seo', $term + array( 'description' => 'Write to ivan@mallory.com' ) );
+		$this->preview_of( $asked );
+		$this->assertOnlyTheCardShows( array( 'info@mysite.com', 'ivan@mallory.com' ), $asked );
+		$this->assertSame( '"Write to info@mysite.com" becomes "Write to ivan@mallory.com"', $this->stored_preview( $asked )['facts'][0]['value'] );
+	}
+
+	public function test_a_card_without_contact_details_reads_the_same_everywhere(): void {
+		$this->require_approval();
+		$asked = $this->run_ability( 'update-term-seo', $this->term() + array( 'title' => 'Garden tips' ) );
+		$this->assertStringContainsString( '"" becomes "Garden tips"', $this->preview_of( $asked ) );
+		$this->assertSame( '"" becomes "Garden tips"', $this->stored_preview( $asked )['facts'][0]['value'] );
+		$this->assertArrayNotHasKey( 'masked', $this->stored_preview( $asked ) );
+		$this->assertTrue( \RebelCode\SiteSwitchboard\Approvals\Mailer::email_preview( \RebelCode\SiteSwitchboard\Safety\Guard::get_approval( (int) $asked->get_error_data()['approval_id'] ) )['complete'] );
+	}
+
 	public function test_seo_of_many_posts_is_read_in_one_call(): void {
 		$ids = self::factory()->post->create_many( 3 );
 		update_post_meta( $ids[0], '_yoast_wpseo_title', 'Mail jane@example.com' );

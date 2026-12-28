@@ -6,6 +6,7 @@ namespace RebelCode\SiteSwitchboard\Safety;
 
 use RebelCode\SiteSwitchboard\Abilities\Catalog;
 use RebelCode\SiteSwitchboard\Abilities\Patterns;
+use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\Revisions;
 use RebelCode\SiteSwitchboard\Packs\Packs;
@@ -22,8 +23,10 @@ defined( 'ABSPATH' ) || exit;
  * `site_switchboard_preview_source`.
  *
  * Shape: kind, title, facts (label and value pairs), lists (label and items)
- * and code (preformatted text). text() turns it into the short form returned
- * to the agent.
+ * and code (preformatted text), as a person reads it on the Approvals screen.
+ * When contact details are masked for the agent, `masked` holds the title,
+ * facts and lists it and the approval emails get instead. text() turns either
+ * into the short form returned to the agent.
  */
 final class Preview {
 
@@ -31,9 +34,40 @@ final class Preview {
 
 	/**
 	 * @param array<string,mixed> $input
-	 * @return array{kind:string,title:string,facts:array<int,array{label:string,value:string}>,lists:array<int,array{label:string,items:array<int,string>}>,code:string}|null
+	 * @return array{kind:string,title:string,facts:array<int,array{label:string,value:string}>,lists:array<int,array{label:string,items:array<int,string>}>,code:string,masked?:array<string,mixed>}|null
 	 */
 	public static function build( string $ability, array $input ): ?array {
+		$masked = self::describe( $ability, $input );
+		if ( null === $masked || Redact::shares_contact_details() ) {
+			return $masked;
+		}
+		$preview = Redact::unmasked(
+			static function () use ( $ability, $input ): ?array {
+				return self::describe( $ability, $input );
+			}
+		);
+		if ( null === $preview ) {
+			return $masked;
+		}
+		$masked['code'] = '';
+		return array_merge( $preview, array( 'code' => '' ) ) === $masked ? $preview : $preview + array( 'masked' => $masked );
+	}
+
+	/**
+	 * What of a preview an agent or an email may hold.
+	 *
+	 * @param array<string,mixed> $preview
+	 * @return array<string,mixed>
+	 */
+	public static function masked( array $preview ): array {
+		return (array) Redact::personal( $preview['masked'] ?? $preview, array(), true );
+	}
+
+	/**
+	 * @param array<string,mixed> $input
+	 * @return array{kind:string,title:string,facts:array<int,array{label:string,value:string}>,lists:array<int,array{label:string,items:array<int,string>}>,code:string}|null
+	 */
+	private static function describe( string $ability, array $input ): ?array {
 		try {
 			$source = '';
 			if ( Catalog::is_ours( $ability ) ) {
@@ -113,6 +147,9 @@ final class Preview {
 	 * @return array<string,mixed>
 	 */
 	public static function with_batch( ?array $preview, int $writes, int $left ): array {
+		if ( isset( $preview['masked'] ) ) {
+			$preview['masked'] = self::with_batch( $preview['masked'], $writes, $left );
+		}
 		$preview          = $preview ?? array(
 			'kind'  => 'batch',
 			'title' => __( 'Changes many items in one call', 'site-switchboard' ),
@@ -188,6 +225,10 @@ final class Preview {
 			'lists' => $lists,
 			'code'  => is_string( $raw['code'] ?? null ) ? $raw['code'] : '',
 		);
+		$masked  = self::normalize( $raw['masked'] ?? null );
+		if ( null !== $masked ) {
+			$preview['masked'] = $masked;
+		}
 		return '' === $preview['title'] && ! $facts && ! $lists && '' === $preview['code'] ? null : $preview;
 	}
 

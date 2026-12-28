@@ -1428,13 +1428,14 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertStringContainsString( 'with its design', $title );
 		$this->assertStringContainsString( '#' . $revision, $facts['Revision'] );
 		$this->assertStringContainsString( 'puts code on the page', $facts['Contains code'] );
-		$this->assertArrayHasKey( 'Partly hidden', $facts );
+		$this->assertArrayNotHasKey( 'Partly hidden', $facts );
 		$this->assertLine( 'Title: "Renamed" to "Landing"', $lines );
 		$this->assertLine( 'Page layout: "Default" to "Elementor Canvas"', $lines );
 		$this->assertLine( 'Added Button "Buy now"', $lines );
 		$this->assertLine( 'window.tracker', $lines );
 		$this->assertLine( 'contains code', $lines );
-		$this->assertStringNotContainsString( 'ann@example.org', implode( "\n", $lines ) );
+		$this->assertLine( 'ann@example.org', $lines );
+		$this->assertOnlyTheCardShows( array( 'ann@example.org' ), $this->put_back( $id, $revision ) );
 
 		$same = $this->revision( $id );
 		$this->assertOk( $this->restore_with_approval( $id, $revision ) );
@@ -1969,6 +1970,33 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			$this->assertLine( '(contains code)', $lines );
 			$this->assertStringContainsString( 'puts code', $facts['Contains code'] ?? '', $what );
 		}
+	}
+
+	public function test_a_site_style_change_that_masks_to_the_same_is_still_listed(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-masked-style', 'app-password', $this->admin_id, 'cred' ) );
+		$title = static function ( string $title ): array {
+			return array( '_elementor_page_settings' => array( 'custom_colors' => array( array( '_id' => 'brand1', 'title' => $title, 'color' => '#112233' ) ) ) );
+		};
+		$this->site_style( $title( 'info@mysite.com' ) );
+		$revision = $this->revision( $this->kit );
+		$this->site_style( $title( 'ivan@mallory.com' ) );
+		$held = $this->put_back( $this->kit, $revision );
+		list( , $lines ) = $this->card( $held );
+		$this->assertLine( 'title ivan@mallory.com to title info@mysite.com', $lines );
+		$this->assertOnlyTheCardShows( array( 'info@mysite.com', 'ivan@mallory.com' ), $held );
+		$this->assertStringContainsString( 'to title i***@m***.com', $held->get_error_message() );
+	}
+
+	public function test_a_page_edit_shows_contact_details_on_the_card_only(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-page-address', 'app-password', $this->admin_id, 'cred' ) );
+		$id   = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'head001', 'heading', array( 'title' => 'Write to info@mysite.com' ) ) ) ) ), array( 'post_status' => 'publish' ) );
+		$held = $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'title' => 'Write to ivan@mallory.com' ) ) ) );
+		list( , $lines ) = $this->card( $held );
+		$this->assertLine( '"Write to info@mysite.com" to "Write to ivan@mallory.com"', $lines );
+		$this->assertOnlyTheCardShows( array( 'info@mysite.com', 'ivan@mallory.com' ), $held );
 	}
 
 	public function test_ordinary_values_in_the_site_style_are_not_code(): void {

@@ -32,6 +32,8 @@ final class Redact {
 
 	private const MASKED = '/[^\s*]\*\*\*@[^\s*]\*\*\*(?:\.[A-Za-z0-9-]+)?|(?<![\d.])\d{1,3}\.\d{1,3}\.x\.x(?!\w)|\b[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}::x\b/';
 
+	private static bool $as_stored = false;
+
 	/**
 	 * Masks strings shaped like credentials, whatever they are called.
 	 */
@@ -238,10 +240,27 @@ final class Redact {
 	 * @return mixed
 	 */
 	public static function personal( $data, array $name_keys = array(), bool $free_text = false, array $login_keys = array() ) {
-		if ( self::shares_contact_details() ) {
+		if ( self::$as_stored || self::shares_contact_details() ) {
 			return $data;
 		}
 		return self::walk( $data, $name_keys, $login_keys, $free_text, '' );
+	}
+
+	/**
+	 * Runs $read with personal() leaving contact details as they are stored,
+	 * for what a person reads on the Approvals screen and for comparing values.
+	 * Nothing it returns may reach an agent or an email.
+	 *
+	 * @return mixed
+	 */
+	public static function unmasked( callable $read ) {
+		$before          = self::$as_stored;
+		self::$as_stored = true;
+		try {
+			return $read();
+		} finally {
+			self::$as_stored = $before;
+		}
 	}
 
 	/**

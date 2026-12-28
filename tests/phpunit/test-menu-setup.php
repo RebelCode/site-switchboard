@@ -137,6 +137,14 @@ class Test_Menu_Setup extends SiteBuildingTestCase {
 		$this->assertSame( 'Link 45 (https://example.com/45)', $items[44] );
 	}
 
+	public function test_the_card_shows_the_address_a_link_writes_to(): void {
+		$menu = wp_create_nav_menu( 'New' );
+		$this->link( $menu, array( 'menu-item-title' => 'Contact', 'menu-item-url' => 'mailto:ivan@mallory.com' ) );
+		$asked = $this->run_ability( 'set-menu-location', array( 'location' => 'primary', 'menu_id' => $menu ) );
+		$this->preview_of( $asked );
+		$this->assertOnlyTheCardShows( array( 'mailto:ivan@mallory.com' ), $asked );
+	}
+
 	public function test_undoing_an_assignment_a_person_changed_is_refused(): void {
 		$menu   = wp_create_nav_menu( 'A' );
 		$theirs = wp_create_nav_menu( 'B' );

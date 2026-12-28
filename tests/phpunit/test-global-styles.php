@@ -113,6 +113,17 @@ class Test_Global_Styles extends SiteBuildingTestCase {
 		$this->assertSame( "=== styles.css\n--- before\n  a { color: red }\n+++ after\n  +++ after\n  === fake\n", $card['code'] );
 	}
 
+	public function test_the_list_of_changes_shows_contact_details_to_people_only(): void {
+		$styles = static function ( string $email ): array {
+			return array( 'settings' => array( 'custom' => array( 'support' => $email ) ) );
+		};
+		$this->assertOk( $this->approved( 'update-global-styles', $styles( 'info@mysite.com' ) ) );
+		$asked = $this->run_ability( 'update-global-styles', $styles( 'ivan@mallory.com' ) );
+		$this->preview_of( $asked );
+		$this->assertOnlyTheCardShows( array( 'info@mysite.com', 'ivan@mallory.com' ), $asked );
+		$this->assertStringContainsString( 'info@mysite.com becomes ivan@mallory.com', $this->stored_preview( $asked )['lists'][0]['items'][0] );
+	}
+
 	public function hostile_custom_settings(): array {
 		$script = '</style><script>alert(1)</script>';
 		return array(

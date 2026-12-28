@@ -276,7 +276,7 @@ class Test_Security_Money extends TestCase {
 		$this->assertStringContainsString( '→ 11.00', $facts['Regular price'] );
 	}
 
-	public function test_a_new_coupon_approval_shows_its_terms_with_addresses_masked(): void {
+	public function test_a_new_coupon_approval_shows_its_terms_and_addresses(): void {
 		$product = $this->product( 'publish', 'Teapot' );
 		$cat     = (int) self::factory()->term->create(
 			array(
@@ -315,10 +315,8 @@ class Test_Security_Money extends TestCase {
 		$this->assertStringStartsWith( '2040-06-30', $facts['Expires'] );
 		$this->assertSame( array( 'Teapot (#' . $product . ')' ), $lists['Products'] );
 		$this->assertSame( array( 'Kitchen (#' . $cat . ')' ), $lists['Categories'] );
-		$this->assertCount( 1, $lists['Allowed emails'] );
-		$this->assertStringNotContainsString( 'vip.buyer', $lists['Allowed emails'][0], 'the address is masked' );
-		$this->assertStringContainsString( '***', $lists['Allowed emails'][0] );
-		$this->assertStringNotContainsString( 'vip.buyer', (string) Guard::get_approval( (int) $result->get_error_data()['approval_id'] )['preview'] );
+		$this->assertSame( array( 'vip.buyer@example.com' ), $lists['Allowed emails'] );
+		$this->assertOnlyTheCardShows( array( 'vip.buyer@example.com' ), $result );
 		$this->assertSame( 0, count( get_posts( array( 'post_type' => 'shop_coupon', 'name' => 'launch15', 'post_status' => 'any' ) ) ), 'nothing was created while it waits' );
 	}
 
@@ -337,6 +335,43 @@ class Test_Security_Money extends TestCase {
 		$this->assertSame( 'Never', $facts['Expires'] );
 		$this->assertSame( array( 'Kettle (#' . $product . ')' ), $lists['Products (changed)'] );
 		$this->assertSame( '5', (string) ( new \WC_Coupon( $id ) )->get_amount( 'edit' ) );
+	}
+
+	public function test_a_coupon_moved_to_another_address_says_so(): void {
+		$id     = $this->coupon( 'staff' );
+		$coupon = new \WC_Coupon( $id );
+		$coupon->set_email_restrictions( array( 'info@mysite.com', '*@mysite.com' ) );
+		$coupon->save();
+		$this->woo_profile( false );
+
+		$asked = $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'email_restrictions' => array( 'add' => array( 'ivan@mallory.com', '*@mallory.com' ), 'remove' => array( 'info@mysite.com', '*@mysite.com' ) ) ) );
+		$this->assertSame( array( '*@mallory.com', 'ivan@mallory.com' ), $this->lists( $this->preview_of( $asked ) )['Allowed emails (changed)'] );
+		$this->assertOnlyTheCardShows( array( 'ivan@mallory.com' ), $asked );
+		$this->assertStringContainsString( 'Allowed emails (changed): ****@m***.com; i***@m***.com', $asked->get_error_message() );
+
+		$asked = $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '7' ) );
+		$this->assertArrayHasKey( 'Allowed emails', $this->lists( $this->preview_of( $asked ) ), 'control: the same addresses' );
+		$this->assertStringContainsString( 'Allowed emails: ', $asked->get_error_message() );
+	}
+
+	public function test_an_order_approval_names_the_customer_to_people_only(): void {
+		$order = wc_create_order();
+		$order->set_billing_first_name( 'Rosalind' );
+		$order->set_billing_last_name( 'Buyer' );
+		$order->set_billing_email( 'pat.buyer@example.com' );
+		$order->set_total( '30.00' );
+		$order->set_status( 'processing' );
+		$order->save();
+		$this->woo_profile( false );
+
+		foreach ( array(
+			'create-woo-refund'       => array( 'order_id' => $order->get_id(), 'amount' => '5.00' ),
+			'update-woo-order-status' => array( 'order_id' => $order->get_id(), 'status' => 'completed' ),
+		) as $name => $input ) {
+			$asked = $this->run_ability( $name, $input );
+			$this->assertSame( 'Rosalind Buyer <pat.buyer@example.com>', $this->facts( $this->preview_of( $asked ) )['Customer'], $name );
+			$this->assertOnlyTheCardShows( array( 'Rosalind', 'pat.buyer@example.com' ), $asked );
+		}
 	}
 
 	public function test_a_bulk_price_approval_lists_the_first_twenty_items_and_counts_the_rest(): void {
