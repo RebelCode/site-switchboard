@@ -8,7 +8,7 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Patterns are wp_block posts, so the post tools read and edit them. A change
- * shows everywhere a synced one is inserted, and wherever any is referenced.
+ * shows wherever a published one is referenced.
  */
 final class Patterns {
 
@@ -19,24 +19,33 @@ final class Patterns {
 	}
 
 	/**
-	 * How many posts, pages and templates hold this pattern. Widgets and theme
-	 * files are not searched.
+	 * How many posts, pages and templates hold this pattern, or null when some
+	 * content could not be read. Widgets and theme files are not searched.
 	 */
-	public static function uses( int $pattern_id ): int {
+	public static function uses( int $pattern_id ): ?int {
 		global $wpdb;
-		// The query only narrows the candidates; the block parser decides.
+		// The query only narrows the candidates, by both names of the block; the parser decides.
+		// The reference itself can be written too many ways to search for.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$ids   = $wpdb->get_col(
 			$wpdb->prepare(
-				"SELECT ID FROM {$wpdb->posts} WHERE post_status NOT IN ('trash','auto-draft','inherit') AND post_type <> 'revision' AND ID <> %d AND post_content LIKE %s AND post_content REGEXP %s",
+				"SELECT ID FROM {$wpdb->posts} WHERE post_status NOT IN ('trash','auto-draft','inherit') AND post_type <> 'revision' AND ID <> %d AND (post_content LIKE %s OR post_content LIKE %s)",
 				$pattern_id,
 				'%' . $wpdb->esc_like( 'wp:block' ) . '%',
-				'"ref"[[:space:]]*:[[:space:]]*"?' . $pattern_id . '([^0-9]|$)'
+				'%' . $wpdb->esc_like( 'wp:core/block' ) . '%'
 			)
 		);
+		if ( '' !== $wpdb->last_error ) {
+			return null;
+		}
 		$count = 0;
 		foreach ( $ids as $id ) {
-			if ( self::holds( parse_blocks( (string) get_post_field( 'post_content', (int) $id, 'raw' ) ), $pattern_id ) ) {
+			$blocks = parse_blocks( (string) get_post_field( 'post_content', (int) $id, 'raw' ) );
+			// The parser stops quietly when the pattern engine gives up.
+			if ( PREG_NO_ERROR !== preg_last_error() ) {
+				return null;
+			}
+			if ( self::holds( $blocks, $pattern_id ) ) {
 				++$count;
 			}
 		}
@@ -59,23 +68,12 @@ final class Patterns {
 	}
 
 	/**
-	 * Whether a change to this post can show on other pages right away. A synced
-	 * pattern counts even with no reference found: a theme file can insert it.
-	 * One marked unsynced still renders wherever it is referenced.
+	 * Whether a change to this post can show on other pages right away. Every
+	 * published pattern counts: a reference can sit where no search finds it,
+	 * and one marked unsynced still renders wherever it is referenced.
 	 */
 	public static function is_live( \WP_Post $post ): bool {
-		if ( 'wp_block' !== $post->post_type || 'publish' !== $post->post_status ) {
-			return false;
-		}
-		if ( self::is_synced( $post ) || self::uses( $post->ID ) ) {
-			return true;
-		}
-		foreach ( (array) get_option( 'widget_block', array() ) as $widget ) {
-			if ( is_array( $widget ) && self::holds( parse_blocks( (string) ( $widget['content'] ?? '' ) ), $post->ID ) ) {
-				return true;
-			}
-		}
-		return false;
+		return 'wp_block' === $post->post_type && 'publish' === $post->post_status;
 	}
 
 	/**
@@ -93,14 +91,19 @@ final class Patterns {
 		}
 		$synced = self::is_synced( $post );
 		$uses   = self::uses( $post->ID );
-		$trash = 'trash-post' === $tool;
+		$trash  = 'trash-post' === $tool;
+		if ( null === $uses ) {
+			$found = __( 'Not known: some content could not be read. The pattern can be in use.', 'site-switchboard' );
+		} elseif ( $uses ) {
+			/* translators: %d: number of posts */
+			$found = sprintf( _n( '%d post, page or template. Widgets and theme files are not counted.', '%d posts, pages or templates. Widgets and theme files are not counted.', $uses, 'site-switchboard' ), $uses );
+		} else {
+			$found = __( 'None in posts, pages or templates. Widgets and theme files are not checked, so it can still be shown.', 'site-switchboard' );
+		}
 		$facts = array(
 			array(
 				__( 'References found', 'site-switchboard' ),
-				$uses
-					/* translators: %d: number of posts */
-					? sprintf( _n( '%d post, page or template. Widgets and theme files are not counted.', '%d posts, pages or templates. Widgets and theme files are not counted.', $uses, 'site-switchboard' ), $uses )
-					: __( 'None in posts, pages or templates. Widgets and theme files are not checked, so it can still be shown.', 'site-switchboard' ),
+				$found,
 			),
 		);
 		if ( 'publish' !== $post->post_status ) {
