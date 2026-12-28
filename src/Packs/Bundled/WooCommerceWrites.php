@@ -50,6 +50,12 @@ final class WooCommerceWrites {
 		'backorders'        => 'backorders',
 	);
 
+	/**
+	 * Product data that sales, reviews, scheduled sales and other plugins move
+	 * by themselves. Stock counts only when the call changes it.
+	 */
+	private const PRODUCT_MOVING = array( 'date_modified', 'price', 'total_sales', 'manage_stock', 'stock_quantity', 'stock_status', 'backorders', 'low_stock_amount', 'rating_counts', 'average_rating', 'review_count', 'meta_data' );
+
 	public static function skill(): string {
 		return __( 'Changing products: update-woo-product edits name, descriptions, SKU, prices, sale dates, categories, tags and images (attachment IDs; categories, tags and gallery take add, remove or set, and a set that drops items needs confirm_replace). create-woo-product makes a simple draft; publishing it, or changing the price, sale dates or stock of a live product or variation, always waits for approval, and other edits to a live product wait when the connection asks for approval of published edits. update-woo-product-variation changes one variation. Orders and money: update-woo-order-status and create-woo-refund always wait for the site owner, whatever the session; a refund only records the refund in WooCommerce unless api_refund and confirm_api_refund are both true, and it cannot be undone. Coupons: create-woo-coupon starts as a draft; a published coupon is live to shoppers, so publishing it, or changing its code, discount, expiry, usage limits or restrictions while it is published, waits for approval. Many products at once: bulk-update-prices and bulk-update-stock first return a preview of every old and new value and a token; repeat the call with confirm true and that token to apply it, and show the user the preview before you do. find-stuck-orders lists orders that have sat in processing, on-hold or pending for days. Pass expected (the version from the read tool) on every single-product change. Nothing here deletes.', 'site-switchboard' );
 	}
@@ -351,9 +357,11 @@ final class WooCommerceWrites {
 	}
 
 	/**
-	 * What an approval of a product or variation write is bound to: its
-	 * status and modified time, the fields the call changes, and all prices
-	 * or all stock settings when it changes any of them.
+	 * What an approval of a product or variation write is bound to: the fields
+	 * the call changes and who can see the product. Any price brings all prices
+	 * and the tax settings, any stock field brings all stock settings, and a
+	 * status brings everything it would show or hide. Stock and the modified
+	 * time are otherwise left out, because every sale moves them.
 	 *
 	 * @param mixed $input
 	 */
@@ -369,16 +377,35 @@ final class WooCommerceWrites {
 				$keys = array_merge( $keys, $group );
 			}
 		}
-		$modified = $product->get_date_modified( 'edit' );
-		$state    = array(
-			'status'   => $product->get_status( 'edit' ),
-			'modified' => $modified instanceof \WC_DateTime ? $modified->getTimestamp() : 0,
-		);
+		$parent = $product->is_type( 'variation' ) ? WooCommerce::product( (int) $product->get_parent_id( 'edit' ) ) : null;
+		$state  = array( 'type' => $product->get_type() );
+		foreach ( array_filter( array( $product, $parent ) ) as $shown ) {
+			$state['seen'][] = array( $shown->get_id(), $shown->get_parent_id( 'edit' ), $shown->get_status( 'edit' ), $shown->get_catalog_visibility( 'edit' ), $shown->get_post_password( 'edit' ) );
+			if ( array_intersect( self::PRICE_FIELDS, $keys ) ) {
+				$state['tax'][] = array( $shown->get_tax_status( 'edit' ), $shown->get_tax_class( 'edit' ) );
+			}
+		}
 		foreach ( array_unique( $keys ) as $key ) {
-			$value         = $product->{'get_' . self::PRODUCT_STATE[ $key ]}( 'edit' );
-			$state[ $key ] = $value instanceof \WC_DateTime ? (string) $value->getTimestamp() : $value;
+			$state[ $key ] = self::plain( $product->{'get_' . self::PRODUCT_STATE[ $key ]}( 'edit' ) );
+		}
+		if ( array_key_exists( 'status', $input ) ) {
+			$state['details'] = self::plain( array_diff_key( $product->get_data(), array_flip( self::PRODUCT_MOVING ) ) );
 		}
 		return Write::exact( $state );
+	}
+
+	/**
+	 * @param mixed $value
+	 * @return mixed
+	 */
+	private static function plain( $value ) {
+		if ( $value instanceof \WC_DateTime ) {
+			return (string) $value->getTimestamp();
+		}
+		if ( is_object( $value ) && is_callable( array( $value, 'get_data' ) ) ) {
+			$value = $value->get_data();
+		}
+		return is_array( $value ) ? array_map( array( __CLASS__, 'plain' ), $value ) : $value;
 	}
 
 	/**

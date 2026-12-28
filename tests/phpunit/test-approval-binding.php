@@ -358,16 +358,240 @@ class Test_Approval_Binding extends TestCase {
 			'regular_price' => '22.00',
 		);
 		$this->assertNotNull( wp_get_ability( 'site-switchboard/update-woo-product-price' ) );
+		$this->backdate( $product->get_id() );
 		$before = StateVersion::of( 'site-switchboard/update-woo-product-price', $input );
 		$this->assertNotSame( '', $before );
 
-		wc_update_product_stock( $product, 9 );
+		wc_update_product_stock( wc_get_product( $product->get_id() ), 9 );
+		$this->assertNotSame( self::BACKDATED, get_post( $product->get_id() )->post_modified_gmt, 'the sale moved the modified time' );
 		$this->assertSame( $before, StateVersion::of( 'site-switchboard/update-woo-product-price', $input ), 'a sale moving the stock leaves a price approval' );
 
 		$fresh = wc_get_product( $product->get_id() );
 		$fresh->set_regular_price( '21.00' );
 		$fresh->save();
 		$this->assertNotSame( $before, StateVersion::of( 'site-switchboard/update-woo-product-price', $input ), 'a price change expires it' );
+	}
+
+	private const BACKDATED = '2026-01-01 10:00:00';
+
+	/**
+	 * Puts the modified time in the past, so the next save has to move it.
+	 */
+	private function backdate( int ...$ids ): void {
+		global $wpdb;
+		foreach ( $ids as $id ) {
+			$wpdb->update( $wpdb->posts, array( 'post_modified' => self::BACKDATED, 'post_modified_gmt' => self::BACKDATED ), array( 'ID' => $id ) );
+			clean_post_cache( $id );
+		}
+		wp_cache_flush();
+	}
+
+	/**
+	 * @param array<string,mixed> $props
+	 */
+	private function woo_product( array $props = array() ): int {
+		if ( ! class_exists( 'WooCommerce' ) ) {
+			$this->markTestSkipped( 'WooCommerce is not loaded.' );
+		}
+		$this->assertNotNull( wp_get_ability( 'site-switchboard/update-woo-product-price' ) );
+		$product = new \WC_Product_Simple();
+		if ( ! empty( $props['variation'] ) ) {
+			$size = new \WC_Product_Attribute();
+			$size->set_name( 'Size' );
+			$size->set_options( array( 'S', 'M' ) );
+			$size->set_variation( true );
+			$parent = new \WC_Product_Variable();
+			$parent->set_name( 'Shirt' );
+			$parent->set_status( 'publish' );
+			$parent->set_attributes( array( $size ) );
+			$product = new \WC_Product_Variation();
+			$product->set_parent_id( $parent->save() );
+			$product->set_attributes( array( 'size' => 'S' ) );
+		}
+		unset( $props['variation'] );
+		$product->set_props(
+			$props + array(
+				'name'           => 'Lamp',
+				'status'         => 'publish',
+				'regular_price'  => '20.00',
+				'manage_stock'   => true,
+				'stock_quantity' => 10,
+			)
+		);
+		return $product->save();
+	}
+
+	private function sell( int $product_id ): void {
+		$order = wc_create_order();
+		$order->add_product( wc_get_product( $product_id ), 2 );
+		$order->calculate_totals( false );
+		$order->set_status( 'processing' );
+		$order->save();
+		$this->assertSame( 8, (int) wc_get_product( $product_id )->get_stock_quantity( 'edit' ), 'the order took the stock' );
+	}
+
+	/**
+	 * @return array<string,array{0:string,1:string,2:array<string,mixed>}>
+	 */
+	public function data_price_calls(): array {
+		return array(
+			'price tool'       => array( 'update-woo-product-price', 'product_id', array() ),
+			'product tool'     => array( 'update-woo-product', 'product_id', array() ),
+			'variation, price' => array( 'update-woo-product-price', 'product_id', array( 'variation' => true ) ),
+			'variation tool'   => array( 'update-woo-product-variation', 'variation_id', array( 'variation' => true ) ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_price_calls
+	 */
+	public function test_an_order_leaves_an_approved_price_change_in_force( string $tool, string $key, array $props ): void {
+		$id    = $this->woo_product( $props );
+		$input = array( $key => $id, 'regular_price' => '25.00' );
+		$this->profile( 'ask' );
+		Context::set( new Context( 'price-sale', 'app-password', $this->admin_id, 'cred' ) );
+		$this->backdate( $id );
+
+		$held = $this->ability( $tool, $input );
+		$this->assertWPError( $held );
+		$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $held->get_error_message() );
+		$approval = (int) $held->get_error_data()['approval_id'];
+		$this->sell( $id );
+		$this->assertTrue( Guard::decide( $approval, Guard::STATUS_APPROVED, $this->admin_id ) );
+		wc_update_product_stock( wc_get_product( $id ), 0 );
+		$this->assertNotSame( self::BACKDATED, get_post( $id )->post_modified_gmt, 'the sales moved the modified time' );
+
+		$this->assertIsArray( $this->ability( $tool, $input ), 'the approved price change runs' );
+		$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
+		$this->assertSame( '25.00', wc_get_product( $id )->get_regular_price( 'edit' ) );
+		$this->assertSame( 0, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ) );
+	}
+
+	/**
+	 * @return array<string,array{0:callable,1?:bool}>
+	 */
+	public function data_changes_that_expire_a_price_approval(): array {
+		$set = static function ( string $prop, $value ): callable {
+			return static function ( int $id ) use ( $prop, $value ): void {
+				$product = wc_get_product( $id );
+				$product->{'set_' . $prop}( $value );
+				$product->save();
+			};
+		};
+		$parent = static function ( callable $change ): callable {
+			return static function ( int $id ) use ( $change ): void {
+				$change( wc_get_product( $id )->get_parent_id() );
+			};
+		};
+		return array(
+			'regular price'     => array( $set( 'regular_price', '21.00' ) ),
+			'sale price'        => array( $set( 'sale_price', '15.00' ) ),
+			'sale start'        => array( $set( 'date_on_sale_from', '2027-03-01' ) ),
+			'sale end'          => array( $set( 'date_on_sale_to', '2027-03-09' ) ),
+			'status'            => array( $set( 'status', 'private' ) ),
+			'visibility'        => array( $set( 'catalog_visibility', 'hidden' ) ),
+			'password'          => array( $set( 'post_password', 'open' ) ),
+			'tax status'        => array( $set( 'tax_status', 'none' ) ),
+			'tax class'         => array( $set( 'tax_class', 'reduced-rate' ) ),
+			'type'              => array(
+				static function ( int $id ): void {
+					wp_set_object_terms( $id, 'external', 'product_type' );
+				},
+			),
+			'variation price'   => array( $set( 'regular_price', '21.00' ), true ),
+			'variation status'  => array( $set( 'status', 'private' ), true ),
+			'parent status'     => array( $parent( $set( 'status', 'draft' ) ), true ),
+			'parent tax class'  => array( $parent( $set( 'tax_class', 'reduced-rate' ) ), true ),
+			'another parent'    => array(
+				static function ( int $id ): void {
+					$other = new \WC_Product_Variable();
+					$other->set_name( 'Coat' );
+					$other->set_status( 'publish' );
+					wp_update_post( array( 'ID' => $id, 'post_parent' => $other->save() ) );
+				},
+				true,
+			),
+		);
+	}
+
+	/**
+	 * The modified time is put back after each change, so only the changed
+	 * value itself can expire the approval.
+	 *
+	 * @dataProvider data_changes_that_expire_a_price_approval
+	 */
+	public function test_a_price_approval_expires_when_what_the_price_does_changes( callable $change, bool $variation = false ): void {
+		$id    = $this->woo_product( array( 'variation' => $variation ) );
+		$input = array( 'product_id' => $id, 'regular_price' => '25.00' );
+		$name  = 'site-switchboard/update-woo-product-price';
+		$this->backdate( $id );
+		$before = StateVersion::of( $name, $input );
+		$this->assertNotSame( '', $before );
+		$this->assertSame( $before, StateVersion::of( $name, $input ), 'control: stable while nothing changes' );
+
+		$change( $id );
+		$this->backdate( $id );
+		$this->assertNotSame( $before, StateVersion::of( $name, $input ) );
+	}
+
+	public function test_a_stock_approval_expires_when_the_stock_changes_and_not_when_the_price_does(): void {
+		foreach ( array( 'update-woo-product-stock' => 'product_id', 'update-woo-product-variation' => 'variation_id' ) as $tool => $key ) {
+			$id    = $this->woo_product( array( 'variation' => 'variation_id' === $key ) );
+			$input = array( $key => $id, 'stock_quantity' => 50 );
+			$this->backdate( $id );
+			$before = StateVersion::of( 'site-switchboard/' . $tool, $input );
+			$this->assertNotSame( '', $before );
+
+			$product = wc_get_product( $id );
+			$product->set_regular_price( '21.00' );
+			$product->save();
+			$this->assertNotSame( self::BACKDATED, get_post( $id )->post_modified_gmt );
+			$this->assertSame( $before, StateVersion::of( 'site-switchboard/' . $tool, $input ), $tool . ': a price change leaves it' );
+
+			$this->sell( $id );
+			$this->backdate( $id );
+			$this->assertNotSame( $before, StateVersion::of( 'site-switchboard/' . $tool, $input ), $tool . ': an order expires it' );
+		}
+	}
+
+	private function colour( string $option ): \WC_Product_Attribute {
+		$colour = new \WC_Product_Attribute();
+		$colour->set_name( 'Colour' );
+		$colour->set_options( array( $option ) );
+		return $colour;
+	}
+
+	public function test_a_publish_approval_covers_the_product_as_it_was_shown_but_not_its_stock(): void {
+		$changes = array(
+			'name'        => 'Another lamp',
+			'price'       => '90.00',
+			'description' => 'Rewritten.',
+			'weight'      => '4',
+			'attributes'  => array( $this->colour( 'Blue' ) ),
+		);
+		foreach ( array( 'update-woo-product', 'update-woo-product-status' ) as $tool ) {
+			$id    = $this->woo_product( array( 'status' => 'draft', 'attributes' => array( $this->colour( 'Red' ) ) ) );
+			$input = array( 'product_id' => $id, 'status' => 'publish' );
+			$this->backdate( $id );
+			$before = StateVersion::of( 'site-switchboard/' . $tool, $input );
+			$this->assertNotSame( '', $before );
+
+			$this->sell( $id );
+			update_post_meta( $id, 'site_switchboard_bind_views', wp_rand() );
+			wp_cache_flush();
+			$this->assertNotSame( self::BACKDATED, get_post( $id )->post_modified_gmt );
+			$this->assertSame( $before, StateVersion::of( 'site-switchboard/' . $tool, $input ), $tool . ': an order leaves it' );
+
+			foreach ( $changes as $prop => $value ) {
+				$product = wc_get_product( $id );
+				$product->{'set_' . ( 'price' === $prop ? 'regular_price' : $prop )}( $value );
+				$product->save();
+				$this->backdate( $id );
+				$after = StateVersion::of( 'site-switchboard/' . $tool, $input );
+				$this->assertNotSame( $before, $after, $tool . ': ' . $prop . ' expires it' );
+				$before = $after;
+			}
+		}
 	}
 
 	public function test_other_plugins_can_bind_their_approvals_to_state(): void {
