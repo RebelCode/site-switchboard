@@ -41,6 +41,7 @@ final class ActivityScreen {
 		}
 
 		$changes = self::changes_for( wp_list_pluck( $sessions, 'session_id' ) );
+		self::prime_posts( $changes );
 		foreach ( $sessions as $index => $session ) {
 			self::session( $session, $changes[ $session['session_id'] ] ?? array(), 0 === $index && 1 === $paged );
 		}
@@ -224,6 +225,59 @@ final class ActivityScreen {
 		echo '</ul></div>';
 	}
 
+	/** @var array<string,string> */
+	private static array $gone_names = array();
+
+	/**
+	 * @param array<string,array<int,array<string,mixed>>> $changes
+	 */
+	private static function prime_posts( array $changes ): void {
+		$ids = array();
+		foreach ( array_merge( array(), ...array_values( $changes ) ) as $change ) {
+			if ( in_array( $change['object_type'], array( 'post', 'elementor_page', 'woo_product', 'woo_coupon' ), true ) ) {
+				$ids[] = (int) $change['object_id'];
+			}
+		}
+		_prime_post_caches( $ids, false, false );
+		self::$gone_names = self::gone_names( $changes );
+	}
+
+	/**
+	 * What the journal holds of the name of each product and coupon that no
+	 * longer exists. An edit records only the fields it changed, so the name
+	 * may be in another change than the one shown.
+	 *
+	 * @param array<string,array<int,array<string,mixed>>> $changes
+	 * @return array<string,string> Name by object type and id.
+	 */
+	private static function gone_names( array $changes ): array {
+		global $wpdb;
+		$gone = array();
+		foreach ( array_merge( array(), ...array_values( $changes ) ) as $change ) {
+			if ( in_array( $change['object_type'], array( 'woo_product', 'woo_coupon' ), true ) && null === get_post( (int) $change['object_id'] ) ) {
+				$gone[] = (string) $change['object_id'];
+			}
+		}
+		if ( ! $gone ) {
+			return array();
+		}
+		$gone         = array_values( array_unique( $gone ) );
+		$placeholders = implode( ',', array_fill( 0, count( $gone ), '%s' ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the placeholder list is built from the number of ids.
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT object_type, object_id, `before`, `after` FROM %i WHERE object_type IN ('woo_product','woo_coupon') AND object_id IN ({$placeholders}) ORDER BY id", Schema::table( 'changes' ), ...$gone ), ARRAY_A );
+		$names = array();
+		foreach ( (array) $rows as $row ) {
+			foreach ( array( 'before', 'after' ) as $side ) {
+				$stored = json_decode( (string) $row[ $side ], true );
+				$name   = (string) ( $stored[ 'woo_coupon' === $row['object_type'] ? 'code' : 'name' ] ?? '' );
+				if ( '' !== $name ) {
+					$names[ $row['object_type'] . ':' . $row['object_id'] ] = $name;
+				}
+			}
+		}
+		return $names;
+	}
+
 	/**
 	 * @param array<string,mixed> $change
 	 */
@@ -236,6 +290,17 @@ final class ActivityScreen {
 			$title = get_the_title( (int) $id );
 			/* translators: 1: post id, 2: post title */
 			return '' !== $title ? sprintf( __( 'on post #%1$s "%2$s"', 'site-switchboard' ), $id, Screens::shorten( $title, 60 ) ) : sprintf( __( 'on post #%s', 'site-switchboard' ), $id );
+		}
+		if ( in_array( $change['object_type'], array( 'woo_product', 'woo_coupon' ), true ) ) {
+			$coupon = 'woo_coupon' === $change['object_type'];
+			$name   = get_the_title( (int) $id );
+			$name   = Screens::shorten( '' !== $name ? $name : ( self::$gone_names[ $change['object_type'] . ':' . $id ] ?? '' ), 60 );
+			if ( $coupon ) {
+				/* translators: 1: coupon id, 2: coupon code */
+				return '' !== $name ? sprintf( __( 'on coupon #%1$s "%2$s"', 'site-switchboard' ), $id, $name ) : sprintf( __( 'on coupon #%s', 'site-switchboard' ), $id );
+			}
+			/* translators: 1: product id, 2: product name */
+			return '' !== $name ? sprintf( __( 'on product #%1$s "%2$s"', 'site-switchboard' ), $id, $name ) : sprintf( __( 'on product #%s', 'site-switchboard' ), $id );
 		}
 		if ( SiteGuide::TYPE === $change['object_type'] ) {
 			/* translators: %s: "Site guide" or "Change notes" */

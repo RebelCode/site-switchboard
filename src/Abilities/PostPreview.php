@@ -17,7 +17,10 @@ final class PostPreview {
 	 * @return array<string,mixed>|null
 	 */
 	public static function build( string $ability, array $input ): ?array {
-		$tool   = substr( $ability, strlen( Registry::PREFIX ) );
+		$tool = substr( $ability, strlen( Registry::PREFIX ) );
+		if ( 'restore-revision' === $tool ) {
+			return self::revision( $input );
+		}
 		$titles = array(
 			'update-post-blocks' => __( 'Change the blocks of a post', 'site-switchboard' ),
 			'update-post-meta'   => __( 'Change the custom fields of a post', 'site-switchboard' ),
@@ -49,6 +52,73 @@ final class PostPreview {
 			),
 			'code'  => ChangeText::join( $sections ),
 		);
+	}
+
+	/**
+	 * Whether someone who isn't logged in can read it now.
+	 */
+	public static function visible( ?\WP_Post $post ): string {
+		if ( null === $post || ! is_post_publicly_viewable( $post ) ) {
+			return __( 'No', 'site-switchboard' );
+		}
+		return '' === $post->post_password ? __( 'Yes', 'site-switchboard' ) : __( 'Yes, with the password', 'site-switchboard' );
+	}
+
+	/**
+	 * @param array<string,mixed> $input
+	 * @return array<string,mixed>|null
+	 */
+	private static function revision( array $input ): ?array {
+		$post     = Posts::allowed_post( (int) ( $input['post_id'] ?? 0 ) );
+		$revision = get_post( (int) ( $input['revision_id'] ?? 0 ) );
+		if ( null === $post || ! $revision instanceof \WP_Post || 'revision' !== $revision->post_type || $revision->post_parent !== $post->ID ) {
+			return null;
+		}
+		$sections = array();
+		foreach ( array(
+			'title'   => 'post_title',
+			'content' => 'post_content',
+			'excerpt' => 'post_excerpt',
+		) as $name => $field ) {
+			if ( $post->$field !== $revision->$field ) {
+				$sections[] = ChangeText::section( $name, $post->$field, $revision->$field );
+			}
+		}
+		foreach ( wp_post_revision_meta_keys( $post->post_type ) as $key ) {
+			$now  = self::meta_text( (array) get_post_meta( $post->ID, $key, false ), $key );
+			$then = self::meta_text( (array) get_metadata( 'post', $revision->ID, $key, false ), $key );
+			if ( $now !== $then ) {
+				$sections[] = ChangeText::section( $key, $now, $then );
+			}
+		}
+		$author = get_userdata( (int) $revision->post_author );
+		$author = (array) Redact::personal( array( 'author_name' => $author ? $author->display_name : __( 'Unknown', 'site-switchboard' ) ) );
+		$facts  = array(
+			array( __( 'Title', 'site-switchboard' ), $post->post_title . ' (#' . $post->ID . ')' ),
+			array( __( 'Type', 'site-switchboard' ), get_post_type_object( $post->post_type )->labels->singular_name ),
+			array( __( 'Status', 'site-switchboard' ), self::status_name( $post->post_status ) ),
+			array( __( 'Visible to visitors now', 'site-switchboard' ), self::visible( $post ) ),
+			/* translators: 1: revision id, 2: date and time */
+			array( __( 'Revision', 'site-switchboard' ), sprintf( __( '#%1$d, saved %2$s', 'site-switchboard' ), $revision->ID, $revision->post_modified ) ),
+			array( __( 'Saved by', 'site-switchboard' ), $author['author_name'] ),
+		);
+		if ( ! $sections ) {
+			$facts[] = array( __( 'Text', 'site-switchboard' ), __( 'The same as the post has now.', 'site-switchboard' ) );
+		}
+		return array(
+			'kind'  => 'post',
+			'title' => __( 'Restore an earlier version of a post', 'site-switchboard' ),
+			'facts' => $facts,
+			'code'  => ChangeText::join( $sections ),
+		);
+	}
+
+	/**
+	 * @param array<int,mixed> $rows
+	 */
+	private static function meta_text( array $rows, string $key ): ?string {
+		$value = count( $rows ) > 1 ? $rows : ( $rows[0] ?? null );
+		return GlobalStyles::whole( PostMeta::withhold_secrets( $value, $key ) );
 	}
 
 	/**
