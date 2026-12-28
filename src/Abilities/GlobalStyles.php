@@ -207,6 +207,27 @@ final class GlobalStyles {
 	}
 
 	/**
+	 * The settings and styles that differ. Null is a value that isn't set.
+	 *
+	 * @param array<mixed> $old
+	 * @param array<mixed> $new
+	 * @return array<int,array{0:string,1:mixed,2:mixed}> Path to read, old value, new value.
+	 */
+	public static function changed( array $old, array $new ): array {
+		$old = self::leaves( array_intersect_key( $old, array_flip( self::PARTS ) ) );
+		$new = self::leaves( array_intersect_key( $new, array_flip( self::PARTS ) ) );
+		$out = array();
+		foreach ( $old + $new as $key => $leaf ) {
+			$was = $old[ $key ][1] ?? null;
+			$now = $new[ $key ][1] ?? null;
+			if ( Write::exact( $was ) !== Write::exact( $now ) ) {
+				$out[] = array( self::label( $leaf[0] ), $was, $now );
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * The one place that says what counts as additional CSS: a key named css
 	 * under styles. A key called css anywhere else is an ordinary value.
 	 *
@@ -428,7 +449,7 @@ final class GlobalStyles {
 	/**
 	 * @param mixed $value
 	 */
-	private static function whole( $value ): ?string {
+	public static function whole( $value ): ?string {
 		if ( null === $value ) {
 			return null;
 		}
@@ -462,19 +483,12 @@ final class GlobalStyles {
 		if ( is_wp_error( $change ) ) {
 			return null;
 		}
-		$old      = self::leaves( array_intersect_key( $change['old'], array_flip( self::PARTS ) ) );
-		$new      = self::leaves( array_intersect_key( $change['new'], array_flip( self::PARTS ) ) );
 		$items    = array();
 		$sections = array();
-		foreach ( array_keys( $old + $new ) as $key ) {
-			$was  = $old[ $key ][1] ?? null;
-			$now  = $new[ $key ][1] ?? null;
-			$path = self::label( isset( $new[ $key ] ) ? $new[ $key ][0] : $old[ $key ][0] );
-			if ( Write::exact( $was ) !== Write::exact( $now ) ) {
-				/* translators: 1: setting path, 2: old value, 3: new value */
-				$items[]    = (string) Redact::personal( sprintf( __( '%1$s: %2$s becomes %3$s', 'site-switchboard' ), $path, self::shown( $was ), self::shown( $now ) ), array(), true );
-				$sections[] = ChangeText::section( $path, self::whole( $was ), self::whole( $now ) );
-			}
+		foreach ( self::changed( $change['old'], $change['new'] ) as list( $path, $was, $now ) ) {
+			/* translators: 1: setting path, 2: old value, 3: new value */
+			$items[]    = (string) Redact::personal( sprintf( __( '%1$s: %2$s becomes %3$s', 'site-switchboard' ), $path, self::shown( $was ), self::shown( $now ) ), array(), true );
+			$sections[] = ChangeText::section( $path, self::whole( $was ), self::whole( $now ) );
 		}
 		return array(
 			'kind'  => 'global_styles',

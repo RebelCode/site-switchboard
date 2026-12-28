@@ -351,6 +351,28 @@ final class Menus {
 	}
 
 	/**
+	 * The name of the menu a location snapshot shows.
+	 *
+	 * @param mixed $state
+	 */
+	public static function shown_menu( $state ): string {
+		$menu_id = is_array( $state ) ? (int) ( $state['menu_id'] ?? 0 ) : 0;
+		if ( 0 === $menu_id ) {
+			return __( '(no menu)', 'site-switchboard' );
+		}
+		$menu = wp_get_nav_menu_object( $menu_id );
+		/* translators: %d: menu ID */
+		return $menu ? $menu->name : sprintf( __( '(menu %d, which no longer exists)', 'site-switchboard' ), $menu_id );
+	}
+
+	public static function location_label( string $object_id ): string {
+		$parts    = explode( '|', $object_id, 2 );
+		$location = $parts[1] ?? $object_id;
+		$labels   = get_stylesheet() === $parts[0] ? get_registered_nav_menus() : array();
+		return (string) ( $labels[ $location ] ?? $location );
+	}
+
+	/**
 	 * @param array<string,mixed> $state set and menu_id.
 	 */
 	private static function assign( string $location, array $state ): void {
@@ -488,12 +510,6 @@ final class Menus {
 		foreach ( $change['menu_id'] ? (array) wp_get_nav_menu_items( $change['menu_id'] ) : array() as $item ) {
 			/* translators: 1: link text, 2: link address */
 			$items[] = (string) Redact::personal( sprintf( __( '%1$s (%2$s)', 'site-switchboard' ), $item->title, $item->url ), array(), true );
-		}
-		$left = count( $items ) - 30;
-		if ( $left > 0 ) {
-			$items = array_slice( $items, 0, 30 );
-			/* translators: %d: number of links */
-			$items[] = sprintf( _n( '%d more link is not listed.', '%d more links are not listed.', $left, 'site-switchboard' ), $left );
 		}
 		return array(
 			'kind'  => 'menu_location',

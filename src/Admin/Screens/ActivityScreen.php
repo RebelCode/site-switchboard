@@ -4,7 +4,9 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Admin\Screens;
 
+use RebelCode\SiteSwitchboard\Abilities\Menus;
 use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
+use RebelCode\SiteSwitchboard\Abilities\TermSeo;
 use RebelCode\SiteSwitchboard\Migration\Importer;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Journal;
@@ -229,6 +231,23 @@ final class ActivityScreen {
 		if ( SiteGuide::TYPE === $change['object_type'] ) {
 			/* translators: %s: "Site guide" or "Change notes" */
 			return sprintf( __( 'on %s', 'site-switchboard' ), SiteGuide::label( $id ) );
+		}
+		if ( 'template' === $change['object_type'] ) {
+			list( $kind, $template ) = array_pad( explode( '|', $id, 2 ), 2, '' );
+			/* translators: %s: theme and template slug, such as theme//single */
+			return sprintf( 'wp_template_part' === $kind ? __( 'on template part "%s"', 'site-switchboard' ) : __( 'on template "%s"', 'site-switchboard' ), $template );
+		}
+		if ( 'global_styles' === $change['object_type'] ) {
+			/* translators: %s: theme folder name */
+			return sprintf( __( 'on the styles of the theme "%s"', 'site-switchboard' ), $id );
+		}
+		if ( 'menu_location' === $change['object_type'] ) {
+			/* translators: %s: menu location name */
+			return sprintf( __( 'on menu location "%s"', 'site-switchboard' ), Menus::location_label( $id ) );
+		}
+		if ( 'term_seo' === $change['object_type'] ) {
+			/* translators: %s: term name */
+			return sprintf( __( 'on the SEO fields of "%s"', 'site-switchboard' ), TermSeo::term_name( $id ) );
 		}
 		if ( Journal::BRIDGED === $change['object_type'] ) {
 			/* translators: %s: slug of the plugin that registered the ability */

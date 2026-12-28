@@ -124,17 +124,17 @@ class Test_Menu_Setup extends SiteBuildingTestCase {
 		$this->assertOk( $this->approved( 'set-menu-location', array( 'location' => 'primary', 'menu_id' => $menu ) ) );
 	}
 
-	public function test_the_card_shows_where_each_link_goes_and_how_many_are_left_out(): void {
+	public function test_the_card_lists_every_link_and_where_it_goes(): void {
 		$menu = wp_create_nav_menu( 'Long' );
-		for ( $i = 1; $i <= 32; $i++ ) {
+		for ( $i = 1; $i <= 45; $i++ ) {
 			$this->link( $menu, array( 'menu-item-title' => "Link $i", 'menu-item-url' => "https://example.com/$i", 'menu-item-position' => $i ) );
 		}
 		$asked = $this->run_ability( 'set-menu-location', array( 'location' => 'primary', 'menu_id' => $menu ) );
 		$this->preview_of( $asked );
 		$items = $this->stored_preview( $asked )['lists'][0]['items'];
 		$this->assertSame( 'Link 1 (https://example.com/1)', $items[0] );
-		$this->assertCount( 31, $items );
-		$this->assertSame( '2 more links are not listed.', $items[30] );
+		$this->assertCount( 45, $items );
+		$this->assertSame( 'Link 45 (https://example.com/45)', $items[44] );
 	}
 
 	public function test_undoing_an_assignment_a_person_changed_is_refused(): void {

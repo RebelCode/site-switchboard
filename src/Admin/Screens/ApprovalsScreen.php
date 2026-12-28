@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Admin\Screens;
 
+use RebelCode\SiteSwitchboard\Abilities\ChangeText;
 use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Admin\Menu;
 use RebelCode\SiteSwitchboard\Profiles\Repository;
@@ -76,7 +77,12 @@ final class ApprovalsScreen {
 		$highlight = isset( $_GET['site_switchboard_highlight'] ) ? absint( wp_unslash( $_GET['site_switchboard_highlight'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only marks a card.
 		echo '<div class="site-switchboard-cards">';
 		foreach ( $rows['items'] as $row ) {
-			echo '<div class="site-switchboard-card' . ( (int) $row['id'] === $highlight ? ' is-highlighted' : '' ) . ( SiteGuide::UPDATE === $row['ability'] ? ' is-wide' : '' ) . '" id="site-switchboard-approval-' . (int) $row['id'] . '">';
+			$shown    = Shown::request( $row );
+			$revealed = $shown['hidden'] && self::reveal_asked( (int) $row['id'] );
+			$input    = $revealed ? $shown['raw_input'] : $shown['input'];
+			$preview  = $revealed ? $shown['raw_preview'] : $shown['preview'];
+			$sections = null === $preview ? null : self::sections( $preview, $shown['raw_preview'] );
+			echo '<div class="site-switchboard-card' . ( (int) $row['id'] === $highlight ? ' is-highlighted' : '' ) . ( SiteGuide::UPDATE === $row['ability'] || $sections ? ' is-wide' : '' ) . '" id="site-switchboard-approval-' . (int) $row['id'] . '">';
 			echo '<div class="site-switchboard-card-head"><strong>' . wp_kses_post( Screens::tool_html( (string) $row['ability'] ) ) . '</strong>';
 			echo '<span class="site-switchboard-muted">' . esc_html( Screens::age( (string) $row['created_at'] ) ) . '</span></div>';
 			echo '<p><span class="site-switchboard-badge site-switchboard-badge-held">' . esc_html( ApprovalMode::label( (string) $row['mode'] ) ) . '</span>';
@@ -91,12 +97,8 @@ final class ApprovalsScreen {
 				echo ' <span class="site-switchboard-badge site-switchboard-badge-' . esc_attr( Tier::LOW === $row['tier'] ? 'write' : 'destructive' ) . '">' . esc_html( $tier ) . '</span>';
 			}
 			echo '</p>';
-			$shown    = Shown::request( $row );
-			$revealed = $shown['hidden'] && self::reveal_asked( (int) $row['id'] );
-			$input    = $revealed ? $shown['raw_input'] : $shown['input'];
-			$preview  = $revealed ? $shown['raw_preview'] : $shown['preview'];
 			if ( null !== $preview ) {
-				self::preview( $preview, is_array( $input ) ? $input : array() );
+				self::preview( $preview, is_array( $input ) ? $input : array(), $sections );
 			} else {
 				echo '<p class="site-switchboard-summary">' . esc_html( Screens::summarize( $input ) ) . '</p>';
 			}
@@ -166,10 +168,32 @@ final class ApprovalsScreen {
 	}
 
 	/**
+	 * The parts of a change to show as line diffs, or null when the code has
+	 * to be shown as it is.
+	 *
+	 * @param array<string,mixed> $preview As shown.
+	 * @param array<string,mixed> $raw     As stored.
+	 * @return array<int,array{name:string,before:?string,after:?string,hidden:bool}>|null
+	 */
+	private static function sections( array $preview, array $raw ): ?array {
+		$shown  = ChangeText::parse( $preview['code'] );
+		$stored = ChangeText::parse( $raw['code'] );
+		// Blanking a secret that runs over a marker can join two parts into one.
+		if ( null === $shown || null === $stored || array_column( $shown, 'name' ) !== array_column( $stored, 'name' ) ) {
+			return null;
+		}
+		foreach ( $shown as $i => $section ) {
+			$shown[ $i ]['hidden'] = $section !== $stored[ $i ];
+		}
+		return $shown;
+	}
+
+	/**
 	 * @param array{kind:string,title:string,facts:array<int,array{label:string,value:string}>,lists:array<int,array{label:string,items:array<int,string>}>,code:string} $preview
 	 * @param array<string,mixed> $input
+	 * @param array<int,array{name:string,before:?string,after:?string,hidden:bool}>|null $sections
 	 */
-	private static function preview( array $preview, array $input ): void {
+	private static function preview( array $preview, array $input, ?array $sections ): void {
 		echo '<div class="site-switchboard-preview' . ( '' !== $preview['kind'] ? ' is-' . esc_attr( $preview['kind'] ) : '' ) . '">';
 		echo '<p class="site-switchboard-preview-title"><strong>' . esc_html__( 'What it will do:', 'site-switchboard' ) . '</strong> ' . esc_html( $preview['title'] ) . '</p>';
 		if ( $preview['facts'] ) {
@@ -179,7 +203,8 @@ final class ApprovalsScreen {
 			}
 			echo '</dl>';
 		}
-		foreach ( $preview['lists'] as $list ) {
+		// The list of changed styles is the short form of the sections below it.
+		foreach ( $sections && 'global_styles' === $preview['kind'] ? array() : $preview['lists'] as $list ) {
 			echo '<p class="site-switchboard-preview-list-label">' . esc_html( $list['label'] ) . '</p>';
 			if ( ! $list['items'] ) {
 				echo '<p class="site-switchboard-muted">' . esc_html__( 'None', 'site-switchboard' ) . '</p>';
@@ -195,6 +220,18 @@ final class ApprovalsScreen {
 		if ( null !== $texts ) {
 			$append = 'append' === ( $input['mode'] ?? '' );
 			self::text_change( $texts[0], $texts[1], $append );
+		} elseif ( $sections ) {
+			echo '<div class="site-switchboard-diff site-switchboard-sections">';
+			foreach ( $sections as $section ) {
+				$same = $section['hidden'] ? __( 'What changes here is hidden.', 'site-switchboard' ) : __( 'Only the line endings differ.', 'site-switchboard' );
+				echo wp_kses( Diff::text_row( Diff::part_label( $section['name'] ), $section['before'], $section['after'], $same ), Diff::allowed_html() );
+				$before = Diff::visible( (string) $section['before'] );
+				$after  = Diff::visible( (string) $section['after'] );
+				if ( '' !== $before && '' !== $after && $before !== $after && false !== strpos( $before . $after, "\n" ) ) {
+					self::whole_texts( $before, $after );
+				}
+			}
+			echo '</div>';
 		} elseif ( '' !== $preview['code'] ) {
 			echo '<pre class="site-switchboard-preview-code">' . esc_html( $preview['code'] ) . '</pre>';
 		}
@@ -211,6 +248,10 @@ final class ApprovalsScreen {
 		$changes = $append ? LineDiff::table( '', ltrim( substr( $after, strlen( $before ) ), "\n" ) ) : LineDiff::table( $before, $after );
 		echo '<p class="site-switchboard-preview-list-label">' . ( $append ? esc_html__( 'Added text', 'site-switchboard' ) : esc_html__( 'Changes', 'site-switchboard' ) ) . '</p>';
 		echo '<div class="site-switchboard-diff site-switchboard-text-change">' . wp_kses( $changes, Diff::allowed_html() ) . '</div>';
+		self::whole_texts( $before, $after );
+	}
+
+	private static function whole_texts( string $before, string $after ): void {
 		echo '<details class="site-switchboard-texts"><summary>' . esc_html__( 'Complete text before and after', 'site-switchboard' ) . '</summary>';
 		foreach ( array( array( __( 'Before', 'site-switchboard' ), $before ), array( __( 'After', 'site-switchboard' ), $after ) ) as $text ) {
 			echo '<p class="site-switchboard-preview-list-label">' . esc_html( $text[0] ) . '</p>';

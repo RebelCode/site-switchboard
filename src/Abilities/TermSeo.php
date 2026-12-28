@@ -135,6 +135,23 @@ final class TermSeo {
 		}
 	}
 
+	/**
+	 * @return array<string,string> By the key Yoast stores.
+	 */
+	public static function labels(): array {
+		return array(
+			'wpseo_title'   => __( 'SEO title', 'site-switchboard' ),
+			'wpseo_desc'    => __( 'Meta description', 'site-switchboard' ),
+			'wpseo_focuskw' => __( 'Focus keyword', 'site-switchboard' ),
+		);
+	}
+
+	public static function term_name( string $object_id ): string {
+		list( $taxonomy, $term_id ) = array_pad( explode( ':', $object_id, 2 ), 2, '0' );
+		$term                       = get_term( (int) $term_id, $taxonomy );
+		return $term instanceof \WP_Term ? $term->name : $object_id;
+	}
+
 	private static function version( string $taxonomy, int $term_id ): string {
 		return Write::hash( array( $taxonomy, $term_id, self::entry( $taxonomy, $term_id ) ) );
 	}
@@ -291,11 +308,7 @@ final class TermSeo {
 			return null;
 		}
 		$entry  = (array) self::entry( $change['term']->taxonomy, $change['term']->term_id );
-		$labels = array(
-			'wpseo_title'   => __( 'SEO title', 'site-switchboard' ),
-			'wpseo_desc'    => __( 'Meta description', 'site-switchboard' ),
-			'wpseo_focuskw' => __( 'Focus keyword', 'site-switchboard' ),
-		);
+		$labels = self::labels();
 		$facts  = array();
 		foreach ( $change['values'] as $key => $value ) {
 			/* translators: 1: old value, 2: new value */

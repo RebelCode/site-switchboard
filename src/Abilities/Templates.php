@@ -299,6 +299,24 @@ final class Templates {
 	}
 
 	/**
+	 * What the active theme's own file holds for a template now.
+	 *
+	 * @return array{title:string,content:string,description:string}|null
+	 */
+	public static function theme_file( string $object_id ): ?array {
+		list( $type, $id ) = self::parse_object_id( $object_id );
+		if ( ! in_array( $type, self::TYPES, true ) || 0 !== strpos( $id, get_stylesheet() . '//' ) ) {
+			return null;
+		}
+		$file = get_block_file_template( $id, $type );
+		return $file instanceof \WP_Block_Template ? array(
+			'title'       => (string) $file->title,
+			'content'     => (string) $file->content,
+			'description' => (string) $file->description,
+		) : null;
+	}
+
+	/**
 	 * Journal object IDs are "post_type|theme//slug".
 	 *
 	 * @return array{0:string,1:string}

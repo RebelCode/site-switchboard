@@ -35,10 +35,60 @@ final class ChangeText {
 		return implode( '', $sections );
 	}
 
+	/**
+	 * The parts of a code field, a side that doesn't exist as null. Anything
+	 * that joining them again would not give back exactly is null as a whole.
+	 *
+	 * @return array<int,array{name:string,before:?string,after:?string}>|null
+	 */
+	public static function parse( string $code ): ?array {
+		$lines    = explode( "\n", $code );
+		$count    = count( $lines ) - 1;
+		$sections = array();
+		$at       = 0;
+		while ( $at < $count ) {
+			if ( 0 !== strpos( $lines[ $at ], '=== ' ) ) {
+				return null;
+			}
+			$section = array( 'name' => substr( $lines[ $at++ ], 4 ) );
+			foreach ( array(
+				'before' => '--- before',
+				'after'  => '+++ after',
+			) as $side => $marker ) {
+				$line = $lines[ $at++ ] ?? '';
+				if ( $marker . ' (none)' === $line ) {
+					$section[ $side ] = null;
+					continue;
+				}
+				if ( $marker !== $line ) {
+					return null;
+				}
+				$text = array();
+				while ( $at < $count && 0 === strpos( $lines[ $at ], '  ' ) ) {
+					$text[] = substr( $lines[ $at++ ], 2 );
+				}
+				$section[ $side ] = implode( "\n", $text );
+			}
+			$sections[] = $section;
+		}
+		$again = '';
+		foreach ( $sections as $section ) {
+			$again .= self::section( $section['name'], $section['before'], $section['after'] );
+		}
+		return $sections && $again === $code ? $sections : null;
+	}
+
+	/**
+	 * The text with every line ending written as a line feed.
+	 */
+	public static function lines( string $text ): string {
+		return str_replace( array( "\r\n", "\r" ), "\n", $text );
+	}
+
 	private static function side( string $marker, ?string $text ): string {
 		if ( null === $text ) {
 			return $marker . " (none)\n";
 		}
-		return $marker . "\n" . ( '' === $text ? '' : '  ' . str_replace( "\n", "\n  ", str_replace( array( "\r\n", "\r" ), "\n", $text ) ) . "\n" );
+		return $marker . "\n" . ( '' === $text ? '' : '  ' . str_replace( "\n", "\n  ", self::lines( $text ) ) . "\n" );
 	}
 }

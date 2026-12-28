@@ -4,7 +4,13 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Admin\Screens;
 
+use RebelCode\SiteSwitchboard\Abilities\ChangeText;
+use RebelCode\SiteSwitchboard\Abilities\GlobalStyles;
+use RebelCode\SiteSwitchboard\Abilities\Menus;
+use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
+use RebelCode\SiteSwitchboard\Abilities\Templates;
+use RebelCode\SiteSwitchboard\Abilities\TermSeo;
 use RebelCode\SiteSwitchboard\Migration\Importer;
 use RebelCode\SiteSwitchboard\Packs\Bundled\Elementor;
 use RebelCode\SiteSwitchboard\Packs\Packs;
@@ -39,6 +45,14 @@ final class Diff {
 				return self::bridged( $after );
 			case SiteGuide::TYPE:
 				return self::text_change( SiteGuide::label( (string) $change['object_id'] ), SiteGuide::mark( (string) ( $before['text'] ?? '' ) ), SiteGuide::mark( (string) ( $after['text'] ?? '' ) ) );
+			case 'template':
+				return self::template( $change, $before, $after );
+			case 'global_styles':
+				return self::global_styles( $before, $after );
+			case 'menu_location':
+				return self::text_row( __( 'Menu', 'site-switchboard' ), Menus::shown_menu( $before ), Menus::shown_menu( $after ) );
+			case 'term_seo':
+				return self::term_seo( $before, $after );
 			default:
 				return self::field_row( __( 'Data', 'site-switchboard' ), self::pretty( $before ), self::pretty( $after ) );
 		}
@@ -218,6 +232,166 @@ final class Diff {
 		return self::note( __( 'Run by another plugin\'s tool. Recorded for reference; it cannot be undone from here.', 'site-switchboard' ) )
 			. self::field_row( __( 'Input', 'site-switchboard' ), '', self::pretty( $after['input'] ?? null ) )
 			. ( ! empty( $after['failed'] ) ? self::field_row( __( 'Failed with', 'site-switchboard' ), '', self::pretty( $after['error'] ?? null ) ) : self::field_row( __( 'Result', 'site-switchboard' ), '', self::pretty( $after['result'] ?? null ) ) );
+	}
+
+	/**
+	 * @param array<string,mixed> $change
+	 * @param mixed               $before
+	 * @param mixed               $after
+	 */
+	private static function template( array $change, $before, $after ): string {
+		$html = self::state( $before, $after );
+		if ( null === $before && is_array( $after ) && Registry::PREFIX . 'update-template' === ( $change['ability'] ?? '' ) ) {
+			$html = self::note( __( 'A customised copy of the theme file was saved.', 'site-switchboard' ) );
+			$file = Packs::redact( Templates::theme_file( (string) $change['object_id'] ) );
+			if ( null !== $file ) {
+				$html  .= self::note( __( 'Compared with the theme file as it is now.', 'site-switchboard' ) );
+				$before = $file + $after;
+			}
+		}
+		$labels = array();
+		foreach ( array( 'title', 'description', 'status', 'content' ) as $name ) {
+			$labels[ $name ] = self::part_label( $name );
+		}
+		return $html . self::fields( $labels, $before, $after );
+	}
+
+	/**
+	 * @param mixed $before
+	 * @param mixed $after
+	 */
+	private static function global_styles( $before, $after ): string {
+		$html = self::state( $before, $after );
+		$old  = is_array( $before ) ? json_decode( (string) ( $before['content'] ?? '' ), true ) : array();
+		$new  = is_array( $after ) ? json_decode( (string) ( $after['content'] ?? '' ), true ) : array();
+		if ( ! is_array( $old ) || ! is_array( $new ) ) {
+			return $html . self::fields( array( 'content' => self::part_label( 'content' ) ), $before, $after );
+		}
+		$changed = GlobalStyles::changed( Packs::redact( $old ), Packs::redact( $new ) );
+		$rows    = '';
+		foreach ( $changed as list( $path, $was, $now ) ) {
+			$rows .= self::text_row( self::part_label( $path ), GlobalStyles::whole( $was ), GlobalStyles::whole( $now ) );
+		}
+		$hidden = count( GlobalStyles::changed( $old, $new ) ) - count( $changed );
+		if ( $hidden > 0 ) {
+			/* translators: %d: number of values */
+			$rows .= self::note( sprintf( _n( '%d more changed value is hidden here.', '%d more changed values are hidden here.', $hidden, 'site-switchboard' ), $hidden ) );
+		}
+		return $html . ( '' !== $rows ? $rows : self::note( __( 'No visible difference.', 'site-switchboard' ) ) );
+	}
+
+	/**
+	 * @param mixed $before
+	 * @param mixed $after
+	 */
+	private static function term_seo( $before, $after ): string {
+		$old    = is_array( $before ) ? (array) ( $before['entry'] ?? array() ) : array();
+		$new    = is_array( $after ) ? (array) ( $after['entry'] ?? array() ) : array();
+		$labels = TermSeo::labels();
+		foreach ( array_keys( $old + $new ) as $key ) {
+			$labels[ $key ] = $labels[ $key ] ?? (string) $key;
+		}
+		return self::fields( $labels, $old, $new );
+	}
+
+	/**
+	 * @param mixed $before
+	 * @param mixed $after
+	 */
+	private static function state( $before, $after ): string {
+		if ( null === $before && null !== $after ) {
+			return self::note( __( 'Created', 'site-switchboard' ) );
+		}
+		return null !== $before && null === $after ? self::note( __( 'Removed', 'site-switchboard' ) ) : '';
+	}
+
+	/**
+	 * A row for each field that differs.
+	 *
+	 * @param array<string,string> $labels
+	 * @param mixed                $before
+	 * @param mixed                $after
+	 */
+	private static function fields( array $labels, $before, $after ): string {
+		$html = '';
+		foreach ( $labels as $key => $label ) {
+			$was = is_array( $before ) ? ( $before[ $key ] ?? null ) : null;
+			$now = is_array( $after ) ? ( $after[ $key ] ?? null ) : null;
+			$was = null === $was ? null : self::flat( $was );
+			$now = null === $now ? null : self::flat( $now );
+			if ( (string) $was !== (string) $now ) {
+				$html .= self::text_row( $label, $was, $now );
+			}
+		}
+		return '' !== $html ? $html : self::note( __( 'No visible difference.', 'site-switchboard' ) );
+	}
+
+	/**
+	 * One named text before and after with nothing cut: short values side by
+	 * side, others as the changed lines. Null is a text that isn't there,
+	 * which reads differently from an empty one.
+	 *
+	 * @param string $same What to say when both sides read the same.
+	 */
+	public static function text_row( string $label, ?string $before, ?string $after, string $same = '' ): string {
+		$old   = self::visible( (string) $before );
+		$new   = self::visible( (string) $after );
+		$notes = array();
+		if ( '' === $old ) {
+			$notes[] = null === $before ? __( 'Not set before.', 'site-switchboard' ) : __( 'Empty before.', 'site-switchboard' );
+		}
+		if ( '' === $new ) {
+			$notes[] = null === $after ? __( 'Not set after.', 'site-switchboard' ) : __( 'Empty after.', 'site-switchboard' );
+		}
+		if ( ! $notes && $old === $new ) {
+			$notes[] = '' !== $same ? $same : ( $before === $after ? __( 'No visible difference.', 'site-switchboard' ) : __( 'Only the line endings differ.', 'site-switchboard' ) );
+		}
+		$html = '<div class="site-switchboard-field"><div class="site-switchboard-field-label">' . esc_html( $label ) . '</div>' . ( $notes ? self::note( implode( ' ', $notes ) ) : '' );
+		if ( $old !== $new ) {
+			$html .= '<div class="site-switchboard-field-value">';
+			if ( mb_strlen( $old ) < 50 && mb_strlen( $new ) < 50 && false === strpos( $old . $new, "\n" ) ) {
+				$html .= implode(
+					' <span aria-hidden="true">&rarr;</span> ',
+					array_filter(
+						array(
+							'' === $old ? '' : '<del>' . esc_html( $old ) . '</del>',
+							'' === $new ? '' : '<ins>' . esc_html( $new ) . '</ins>',
+						)
+					)
+				);
+			} else {
+				$html .= '<div class="site-switchboard-text-change">' . LineDiff::table( $old, $new ) . '</div>';
+			}
+			$html .= '</div>';
+		}
+		return $html . '</div>';
+	}
+
+	/**
+	 * The text as shown to a person: one kind of line ending, and characters
+	 * that draw nothing written out.
+	 */
+	public static function visible( string $text ): string {
+		$text   = ChangeText::lines( $text );
+		$marked = SiteGuide::mark( $text );
+		// Marking gives back nothing for text that isn't valid UTF-8.
+		return '' === $marked ? $text : $marked;
+	}
+
+	/**
+	 * A part of a template, pattern or style, named the way an approval names it.
+	 */
+	public static function part_label( string $name ): string {
+		$labels = array(
+			'title'       => __( 'Title', 'site-switchboard' ),
+			'description' => __( 'Description', 'site-switchboard' ),
+			'content'     => __( 'Content', 'site-switchboard' ),
+			'excerpt'     => __( 'Excerpt', 'site-switchboard' ),
+			'status'      => __( 'Status', 'site-switchboard' ),
+			'slug'        => __( 'Slug', 'site-switchboard' ),
+			'styles.css'  => __( 'Additional CSS', 'site-switchboard' ),
+		);
+		return $labels[ $name ] ?? $name;
 	}
 
 	private static function field_row( string $label, string $old, string $new ): string {
