@@ -23,6 +23,7 @@ final class WooCommerceBulk {
 	private const STATUSES        = array( 'publish', 'draft', 'pending', 'private' );
 	private const PRICE_MODES     = array( 'set', 'increase_percent', 'decrease_percent', 'increase_amount', 'decrease_amount' );
 	private const STOCK_MODES     = array( 'set', 'add', 'subtract' );
+	private const STOCK_STATE     = array( 'manage_stock', 'stock', 'stock_status', 'backorders' );
 
 	/**
 	 * @return array<string,array<string,mixed>>
@@ -68,7 +69,7 @@ final class WooCommerceBulk {
 			),
 			'token'   => array(
 				'type'        => 'string',
-				'description' => __( 'The token the preview returned. It only works for the same selection and the same change, and only while nothing in the selection has changed.', 'site-switchboard' ),
+				'description' => __( 'The token the preview returned. It only works for the same selection and the same change, and only while the selected products and the values it changes stay as they were.', 'site-switchboard' ),
 			),
 		);
 		$date      = array(
@@ -81,7 +82,7 @@ final class WooCommerceBulk {
 				'label'        => __( 'Bulk update WooCommerce prices', 'site-switchboard' ),
 				'description'  => sprintf(
 					/* translators: %d: maximum number of items */
-					__( 'Change the regular or sale price of many products and variations at once. Select by product_ids, categories, tags, skus or search (several selectors must all match; at most %d items). mode is set, increase_percent, decrease_percent, increase_amount or decrease_amount, with a value. field is regular_price (default) or sale_price; a sale price changes relative to the current sale price, or to the regular price when there is none. Round with round_decimals, or round_ending such as .99 for the nearest price with that ending. sale_from and sale_to schedule the sale; clear_sale ends it. Variable products are skipped and their variations used. Two steps: a call without confirm only previews every item as old to new price, with the skipped ones and why, and returns a token. Repeat the same call with confirm true and the token to apply it; the token expires, and is refused if anything in the selection changed since the preview. Changing published products waits for the site owner\'s approval. Every change is recorded: the site owner can undo single products or the whole batch (batch_id).', 'site-switchboard' ),
+					__( 'Change the regular or sale price of many products and variations at once. Select by product_ids, categories, tags, skus or search (several selectors must all match; at most %d items). mode is set, increase_percent, decrease_percent, increase_amount or decrease_amount, with a value. field is regular_price (default) or sale_price; a sale price changes relative to the current sale price, or to the regular price when there is none. Round with round_decimals, or round_ending such as .99 for the nearest price with that ending. sale_from and sale_to schedule the sale; clear_sale ends it. Variable products are skipped and their variations used. Two steps: a call without confirm only previews every item as old to new price, with the skipped ones and why, and returns a token. Repeat the same call with confirm true and the token to apply it; the token expires, and is refused if the selected products, their status or their prices changed since the preview. Stock sold in between does not matter. Changing published products waits for the site owner\'s approval. Every change is recorded: the site owner can undo single products or the whole batch (batch_id).', 'site-switchboard' ),
 					self::MAX_ITEMS
 				),
 				'input'        => array_merge(
@@ -422,7 +423,15 @@ final class WooCommerceBulk {
 			return $plan;
 		}
 
-		$digest = hash( 'sha256', Write::exact( array( $ability, self::canonical( $input ), $plan['state'], $plan['missing'] ) ) );
+		$state = $plan['state'];
+		if ( 'bulk-update-prices' === $ability ) {
+			foreach ( $state as $i => $product ) {
+				// A sale doesn't move a price; a selection it changes still shows in the list of products.
+				$state[ $i ] = array_diff_key( $product, array_flip( self::STOCK_STATE ) );
+			}
+		}
+		$changes = wp_list_pluck( $plan['items'], 'changes', 'id' );
+		$digest  = hash( 'sha256', Write::exact( array( $ability, self::canonical( $input ), $state, $changes, $plan['missing'] ) ) );
 		if ( empty( $input['confirm'] ) ) {
 			return self::preview( $ability, $plan, $digest );
 		}

@@ -228,7 +228,7 @@ final class Write {
 	/**
 	 * Guard, check the caller's version, snapshot, change, journal.
 	 *
-	 * @param array{ability:string,type:string,id:string,input:array<string,mixed>,destructive:bool,always_approve?:bool,snapshot:callable,mutate:callable,version?:callable,current?:callable} $a
+	 * @param array{ability:string,type:string,id:string,input:array<string,mixed>,destructive:bool,always_approve?:bool,snapshot:callable,mutate:callable,version?:callable,current?:callable,holds?:callable} $a
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function run( array $a ) {
@@ -236,7 +236,7 @@ final class Write {
 		$input = $a['input'];
 
 		if ( isset( $a['version'] ) ) {
-			$conflict = self::check_expected( $input, $a['version'], $a['current'] ?? null );
+			$conflict = self::check_expected( $input, $a['version'], $a['current'] ?? null, $a['holds'] ?? null );
 			if ( $conflict ) {
 				return $conflict;
 			}
@@ -327,13 +327,14 @@ final class Write {
 	 * @param array<string,mixed>                $input
 	 * @param callable():string                  $version
 	 * @param callable():array<string,mixed>|null $current
+	 * @param callable():bool|null              $holds   Decides whether the expected version still counts, when it doesn't have to match in full.
 	 */
-	public static function check_expected( array $input, callable $version, ?callable $current = null ): ?\WP_Error {
+	public static function check_expected( array $input, callable $version, ?callable $current = null, ?callable $holds = null ): ?\WP_Error {
 		if ( ! isset( $input['expected'] ) ) {
 			return null;
 		}
 		$now = $version();
-		if ( hash_equals( $now, (string) $input['expected'] ) ) {
+		if ( $holds ? $holds() : hash_equals( $now, (string) $input['expected'] ) ) {
 			return null;
 		}
 		return new \WP_Error(
