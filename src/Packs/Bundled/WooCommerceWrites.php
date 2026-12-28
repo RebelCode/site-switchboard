@@ -153,7 +153,7 @@ final class WooCommerceWrites {
 		return array(
 			'update-woo-product'           => array(
 				'label'       => __( 'Update a WooCommerce product', 'site-switchboard' ),
-				'description' => __( 'Change a product\'s name, description, short_description, sku, regular_price, sale_price, sale_from, sale_to, categories, tags (term IDs), image_id (attachment ID, 0 removes the image), gallery (attachment IDs) and status. categories, tags and gallery take {add, remove, set}; a set that drops items needs confirm_replace. Pass only what changes. Changing the price or sale dates of a live product, publishing or unpublishing it, and a set that drops items wait for the site owner\'s approval; other edits to a live product wait when the connection asks for approval of published edits. Pass expected (the version from get-woo-product) to refuse the change if the product changed since you read it; stock sold in between counts only when you change the status. The change is recorded and the site owner can undo it, field by field.', 'site-switchboard' ),
+				'description' => __( 'Change a product\'s name, description, short_description, sku, regular_price, sale_price, sale_from, sale_to, categories, tags (term IDs), image_id (attachment ID, 0 removes the image), gallery (attachment IDs) and status. categories, tags and gallery take {add, remove, set}; a set that drops items needs confirm_replace. Pass only what changes. Changing the price or sale dates of a live product, publishing or unpublishing it, and a set that drops items wait for the site owner\'s approval; other edits to a live product wait when the connection asks for approval of published edits. Pass expected (the version from get-woo-product) to refuse the change if the product changed since you read it; stock sold in between counts only when you change the status of a product shoppers can\'t buy now. The change is recorded and the site owner can undo it, field by field.', 'site-switchboard' ),
 				'input'       => array(
 					'product_id'        => $id,
 					'name'              => $create_product['name'],
@@ -197,7 +197,7 @@ final class WooCommerceWrites {
 			),
 			'update-woo-product-variation' => array(
 				'label'       => __( 'Update a WooCommerce product variation', 'site-switchboard' ),
-				'description' => __( 'Change one variation: regular_price, sale_price, manage_stock, stock_quantity, stock_status, backorders, sku and status (private disables it). Prices are decimal strings; an empty sale_price ends the sale. Changing the price, stock or status of a variation of a live product waits for the site owner\'s approval; its SKU waits when the connection asks for approval of published edits. Pass expected (the version from get-woo-product, which takes variation IDs too) to refuse the change if the variation changed since you read it; stock sold in between counts only when you change stock or the status. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
+				'description' => __( 'Change one variation: regular_price, sale_price, manage_stock, stock_quantity, stock_status, backorders, sku and status (private disables it). Prices are decimal strings; an empty sale_price ends the sale. Changing the price, stock or status of a variation of a live product waits for the site owner\'s approval; its SKU waits when the connection asks for approval of published edits. Pass expected (the version from get-woo-product, which takes variation IDs too) to refuse the change if the variation changed since you read it; stock sold in between counts only when you change stock, or the status of a variation shoppers can\'t buy now. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
 				'input'       => array_merge(
 					array(
 						'variation_id'  => $id,
@@ -402,13 +402,11 @@ final class WooCommerceWrites {
 	 * @return array<string,mixed>
 	 */
 	private static function shown_state( \WC_Product $product ): array {
-		$parent  = $product->is_type( 'variation' ) ? WooCommerce::product( (int) $product->get_parent_id( 'edit' ) ) : $product;
-		$selling = 'publish' === $product->get_status( 'edit' ) && null !== $parent && 'publish' === $parent->get_status( 'edit' );
-		$state   = array(
+		$state = array(
 			'details' => array_diff_key( WooCommerce::product_details( $product ), array( 'price' => true ) ),
 			'stock'   => WooCommerce::product_stock( $product ),
 		);
-		if ( $selling ) {
+		if ( WooCommerce::can_be_bought_now( $product ) ) {
 			unset( $state['stock']['stock_quantity'], $state['stock']['stock_status'] );
 			return $state;
 		}
