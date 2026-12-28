@@ -137,7 +137,8 @@ final class ApprovalsScreen {
 			} else {
 				$label = __( 'Input, partly hidden', 'site-switchboard' );
 			}
-			echo '<details class="site-switchboard-raw"' . ( $revealed ? ' open' : '' ) . '><summary>' . esc_html( $label ) . '</summary><pre>' . esc_html( self::start( Diff::pretty( $input ), $cut ) ) . '</pre></details>';
+			$raw = self::start( Diff::pretty( $input ), $cut );
+			echo '<details class="site-switchboard-raw"' . ( $revealed ? ' open' : '' ) . '><summary>' . esc_html( $label ) . '</summary><pre>' . esc_html( $raw ) . '</pre>' . wp_kses( Screens::show_all( $raw ), Diff::allowed_html() ) . '</details>';
 			if ( $shown['hidden'] ) {
 				self::hidden_warning( (int) $row['id'], $shown['hidden'], $revealed );
 			}
@@ -300,7 +301,8 @@ final class ApprovalsScreen {
 			}
 			echo '</div>';
 		} elseif ( '' !== $preview['code'] ) {
-			echo '<pre class="site-switchboard-preview-code">' . esc_html( self::start( $preview['code'], $cut ) ) . '</pre>';
+			$code = self::start( $preview['code'], $cut );
+			echo '<pre class="site-switchboard-preview-code">' . esc_html( $code ) . '</pre>' . wp_kses( Screens::show_all( $code ), Diff::allowed_html() );
 		}
 		echo '</div>';
 	}
@@ -315,6 +317,7 @@ final class ApprovalsScreen {
 		$changes = $append ? LineDiff::table( '', ltrim( substr( $after, strlen( $before ) ), "\n" ) ) : LineDiff::table( $before, $after );
 		echo '<p class="site-switchboard-preview-list-label">' . ( $append ? esc_html__( 'Added text', 'site-switchboard' ) : esc_html__( 'Changes', 'site-switchboard' ) ) . '</p>';
 		echo '<div class="site-switchboard-diff site-switchboard-text-change">' . wp_kses( $changes, Diff::allowed_html() ) . '</div>';
+		echo wp_kses( Screens::show_all( Diff::row_text( $changes ) ), Diff::allowed_html() );
 		self::whole_texts( $before, $after );
 	}
 
@@ -328,6 +331,7 @@ final class ApprovalsScreen {
 		foreach ( array( array( __( 'Before', 'site-switchboard' ), $before ), array( __( 'After', 'site-switchboard' ), $after ) ) as $text ) {
 			echo '<p class="site-switchboard-preview-list-label">' . esc_html( $text[0] ) . '</p>';
 			echo '<pre class="site-switchboard-preview-code">' . esc_html( '' === $text[1] ? __( '(empty)', 'site-switchboard' ) : $text[1] ) . '</pre>';
+			echo wp_kses( Screens::show_all( $text[1] ), Diff::allowed_html() );
 		}
 	}
 

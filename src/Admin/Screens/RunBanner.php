@@ -69,7 +69,7 @@ final class RunBanner {
 		echo '<label><input type="radio" name="coverage" value="list"> ' . esc_html__( 'Only the tools I tick', 'site-switchboard' ) . '</label></p>';
 		echo '<details class="site-switchboard-raw"><summary>' . esc_html__( 'Choose tools', 'site-switchboard' ) . '</summary><div class="site-switchboard-run-abilities">';
 		foreach ( self::write_abilities() as $name ) {
-			echo '<label><input type="checkbox" name="abilities[]" value="' . esc_attr( $name ) . '"> <code>' . esc_html( $name ) . '</code></label>';
+			echo '<label><input type="checkbox" name="abilities[]" value="' . esc_attr( $name ) . '"> <code>' . wp_kses_post( Screens::breakable( $name ) ) . '</code></label>';
 		}
 		echo '</div></details>';
 		echo '<p><label><input type="checkbox" name="confirm_production" value="1"> ' . esc_html__( 'Confirm: I know a profile marked production changes the live site.', 'site-switchboard' ) . '</label></p>';

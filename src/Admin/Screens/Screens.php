@@ -208,7 +208,28 @@ final class Screens {
 
 	public static function tool_html( string $ability ): string {
 		$label = self::tool_label( $ability );
-		return esc_html( $label ) . ( $label === $ability ? '' : ' <code class="site-switchboard-muted">' . esc_html( $ability ) . '</code>' );
+		return esc_html( $label ) . ( $label === $ability ? '' : ' <code class="site-switchboard-muted">' . self::breakable( $ability ) . '</code>' );
+	}
+
+	/**
+	 * A tool name or code, escaped, that may wrap after "/", "_" and "-".
+	 * <wbr> adds nothing to copied text.
+	 */
+	public static function breakable( string $name ): string {
+		return (string) preg_replace( '#[/_-](?=.)#', '$0<wbr>', esc_html( $name ) );
+	}
+
+	/**
+	 * The "Show all" box that goes right after a long change. Without it the
+	 * change is never cut, so it is printed only for one that is sure to be.
+	 */
+	public static function show_all( string $text ): string {
+		$rows = 0;
+		foreach ( explode( "\n", $text ) as $line ) {
+			// No screen shows more than about 140 characters on a row.
+			$rows += max( 1, (int) ceil( mb_strlen( $line ) / 140 ) );
+		}
+		return $rows > 30 ? '<label class="site-switchboard-more"><input type="checkbox"> ' . esc_html__( 'Show all', 'site-switchboard' ) . '</label>' : '';
 	}
 
 	public static function client_label( string $client_id, int $user_id = 0 ): string {

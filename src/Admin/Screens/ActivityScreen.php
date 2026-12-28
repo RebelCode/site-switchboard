@@ -124,7 +124,7 @@ final class ActivityScreen {
 		$imported = Importer::is_imported_client( (string) $change['client_id'] );
 		echo '<div class="site-switchboard-change' . ( $undone ? ' is-undone' : '' ) . '">';
 		echo '<div class="site-switchboard-change-head"><span class="site-switchboard-change-title">';
-		echo '<code>' . esc_html( (string) $change['ability'] ) . '</code> ';
+		echo '<code>' . wp_kses_post( Screens::breakable( (string) $change['ability'] ) ) . '</code> ';
 		echo esc_html( self::object_label( $change ) );
 		if ( $imported ) {
 			echo ' <span class="site-switchboard-badge site-switchboard-badge-muted">' . esc_html__( 'Imported', 'site-switchboard' ) . '</span>';
@@ -216,7 +216,7 @@ final class ActivityScreen {
 			}
 			printf(
 				'<li><code>%1$s</code> %2$s (#%3$d): %4$s</li>',
-				esc_html( (string) ( $item['ability'] ?? '' ) ),
+				wp_kses_post( Screens::breakable( (string) ( $item['ability'] ?? '' ) ) ),
 				esc_html( self::object_label( array( 'object_type' => (string) ( $item['object_type'] ?? '' ), 'object_id' => (string) ( $item['object_id'] ?? '' ) ) ) ),
 				(int) ( $item['change_id'] ?? 0 ),
 				esc_html( $reason )
