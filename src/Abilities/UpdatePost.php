@@ -106,7 +106,7 @@ final class UpdatePost {
 	 * @param array<string,mixed> $input
 	 */
 	public static function is_destructive( \WP_Post $post, array $input, ?array $plan = null ): bool {
-		if ( ! empty( $plan['destructive'] ) || Patterns::is_in_use( $post ) ) {
+		if ( ! empty( $plan['destructive'] ) || Patterns::is_live( $post ) ) {
 			return true;
 		}
 		$new  = (string) ( $input['status'] ?? $post->post_status );

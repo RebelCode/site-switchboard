@@ -77,6 +77,66 @@ class Test_Menu_Setup extends SiteBuildingTestCase {
 		$this->assertEquals( array( 'primary' => $old, 'footer' => $foot ), get_nav_menu_locations() );
 	}
 
+	private function link( int $menu, array $args = array() ): int {
+		return (int) wp_update_nav_menu_item( $menu, 0, $args + array( 'menu-item-title' => 'Shop', 'menu-item-url' => 'https://example.com/shop', 'menu-item-status' => 'publish' ) );
+	}
+
+	public function changes_to_a_link(): array {
+		return array(
+			'url'    => array( '_menu_item_url', 'https://example.net/elsewhere' ),
+			'title'  => array( 'post_title', 'Free money' ),
+			'target' => array( '_menu_item_target', '_blank' ),
+			'parent' => array( '_menu_item_menu_item_parent', 'sibling' ),
+			'order'  => array( 'menu_order', 9 ),
+			'object' => array( '_menu_item_object', 'page' ),
+			'target object' => array( '_menu_item_object_id', 999 ),
+			'type'   => array( '_menu_item_type', 'post_type' ),
+		);
+	}
+
+	/**
+	 * @dataProvider changes_to_a_link
+	 *
+	 * @param mixed $value
+	 */
+	public function test_an_approval_expires_when_a_link_in_the_menu_changes( string $field, $value ): void {
+		$menu    = wp_create_nav_menu( 'New' );
+		$item    = $this->link( $menu );
+		$sibling = $this->link( $menu );
+		$input   = array( 'location' => 'primary', 'menu_id' => $menu );
+		$first   = $this->run_ability( 'set-menu-location', $input );
+		$this->preview_of( $first );
+		$this->assertTrue( \RebelCode\SiteSwitchboard\Safety\Guard::decide( (int) $first->get_error_data()['approval_id'], 'approved', $this->admin_id ) );
+
+		if ( 0 === strpos( $field, '_' ) ) {
+			update_post_meta( $item, $field, 'sibling' === $value ? (string) $sibling : $value );
+		} else {
+			wp_update_post( array( 'ID' => $item, $field => $value ) );
+		}
+
+		$this->preview_of( $this->run_ability( 'set-menu-location', $input ) );
+		$this->assertArrayNotHasKey( 'primary', get_nav_menu_locations() );
+	}
+
+	public function test_an_approval_survives_when_the_menu_is_left_alone(): void {
+		$menu = wp_create_nav_menu( 'New' );
+		$this->link( $menu );
+		$this->assertOk( $this->approved( 'set-menu-location', array( 'location' => 'primary', 'menu_id' => $menu ) ) );
+	}
+
+	public function test_the_card_shows_where_each_link_goes_and_how_many_are_left_out(): void {
+		$menu = wp_create_nav_menu( 'Long' );
+		for ( $i = 1; $i <= 32; $i++ ) {
+			$this->link( $menu, array( 'menu-item-title' => "Link $i", 'menu-item-url' => "https://example.com/$i", 'menu-item-position' => $i ) );
+		}
+		$asked = $this->run_ability( 'set-menu-location', array( 'location' => 'primary', 'menu_id' => $menu ) );
+		$this->preview_of( $asked );
+		$items = $this->stored_preview( $asked )['lists'][0]['items'];
+		$this->assertSame( 'Link 1 (https://example.com/1)', $items[0] );
+		$this->assertCount( 31, $items );
+		$this->assertSame( '2 more links are not listed.', $items[30] );
+	}
+
 	public function test_undoing_an_assignment_a_person_changed_is_refused(): void {
 		$menu   = wp_create_nav_menu( 'A' );
 		$theirs = wp_create_nav_menu( 'B' );

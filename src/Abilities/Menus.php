@@ -447,7 +447,31 @@ final class Menus {
 	public static function location_state( $input = null ): string {
 		$input = Support::arr( $input );
 		$menu  = wp_get_nav_menu_object( (int) ( $input['menu_id'] ?? 0 ) );
-		return self::location_version( (string) ( $input['location'] ?? '' ) ) . ':' . Write::exact( $menu ? self::menu_snapshot( (int) $menu->term_id ) : null );
+		return self::location_version( (string) ( $input['location'] ?? '' ) ) . ':' . Write::exact( $menu ? array( self::menu_snapshot( (int) $menu->term_id ), self::link_states( (int) $menu->term_id ) ) : null );
+	}
+
+	/**
+	 * Everything about each link that changes what a visitor sees or where it
+	 * leads. Read item by item, because wp_get_nav_menu_items() leaves some out
+	 * on the front end and not in wp-admin.
+	 *
+	 * @return array<int,array<int,mixed>>
+	 */
+	private static function link_states( int $menu_id ): array {
+		$ids = get_objects_in_term( $menu_id, 'nav_menu' );
+		$ids = is_wp_error( $ids ) ? array() : array_map( 'intval', $ids );
+		sort( $ids );
+		_prime_post_caches( $ids );
+		$out = array();
+		foreach ( $ids as $id ) {
+			$post = get_post( $id );
+			if ( ! $post ) {
+				continue;
+			}
+			$item  = wp_setup_nav_menu_item( $post );
+			$out[] = array( $id, $post->post_status, (string) $item->title, (string) $item->url, (string) $item->type, (string) $item->object, (int) $item->object_id, (int) $item->menu_item_parent, (int) $item->menu_order, (string) $item->target );
+		}
+		return $out;
 	}
 
 	/**
@@ -462,7 +486,14 @@ final class Menus {
 		$none  = __( 'no menu', 'site-switchboard' );
 		$items = array();
 		foreach ( $change['menu_id'] ? (array) wp_get_nav_menu_items( $change['menu_id'] ) : array() as $item ) {
-			$items[] = (string) Redact::personal( $item->title, array(), true );
+			/* translators: 1: link text, 2: link address */
+			$items[] = (string) Redact::personal( sprintf( __( '%1$s (%2$s)', 'site-switchboard' ), $item->title, $item->url ), array(), true );
+		}
+		$left = count( $items ) - 30;
+		if ( $left > 0 ) {
+			$items = array_slice( $items, 0, 30 );
+			/* translators: %d: number of links */
+			$items[] = sprintf( _n( '%d more link is not listed.', '%d more links are not listed.', $left, 'site-switchboard' ), $left );
 		}
 		return array(
 			'kind'  => 'menu_location',
@@ -473,7 +504,7 @@ final class Menus {
 				array( __( 'Will show', 'site-switchboard' ), '' === $change['menu'] ? $none : $change['menu'] ),
 				array( __( 'Where visitors see it', 'site-switchboard' ), __( 'Every page that shows this menu location, as soon as the change is made.', 'site-switchboard' ) ),
 			),
-			'lists' => $change['menu_id'] ? array( array( __( 'Links in the new menu', 'site-switchboard' ), array_slice( $items, 0, 30 ) ) ) : array(),
+			'lists' => $change['menu_id'] ? array( array( __( 'Links in the new menu', 'site-switchboard' ), $items ) ) : array(),
 		);
 	}
 

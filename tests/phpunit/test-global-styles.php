@@ -134,6 +134,50 @@ class Test_Global_Styles extends SiteBuildingTestCase {
 		$this->assertCount( 0, $this->saved() );
 	}
 
+	public function dotted_and_nested_keys(): array {
+		$script = '</style><script>alert(1)</script>';
+		return array(
+			'safe dotted key, then hostile nested' => array( array( 'color.text' => '#000000', 'color' => array( 'text' => $script ) ) ),
+			'hostile nested, then safe dotted key' => array( array( 'color' => array( 'text' => $script ), 'color.text' => '#000000' ) ),
+			'safe nested, then hostile dotted key' => array( array( 'color' => array( 'text' => '#000000' ), 'color.text' => $script ) ),
+			'hostile dotted key, then safe nested' => array( array( 'color.text' => $script, 'color' => array( 'text' => '#000000' ) ) ),
+		);
+	}
+
+	/**
+	 * @dataProvider dotted_and_nested_keys
+	 */
+	public function test_a_dotted_key_does_not_hide_a_nested_one_from_the_check( array $styles ): void {
+		$this->limit_to_role();
+		$this->assertCode( 'site_switchboard_unsafe_styles', $this->run_ability( 'update-global-styles', array( 'styles' => $styles ) ) );
+		$this->assertSame( 0, $this->count_rows( 'approvals' ) );
+	}
+
+	public function test_a_hostile_key_above_additional_css_is_refused(): void {
+		$this->limit_to_role();
+		if ( is_multisite() ) {
+			grant_super_admin( $this->admin_id );
+		}
+		add_filter( 'map_meta_cap', array( $this, 'allow_edit_css' ), 100, 2 );
+		$result = $this->run_ability( 'update-global-styles', array( 'styles' => array( '</style><script>alert(1)</script>' => array( 'css' => 'a{}' ) ) ) );
+		remove_filter( 'map_meta_cap', array( $this, 'allow_edit_css' ), 100 );
+		$this->assertCode( 'site_switchboard_unsafe_styles', $result );
+	}
+
+	public function allow_edit_css( array $caps, string $cap ): array {
+		return 'edit_css' === $cap ? array( 'edit_theme_options' ) : $caps;
+	}
+
+	public function test_the_card_lists_a_dotted_key_and_a_nested_one_apart(): void {
+		$asked = $this->run_ability( 'update-global-styles', array( 'settings' => array( 'custom' => array( 'a.b' => '1px', 'a' => array( 'b' => '2px' ), "x\n=== fake" => '3px' ) ) ) );
+		$this->preview_of( $asked );
+		$card = $this->stored_preview( $asked );
+		$this->assertSame( '3', $card['facts'][2]['value'] );
+		$this->assertStringContainsString( "=== settings.custom[\"a.b\"]\n--- before (none)\n+++ after\n  1px\n", $card['code'] );
+		$this->assertStringContainsString( "=== settings.custom.a.b\n--- before (none)\n+++ after\n  2px\n", $card['code'] );
+		$this->assertStringNotContainsString( "\n=== fake", $card['code'] );
+	}
+
 	public function test_an_owners_css_survives_a_change_and_undo_by_a_role_that_cannot_edit_css(): void {
 		$first = $this->assertOk( $this->approved( 'update-global-styles', array( 'css' => 'body > p { color: red; }' ) ) );
 		$this->assertOk( $first );

@@ -19,26 +19,52 @@ final class Patterns {
 	}
 
 	/**
-	 * How many posts, pages and templates hold this pattern.
+	 * How many posts, pages and templates hold this pattern. Widgets and theme
+	 * files are not searched.
 	 */
 	public static function uses( int $pattern_id ): int {
 		global $wpdb;
+		// The query only narrows the candidates; the block parser decides.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		return (int) $wpdb->get_var(
+		$ids   = $wpdb->get_col(
 			$wpdb->prepare(
-				"SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_status NOT IN ('trash','auto-draft','inherit') AND post_type <> 'revision' AND ID <> %d AND (post_content LIKE %s OR post_content LIKE %s)",
+				"SELECT ID FROM {$wpdb->posts} WHERE post_status NOT IN ('trash','auto-draft','inherit') AND post_type <> 'revision' AND ID <> %d AND post_content LIKE %s AND post_content REGEXP %s",
 				$pattern_id,
-				'%' . $wpdb->esc_like( '<!-- wp:block {"ref":' . $pattern_id . '}' ) . '%',
-				'%' . $wpdb->esc_like( '<!-- wp:block {"ref":' . $pattern_id . ',' ) . '%'
+				'%' . $wpdb->esc_like( 'wp:block' ) . '%',
+				'"ref"[[:space:]]*:[[:space:]]*"?' . $pattern_id . '([^0-9]|$)'
 			)
 		);
+		$count = 0;
+		foreach ( $ids as $id ) {
+			if ( self::holds( parse_blocks( (string) get_post_field( 'post_content', (int) $id, 'raw' ) ), $pattern_id ) ) {
+				++$count;
+			}
+		}
+		return $count;
 	}
 
 	/**
-	 * Whether a change to this post would show on other pages right away.
+	 * @param array<int,array<string,mixed>> $blocks
 	 */
-	public static function is_in_use( \WP_Post $post ): bool {
-		return 'publish' === $post->post_status && self::is_synced( $post ) && self::uses( $post->ID ) > 0;
+	private static function holds( array $blocks, int $pattern_id ): bool {
+		foreach ( $blocks as $block ) {
+			if ( 'core/block' === $block['blockName'] && (int) ( $block['attrs']['ref'] ?? 0 ) === $pattern_id ) {
+				return true;
+			}
+			if ( self::holds( $block['innerBlocks'], $pattern_id ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a change to this post can show on other pages right away. The
+	 * references found do not decide it: a widget or a theme file can insert a
+	 * pattern too.
+	 */
+	public static function is_live( \WP_Post $post ): bool {
+		return 'publish' === $post->post_status && self::is_synced( $post );
 	}
 
 	/**
@@ -58,9 +84,11 @@ final class Patterns {
 		$trash = 'trash-post' === $tool;
 		$facts = array(
 			array(
-				__( 'Used by', 'site-switchboard' ),
-				/* translators: %d: number of posts */
-				sprintf( _n( '%d post, page or template', '%d posts, pages or templates', $uses, 'site-switchboard' ), $uses ),
+				__( 'References found', 'site-switchboard' ),
+				$uses
+					/* translators: %d: number of posts */
+					? sprintf( _n( '%d post, page or template. Widgets and theme files are not counted.', '%d posts, pages or templates. Widgets and theme files are not counted.', $uses, 'site-switchboard' ), $uses )
+					: __( 'None in posts, pages or templates. Widgets and theme files are not checked, so it can still be shown.', 'site-switchboard' ),
 			),
 		);
 		if ( 'publish' !== $post->post_status ) {

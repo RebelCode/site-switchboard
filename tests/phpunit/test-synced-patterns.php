@@ -75,19 +75,47 @@ class Test_Synced_Patterns extends SiteBuildingTestCase {
 		return $this->run_ability( $name, $input );
 	}
 
-	public function test_other_edit_tools_wait_too_and_an_unused_or_unsynced_pattern_does_not(): void {
+	/**
+	 * A connection that may edit live content without asking.
+	 */
+	private function connect_without_published_edit_approval(): void {
+		\RebelCode\SiteSwitchboard\Profiles\Profiles::activate( array_merge( \RebelCode\SiteSwitchboard\Profiles\Profiles::legacy( 'administrator' ), array( 'approve_published_edits' => false ) ) );
+		\RebelCode\SiteSwitchboard\Safety\Context::set( new \RebelCode\SiteSwitchboard\Safety\Context( 'agent-session', 'app-password', $this->admin_id, 'cred-a' ) );
+	}
+
+	public function test_a_reference_is_counted_however_its_block_comment_is_written(): void {
+		$id = $this->pattern();
+		foreach ( array( '{"overrides":{},"ref":' . $id . '}', ' { "ref" : ' . $id . ' }', '{"metadata":{"name":"x"}, "ref":' . $id . '}' ) as $attrs ) {
+			self::factory()->post->create( array( 'post_content' => '<!-- wp:group --><div class="wp-block-group"><!--  wp:block ' . $attrs . ' /--></div><!-- /wp:group -->' ) );
+		}
+		self::factory()->post->create( array( 'post_content' => '<!-- wp:navigation {"ref":' . $id . '} /-->' ) );
+		self::factory()->post->create( array( 'post_content' => '<!-- wp:block {"ref":' . $id . '1} /-->' ) );
+		$this->connect_without_published_edit_approval();
+		$this->assertStringContainsString( 'References found: 3 posts, pages or templates', $this->preview_of( $this->run_ability( 'update-post', array( 'post_id' => $id, 'title' => 'Renamed' ) ) ) );
+	}
+
+	public function test_a_published_pattern_with_no_references_found_still_waits(): void {
+		$id = $this->pattern();
+		$this->connect_without_published_edit_approval();
+		$asked = $this->preview_of( $this->run_ability( 'update-post', array( 'post_id' => $id, 'title' => 'Renamed' ) ) );
+		$this->assertStringContainsString( 'none in posts, pages or templates', strtolower( $asked ) );
+		$this->assertStringContainsString( 'Widgets and theme files are not checked', $asked );
+		$this->assertSame( 'Offer', get_post( $id )->post_title );
+		$this->preview_of( $this->run_ability( 'replace-in-post', array( 'post_id' => $id, 'find' => 'Old', 'replace' => 'Big' ) ) );
+		$this->preview_of( $this->run_ability( 'update-post-blocks', array( 'post_id' => $id, 'path' => array( 0 ), 'block' => array( 'blockName' => 'core/paragraph', 'innerHTML' => '<p>b</p>' ) ) ) );
+	}
+
+	public function test_other_edit_tools_wait_too_and_a_draft_or_unsynced_pattern_does_not(): void {
 		$used = $this->pattern();
 		$this->insert( $used, 1 );
-		$unused   = $this->pattern();
+		$draft    = $this->pattern( 'draft' );
 		$unsynced = $this->pattern();
 		$this->insert( $unsynced, 1 );
 		update_post_meta( $unsynced, 'wp_pattern_sync_status', 'unsynced' );
-		// A connection that may edit live content without asking still asks for a pattern in use.
-		\RebelCode\SiteSwitchboard\Profiles\Profiles::activate( array_merge( \RebelCode\SiteSwitchboard\Profiles\Profiles::legacy( 'administrator' ), array( 'approve_published_edits' => false ) ) );
-		\RebelCode\SiteSwitchboard\Safety\Context::set( new \RebelCode\SiteSwitchboard\Safety\Context( 'agent-session', 'app-password', $this->admin_id, 'cred-a' ) );
+		$this->connect_without_published_edit_approval();
 		$this->assertStringContainsString( '1 post, page or template', $this->preview_of( $this->run_ability( 'replace-in-post', array( 'post_id' => $used, 'find' => 'Old', 'replace' => 'Big' ) ) ) );
 		$this->preview_of( $this->run_ability( 'update-post-blocks', array( 'post_id' => $used, 'path' => array( 0 ), 'block' => array( 'blockName' => 'core/paragraph', 'innerHTML' => '<p>b</p>' ) ) ) );
-		$this->assertOk( $this->run_ability( 'update-post', array( 'post_id' => $unused, 'title' => 'Renamed' ) ) );
+		$this->assertOk( $this->run_ability( 'update-post', array( 'post_id' => $draft, 'title' => 'Renamed' ) ) );
 		$this->assertOk( $this->run_ability( 'update-post', array( 'post_id' => $unsynced, 'title' => 'Renamed' ) ) );
 	}
 }

@@ -178,12 +178,30 @@ final class GlobalStyles {
 
 	/**
 	 * @param array<mixed> $tree
-	 * @return array<string,mixed> Leaf values by dotted path, for showing.
+	 * @return array<string,array{0:array<int,string>,1:mixed}> Leaves keyed so that no two paths collide.
 	 */
 	private static function leaves( array $tree ): array {
 		$out = array();
-		foreach ( self::walk( $tree ) as list( $path, $value ) ) {
-			$out[ implode( '.', $path ) ] = $value;
+		foreach ( self::walk( $tree ) as $leaf ) {
+			$out[ (string) wp_json_encode( $leaf[0] ) ] = $leaf;
+		}
+		return $out;
+	}
+
+	/**
+	 * A path for people to read. A key that would read as two, or start a new
+	 * line in the preview, is shown quoted.
+	 *
+	 * @param array<int,string> $path
+	 */
+	private static function label( array $path ): string {
+		$out = '';
+		foreach ( $path as $key ) {
+			if ( preg_match( '/[.\[\]"\s\p{C}]/u', $key ) ) {
+				$out .= '[' . wp_json_encode( $key, JSON_UNESCAPED_SLASHES ) . ']';
+			} else {
+				$out .= ( '' === $out ? '' : '.' ) . $key;
+			}
 		}
 		return $out;
 	}
@@ -251,13 +269,14 @@ final class GlobalStyles {
 		$safe   = \WP_Theme_JSON::remove_insecure_properties( $tree, 'custom' );
 		$unsafe = array();
 		foreach ( $added as list( $path, $value ) ) {
-			// Additional CSS has its own capability check.
-			if ( self::is_css( $path ) && is_string( $value ) ) {
-				continue;
+			$refused = self::contains( $path, '<' );
+			// The text of additional CSS has its own capability check.
+			if ( ! $refused && ! ( self::is_css( $path ) && is_string( $value ) ) ) {
+				$kept    = _wp_array_get( $safe, $path, null );
+				$refused = null === $kept || Write::exact( $kept ) !== Write::exact( $value ) || self::contains( $value, '<' );
 			}
-			$kept = _wp_array_get( $safe, $path, null );
-			if ( null === $kept || Write::exact( $kept ) !== Write::exact( $value ) || self::contains( $path, '<' ) || self::contains( $value, '<' ) ) {
-				$unsafe[] = implode( '.', $path );
+			if ( $refused ) {
+				$unsafe[] = self::label( $path );
 			}
 		}
 		return $unsafe;
@@ -447,13 +466,14 @@ final class GlobalStyles {
 		$new      = self::leaves( array_intersect_key( $change['new'], array_flip( self::PARTS ) ) );
 		$items    = array();
 		$sections = array();
-		foreach ( array_unique( array_merge( array_keys( $old ), array_keys( $new ) ) ) as $path ) {
-			$was = $old[ $path ] ?? null;
-			$now = $new[ $path ] ?? null;
+		foreach ( array_keys( $old + $new ) as $key ) {
+			$was  = $old[ $key ][1] ?? null;
+			$now  = $new[ $key ][1] ?? null;
+			$path = self::label( isset( $new[ $key ] ) ? $new[ $key ][0] : $old[ $key ][0] );
 			if ( Write::exact( $was ) !== Write::exact( $now ) ) {
 				/* translators: 1: setting path, 2: old value, 3: new value */
 				$items[]    = (string) Redact::personal( sprintf( __( '%1$s: %2$s becomes %3$s', 'site-switchboard' ), $path, self::shown( $was ), self::shown( $now ) ), array(), true );
-				$sections[] = ChangeText::section( (string) $path, self::whole( $was ), self::whole( $now ) );
+				$sections[] = ChangeText::section( $path, self::whole( $was ), self::whole( $now ) );
 			}
 		}
 		return array(
