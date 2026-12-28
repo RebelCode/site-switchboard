@@ -1642,7 +1642,11 @@ final class WooCommerceWrites {
 			$wanted = (string) $coupon->get_status( 'edit' );
 			$now    = self::save_coupon( $coupon );
 			if ( $now !== $wanted ) {
-				return Journal::refuse( 'publish' === $now ? Journal::ERROR_COUPON_PUBLISHED : Journal::ERROR_COUPON_UNPUBLISHED );
+				$reasons = array(
+					'publish' => Journal::ERROR_COUPON_PUBLISHED,
+					'future'  => Journal::ERROR_COUPON_SCHEDULED,
+				);
+				return Journal::refuse( $reasons[ $now ] ?? Journal::ERROR_COUPON_UNPUBLISHED );
 			}
 			return true;
 		} catch ( \WC_Data_Exception $e ) {

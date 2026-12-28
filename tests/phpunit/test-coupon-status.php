@@ -2,6 +2,8 @@
 
 namespace RebelCode\SiteSwitchboard\Tests;
 
+use RebelCode\SiteSwitchboard\Admin\Screens\Actions;
+use RebelCode\SiteSwitchboard\Admin\Screens\ActivityScreen;
 use RebelCode\SiteSwitchboard\Admin\Screens\Screens;
 use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerceWrites;
 use RebelCode\SiteSwitchboard\Safety\Guard;
@@ -449,6 +451,75 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 		$this->assertFalse( wp_next_scheduled( 'publish_future_post', array( $id ) ) );
 		$this->run_cron_after_the_date( $id );
 		$this->assertCouponStatus( $status, $id, 'sched' );
+	}
+
+	/**
+	 * Undoes an agent's edit of a draft while another plugin schedules the coupon.
+	 *
+	 * @return array{0:int,1:string} Coupon ID and where the undo sent the browser.
+	 */
+	private function undo_scheduled_by_a_plugin( string $action ): array {
+		$this->grant_network_power();
+		Screens::boot();
+		$coupon = new \WC_Coupon();
+		$coupon->set_code( 'undosched' );
+		$coupon->set_amount( '5' );
+		$coupon->save();
+		$id = $coupon->get_id();
+		wp_update_post( array( 'ID' => $id, 'post_status' => 'draft' ) );
+		$change = $this->assertOk( $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90' ) ) )['change_id'];
+		$this->schedule_on( 'woocommerce_update_coupon', 'always' );
+
+		$_POST    = array( 'change_id' => $change, 'session_id' => 'test-session', '_wpnonce' => wp_create_nonce( $action ) );
+		$_REQUEST = $_POST;
+		$location = '';
+		$redirect = static function ( $to ) use ( &$location ) {
+			$location = (string) $to;
+			throw new \RuntimeException( 'redirected' );
+		};
+		add_filter( 'wp_redirect', $redirect );
+		try {
+			do_action( 'admin_post_' . $action );
+		} catch ( \RuntimeException $e ) {
+			unset( $e );
+		}
+		remove_filter( 'wp_redirect', $redirect );
+		$_POST    = array();
+		$_REQUEST = array();
+
+		$this->assertNull( Journal::get_change( $change )['undone_at'] );
+		$this->assertCouponStatus( 'future', $id, 'undosched' );
+		return array( $id, $location );
+	}
+
+	public function test_the_undo_notice_says_a_scheduled_coupon_goes_live(): void {
+		list( , $location ) = $this->undo_scheduled_by_a_plugin( Actions::UNDO_CHANGE );
+		$this->assertStringContainsString( 'site_switchboard_notice=undo_coupon_scheduled', $location );
+
+		$_GET['site_switchboard_notice'] = 'undo_coupon_scheduled';
+		ob_start();
+		Screens::notice();
+		unset( $_GET['site_switchboard_notice'] );
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'the coupon is scheduled and goes live on its date', $html );
+		$this->assertStringNotContainsString( 'cannot use it', $html );
+	}
+
+	public function test_the_activity_reason_says_when_a_scheduled_coupon_goes_live(): void {
+		$report = new \ReflectionProperty( ActivityScreen::class, 'report' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$report->setAccessible( true );
+		}
+		$report->setValue( null, null );
+		list( $id ) = $this->undo_scheduled_by_a_plugin( Actions::UNDO_SESSION );
+
+		ob_start();
+		ActivityScreen::render();
+		$html = (string) ob_get_clean();
+		$report->setValue( null, null );
+		$date = wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), get_post_timestamp( $id ) );
+		$this->assertStringContainsString( 'The coupon is scheduled and goes live on ' . $date . '.', $html );
+		$this->assertStringNotContainsString( 'cannot use it', $html );
 	}
 
 	/**

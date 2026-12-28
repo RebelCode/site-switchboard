@@ -60,6 +60,8 @@ final class Journal {
 
 	public const ERROR_COUPON_PUBLISHED = 'coupon_still_published';
 
+	public const ERROR_COUPON_SCHEDULED = 'coupon_scheduled';
+
 	public const ERROR_COUPON_UNPUBLISHED = 'coupon_not_published';
 
 	public const ERROR_CODE_IN_USE = 'code_in_use';
