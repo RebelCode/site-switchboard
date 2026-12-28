@@ -219,6 +219,8 @@ class Test_Tool_Gate extends TestCase {
 	 * @return array{0:string,1:array<int,string>}
 	 */
 	private function connect_and_list( string $session = '' ): array {
+		// A real request starts without a context.
+		Context::set( null );
 		$server  = $this->fresh_rest_server();
 		$session = '' === $session ? $this->mcp_session( $server ) : $session;
 		$this->assertNotSame( '', $session );

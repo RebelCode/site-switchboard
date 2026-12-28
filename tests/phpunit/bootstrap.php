@@ -45,8 +45,9 @@ tests_add_filter(
 			class_exists( '\\WP\\MCP\\Core\\McpAdapter' );
 		}
 		if ( file_exists( WP_PLUGIN_DIR . '/elementor/elementor.php' ) ) {
-			// Elementor loads and boots its own, older adapter copy as soon as it is included. The suite runs on ours, except in the run above.
-			$site_switchboard_own = getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) ? null : require dirname( __DIR__, 2 ) . '/vendor/autoload.php';
+			// Elementor loads and boots its own, older adapter copy as soon as it is included, as it does on a site.
+			// The suite runs on ours, except in the run above and when Elementor's copy is asked for.
+			$site_switchboard_own = getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) || getenv( 'SITE_SWITCHBOARD_ELEMENTOR_FIRST' ) ? null : require dirname( __DIR__, 2 ) . '/vendor/autoload.php';
 			if ( $site_switchboard_own ) {
 				class_exists( '\\WP\\MCP\\Core\\McpAdapter' );
 			}
