@@ -1209,6 +1209,55 @@ class Test_Approval_Binding extends TestCase {
 		$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
 	}
 
+	/**
+	 * @return array<string,array{0:string}> The filter that fails while the state is read.
+	 */
+	public function data_state_that_cannot_be_read(): array {
+		return array(
+			'reading the post fails'       => array( 'site_switchboard_journal_post_meta_snapshot' ),
+			'the filter for other plugins' => array( 'site_switchboard_approval_state_version' ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_state_that_cannot_be_read
+	 */
+	public function test_a_call_whose_state_cannot_be_read_is_neither_held_nor_run( string $filter ): void {
+		$this->profile();
+		Context::set( new Context( 'unreadable', 'app-password', $this->admin_id, 'cred' ) );
+		$id     = self::factory()->post->create( array( 'post_title' => 'As shown' ) );
+		$input  = array( 'post_id' => $id, 'title' => 'Changed' );
+		$broken = true;
+		add_filter(
+			$filter,
+			static function ( $value ) use ( &$broken ) {
+				if ( $broken ) {
+					throw new \Error( 'A plugin broke.' );
+				}
+				return $value;
+			}
+		);
+
+		$refused = $this->ability( 'update-post', $input );
+		$this->assertWPError( $refused );
+		$this->assertSame( 'site_switchboard_forbidden', $refused->get_error_code() );
+		$this->assertStringContainsString( 'nothing was changed', $refused->get_error_message() );
+		$this->assertSame( 0, $this->count_rows( 'approvals' ), 'nobody is asked to approve it' );
+
+		$broken   = false;
+		$approval = $this->approved_call( 'update-post', $input );
+		$broken   = true;
+		$this->assertSame( 'site_switchboard_forbidden', $this->ability( 'update-post', $input )->get_error_code() );
+		$this->assertSame( 'As shown', get_post( $id )->post_title );
+		$this->assertSame( Guard::STATUS_APPROVED, $this->status( $approval ) );
+		$this->assertSame( 1, $this->count_rows( 'approvals' ) );
+
+		$broken = false;
+		$this->assertIsArray( $this->ability( 'update-post', $input ), 'control: it runs once the state can be read' );
+		$this->assertSame( 'Changed', get_post( $id )->post_title );
+		$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
+	}
+
 	private function woo_order( string $total = '50' ): \WC_Order {
 		if ( ! class_exists( 'WooCommerce' ) ) {
 			$this->markTestSkipped( 'WooCommerce is not loaded.' );
