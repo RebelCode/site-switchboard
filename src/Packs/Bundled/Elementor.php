@@ -46,7 +46,7 @@ final class Elementor {
 		),
 	);
 
-	private const CACHES         = array( '_elementor_css', '_elementor_element_cache', '_elementor_page_assets', '_elementor_markdown_cache' );
+	private const CACHES         = array( '_elementor_css', '_elementor_element_cache', '_elementor_page_assets', '_elementor_markdown_cache', '_elementor_oembed_cache' );
 	/** Fields with their own line on a card. */
 	private const NAMED          = array( '_elementor_edit_mode', '_elementor_data', '_elementor_page_settings' );
 	/** Written by Elementor on each save, and no part of the design. */

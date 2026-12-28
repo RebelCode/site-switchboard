@@ -1756,6 +1756,20 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertRefused( 'design_locked', $result, $id, $state );
 	}
 
+	public function test_a_restore_leaves_no_old_video_details_behind(): void {
+		$this->grant_network_power();
+		$id    = $this->build( $this->heading( 'Now' ), array( 'post_status' => 'publish' ) );
+		$video = wp_json_encode( array( 'https://example.com/video' => array( 'title' => 'An old title' ) ), JSON_UNESCAPED_SLASHES );
+		update_post_meta( $id, '_elementor_oembed_cache', $video );
+		$revision = $this->revision( $id );
+		$this->assertSame( $video, get_metadata( 'post', $revision, '_elementor_oembed_cache', true ), 'control: Elementor copies it' );
+		delete_post_meta( $id, '_elementor_oembed_cache' );
+		$this->design( $id, $this->heading( 'Later' ) );
+
+		$this->assertOk( $this->restore_with_approval( $id, $revision ) );
+		$this->assertSame( '', get_post_meta( $id, '_elementor_oembed_cache', true ) );
+	}
+
 	public function test_custom_css_in_a_field_of_the_site_style_counts_as_code(): void {
 		$this->grant_network_power();
 		Context::set( new Context( 'elementor-classes', 'app-password', $this->admin_id, 'cred' ) );
