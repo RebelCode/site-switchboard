@@ -301,9 +301,9 @@ final class ElementorKit {
 	 * What differs between two recorded site styles, in words. A list that was
 	 * never saved holds Elementor's defaults.
 	 *
-	 * @param array<string,mixed> $before
-	 * @param array<string,mixed> $after
-	 * @return array<int,string>
+	 * @param array<string,mixed> $before As stored.
+	 * @param array<string,mixed> $after  As stored.
+	 * @return array<int,string> Not masked yet.
 	 */
 	public static function compare( array $before, array $after ): array {
 		$lines = array();
@@ -341,7 +341,13 @@ final class ElementorKit {
 						ARRAY_FILTER_USE_BOTH
 					);
 					if ( $diff || $name ) {
-						$lines[] = self::marked( self::changed_line( $kind, (string) ( $was['title'] ?? $id ), $was + array( 'id' => $from ), $diff + $name ), $code );
+						$title   = (string) ( $was['title'] ?? $id );
+						$was    += array( 'id' => $from );
+						$fields  = $diff + $name;
+						$sides   = ElementorSettings::mask( array( self::summary( array_merge( array_fill_keys( array_keys( $fields ), '' ), array_intersect_key( $was, $fields ) ) ), self::summary( $fields ) ) );
+						/* translators: %s: setting name */
+						$line    = $sides[0] === $sides[1] ? sprintf( __( '%s: changes in a part that is hidden here', 'site-switchboard' ), '"' . $title . '"' ) : self::changed_line( $kind, $title, $was, $fields );
+						$lines[] = self::marked( $line, $code );
 					}
 				}
 			}

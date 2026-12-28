@@ -1465,7 +1465,7 @@ final class Elementor {
 			$lines = array_merge(
 				self::page_lines( $before, $after, $masked ),
 				ElementorTree::compare( $sides[0]['elements'], $sides[1]['elements'] ),
-				ElementorKit::compare( $sides[0]['settings'], $sides[1]['settings'] )
+				ElementorSettings::mask( ElementorKit::compare( self::parts( $before )['settings'], self::parts( $after )['settings'] ) )
 			);
 			foreach ( array_merge( ...array_values( ElementorKit::LISTS ) ) as $list ) {
 				unset( $sides[0]['settings'][ $list ], $sides[1]['settings'][ $list ] );

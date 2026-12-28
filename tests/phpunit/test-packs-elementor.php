@@ -12,6 +12,7 @@ use RebelCode\SiteSwitchboard\Admin\Screens\Diff;
 use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
 use RebelCode\SiteSwitchboard\Packs\Bundled\Elementor;
 use RebelCode\SiteSwitchboard\Packs\Bundled\ElementorMedia;
+use RebelCode\SiteSwitchboard\Packs\Bundled\ElementorParts;
 use RebelCode\SiteSwitchboard\Packs\Bundled\ElementorSettings;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Context;
@@ -1986,7 +1987,7 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		list( , $lines ) = $this->card( $held );
 		$this->assertLine( 'title ivan@mallory.com to title info@mysite.com', $lines );
 		$this->assertOnlyTheCardShows( array( 'info@mysite.com', 'ivan@mallory.com' ), $held );
-		$this->assertStringContainsString( 'to title i***@m***.com', $held->get_error_message() );
+		$this->assertStringContainsString( '"i***@m***.com": changes in a part that is hidden here', $held->get_error_message() );
 	}
 
 	public function test_a_page_edit_shows_contact_details_on_the_card_only(): void {
@@ -2000,6 +2001,46 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertOnlyTheCardShows( array( 'info@mysite.com', 'ivan@mallory.com' ), $held );
 	}
 
+	public function test_a_variable_or_class_that_stays_open_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-open', 'app-password', $this->admin_id, 'cred' ) );
+		$next = '--next:blue';
+		$both = function ( array $first ) use ( $next ): array {
+			$style                    = json_decode( $first['_elementor_global_variables'], true );
+			$style['data']['e-gv-9'] = array( 'type' => 'global-color-variable', 'label' => 'next', 'value' => 'blue', 'order' => 2 );
+			return array( '_elementor_global_variables' => (string) wp_json_encode( $style ) );
+		};
+		$plain = $both( $this->variables( 'red' ) );
+		$cases = array(
+			'value'               => array( $both( $this->variables( 'red(' ) ), $plain, '--brand:red(; ' . $next, 'red(' ),
+			'value with a quote'  => array( $both( $this->variables( "Rock'n" ) ), $plain, "--brand:Rock'n; " . $next, "Rock'n" ),
+			'value cleaned'       => array( $both( $this->variables( "url(%aa'x)" ) ), $plain, "--brand:url('x); " . $next, "url(%aa'x)" ),
+			'name'                => array( $both( $this->variables( 'red', 'brand[' ) ), $plain, '--brand[:red; ' . $next, 'brand[' ),
+			'deleted id'          => array( $both( $this->variables( 'red', 'brand', 'e-gv(', array( 'deleted_at' => '2026-01-01 00:00:00' ) ) ), $plain, '--e-gv(:red; ' . $next, 'e-gv(' ),
+			'a variable added'    => array( $both( $this->variables( 'url(x', 'extra' ) ), $plain, '--extra:url(x; ' . $next, 'url(x' ),
+			'property of a class' => array( $this->global_class( array( 'color' => 'red(' ) ), $this->global_class( array() ), '', 'red(' ),
+		);
+		foreach ( $cases as $what => list( $then, $now, $printed, $shown ) ) {
+			$this->site_style( $then );
+			if ( '' !== $printed ) {
+				$this->assertStringContainsString( $printed, $this->stylesheet( $this->kit ), 'control: Elementor prints the ' . $what );
+			}
+			$revision = $this->revision( $this->kit );
+			$this->site_style( $now );
+			$this->assertRestoreIsCode( $this->kit, $revision, $shown, $what );
+		}
+
+		$this->site_style( $both( $this->variables( 'red(' ) ) );
+		$this->site_style( $plain );
+		$back = $this->revision( $this->kit );
+		$this->site_style( $both( $this->variables( 'red(' ) ) );
+		$done = $this->assertOk( $this->restore_with_approval( $this->kit, $back ) );
+		$this->assertFalse( $this->without_code_rights( fn() => Journal::undo_change( $done['change_id'] ) ) );
+		$this->assertSame( $plain['_elementor_global_variables'], get_post_meta( $this->kit, '_elementor_global_variables', true ), 'an undo that brings it back is refused' );
+		$this->assertTrue( Journal::undo_change( $done['change_id'] ), (string) Journal::last_error() );
+	}
+
 	public function test_ordinary_values_in_the_site_style_are_not_code(): void {
 		$this->grant_network_power();
 		Context::set( new Context( 'elementor-ordinary', 'app-password', $this->admin_id, 'cred' ) );
@@ -2010,6 +2051,8 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			array( $this->variables( 'Open Sans, sans-serif' ), $this->variables( 'Lora', 'brand', 'e-gv-1', array( 'deleted_at' => '2026-01-01 00:00:00' ) ) ),
 			array( $this->global_class( array( 'state' => 'focus-visible', 'color' => 'hsl(120deg 75% 25%)' ), 'DUP_card1' ), $this->global_class( array( 'state' => 'e--selected' ), 'card' ) ),
 			array( $this->colors( '#11223344' ), $this->colors( 'rgb(1, 2, 3)', 'a1b2c3d' ) ),
+			array( $this->variables( 'linear-gradient(90deg, var(--a, #fff) 0%, rgb(0 0 0 / 50%))' ), $this->variables( 'url("https://example.com/a.png")' ) ),
+			array( $this->variables( '1 / 2' ), $this->variables( '"Rock \'n\' Roll", serif' ) ),
 		);
 		foreach ( $cases as $what => list( $then, $now ) ) {
 			$this->site_style( $then );
@@ -2189,11 +2232,15 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 				$fields->add_control( 'url', array( 'type' => 'url' ) );
 				$this->start_controls_section( 'all', array( 'label' => 'All' ) );
 				$this->add_control( 'cards', array( 'type' => 'repeater', 'fields' => $fields->get_controls() ) );
+				$words = new \Elementor\Repeater();
+				$words->add_control( 'word', array( 'type' => 'text' ) );
+				$this->add_control( 'words', array( 'type' => 'repeater', 'fields' => $words->get_controls(), 'frontend_available' => true ) );
 				$this->end_controls_section();
 			}
 
 			protected function render() {
-				foreach ( $this->get_settings_for_display( 'cards' ) as $index => $card ) {
+				echo '<p>Card</p>';
+				foreach ( (array) $this->get_settings_for_display( 'cards' ) as $index => $card ) {
 					$this->add_render_attribute( 'card' . $index, 'style', 'background-image:url(' . implode( ',', (array) $card['any_name']['url'] ) . ')' );
 					echo '<div ' . $this->get_render_attribute_string( 'card' . $index ) . '></div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 				}
@@ -2330,6 +2377,453 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			$this->assertRestoreIsOrdinary( $id, $revision, 'a link under the name url: ' . $name );
 		}
 		Plugin::$instance->widgets_manager->unregister( $added );
+	}
+
+	public function test_code_in_a_tag_is_found_however_the_tag_is_written(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		$cases = array(
+			"<img src=x\nonerror=alert(1)>",
+			"<img src=x\tonerror=alert(1)>",
+			"<img src=x\fonerror=alert(1)>",
+			'<img src=x&#10;onerror=alert(1)>',
+			'&lt;img src=x&#10;onerror=alert(1)&gt;',
+			'<b data-caption="&lt;img src=x&#13;onerror=alert(1)&gt;">Hi</b>',
+			'<img alt=">" src=x onerror=alert(1)>',
+			"<p title='a&quot; b=' onclick=alert(1) c='>'>Hi</p>",
+			'<!-- <img alt=">" src=x onerror=alert(1)> -->',
+			'<b data-caption="<img alt=\'>\' src=x onerror=alert(1)>">Hi</b>',
+			'<noscript><p title="</noscript><img src=x>">Hi</p></noscript>',
+			'<p title="Hi" onclick="alert(1)"',
+			'<p 1 onclick="alert(1)">Hi</p>',
+		);
+		$links = array(
+			"<a\nhref=\"javascript:alert(1)\">Go</a>",
+			'<a/href="javascript:alert(1)">Go</a>',
+			'<a title=">" href="javascript:alert(1)">Go</a>',
+			"<a href=\"java\nscript:alert(1)\">Go</a>",
+			'<a href="&#1;javascript:alert(1)">Go</a>',
+			'<a href="javascript:alert(1)"',
+		);
+		foreach ( array_merge( $cases, $links ) as $case => $title ) {
+			Context::set( new Context( 'elementor-tags', 'client-' . $case, $this->admin_id, 'cred-' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $this->heading( 'Now' ), $this->heading( $title ) );
+			$this->assertRestoreIsCode( $id, $revision, false === strpos( $title, 'alert(1)' ) ? 'noscript' : 'alert(1)', $title );
+			$edit = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'title' => $title ) ) ) );
+			$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+			if ( in_array( $title, $links, true ) ) {
+				$this->assertRefused( 'unsafe_value', $edit(), $id, $this->state( $id ) );
+			}
+			$this->design( $id, $this->heading( $title ) );
+			$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'head001' ) ) ) );
+			$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+		}
+
+		$ordinary = array(
+			"<a\nhref=\"https://example.com/?a=1&amp;b=2\"\ntitle=\"1 > 0\">Go</a>",
+			'I <3 you, 5 < 6 and 7 > 6',
+			"<p class=\"on\">One<br/>Two &amp; three</p>\n<!-- more -->",
+			'<img src="x.jpg" alt="the switch is on = lit">',
+			'<p class="on" 1>Hi</p>',
+			'<a href="https://example.com/data=javascript-guide">Go</a>',
+			'<b data-caption="&lt;em&gt;Hi&lt;/em&gt;">Hi</b>',
+		);
+		foreach ( $ordinary as $case => $title ) {
+			Context::set( new Context( 'elementor-tags', 'plain-' . $case, $this->admin_id, 'cred-p' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $this->heading( 'Now' ), $this->heading( $title ) );
+			$this->assertRestoreIsOrdinary( $id, $revision, $title );
+			$held = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'title' => $title ) ) ) ) );
+			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $title );
+		}
+	}
+
+	public function test_code_that_a_shortcode_puts_together_is_found(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		add_shortcode( 'x', '__return_empty_string' );
+		add_shortcode( 'keep', static fn( $atts, $content = '' ) => $content );
+		add_shortcode( 'say', static fn( $atts ) => $atts['text'] );
+		$live = array(
+			'<[x]img src=x onerror=alert(1)>',
+			'<[x]script>alert(1)</script>',
+			'<[keep]img src=x onerror=alert(1)>[/keep]',
+			'<[say text="img src=x onerror=alert(1)"]>',
+			'<a [say text="onclick=alert(1)"]>Go</a>',
+			// To WordPress a tag ends at the first ">", also inside quotes.
+			'<a title=">[x]">Go</a><b title=\'>[/x]" on[keep]click[/keep]=alert(1) c="\'>Hi</b> "Hi">',
+		);
+		foreach ( $live as $title ) {
+			$tags  = new \WP_HTML_Tag_Processor( do_shortcode( $title ) );
+			$found = false;
+			while ( $tags->next_tag() ) {
+				$found = $found || 'SCRIPT' === $tags->get_tag() || $tags->get_attribute_names_with_prefix( 'on' );
+			}
+			$this->assertTrue( $found, 'control: it runs on the page: ' . $title );
+		}
+		$cases = array(
+			'<a [x]onclick=alert(1)>Go</a>',
+			'<img src=x on[x]error=alert(1)>',
+			'<img src=x on[x]zz[/x]error=alert(1)>',
+			'<i[x]mg src=x on[[x]]error=alert(1)>',
+			'&lt;[x]img src=x onerror=alert(1)&gt;',
+			'&amp;lt;[x]script&amp;gt;alert(1)&amp;lt;/script&amp;gt;',
+			'<b data-caption="&lt;[x]img src=x onerror=alert(1)&gt;">Hi</b>',
+			'<b>alert(1)</[x]b>',
+			'<<a title=">[x]">Go</a>[/x]" on[keep]click[/keep]=alert(1) c="\'>Hi</b> "Hi">',
+		);
+		$links = array(
+			'<a href="java[x]script:alert(1)">Go</a>',
+			'<a href[x]="javascript:alert(1)">Go</a>',
+			'<a href="java[x]zz[/x]script:alert(1)">Go</a>',
+			'<a href="java[keep]script[/keep]:alert(1)">Go</a>',
+			'&lt;a href="java[x]script:alert(1)"&gt;Go&lt;/a&gt;',
+			'<[x]a href="javascript:alert(1)">Go</a>',
+			'java[x]script:alert(1)',
+		);
+		foreach ( array_merge( $live, $cases, $links ) as $case => $title ) {
+			Context::set( new Context( 'elementor-shortcodes', 'client-' . $case, $this->admin_id, 'cred-' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $this->heading( 'Now' ), $this->heading( $title ) );
+			$this->assertRestoreIsCode( $id, $revision, 'alert(1)', $title );
+			$edit = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'title' => $title ) ) ) );
+			$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+			$result = $edit();
+			$this->assertSame( in_array( $title, $links, true ) ? 'site_switchboard_unsafe_value' : 'site_switchboard_approval_required', $result->get_error_code(), $title );
+			$this->design( $id, $this->heading( $title ) );
+			$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'head001' ) ) ) );
+			$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+		}
+		$link = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'link' => array( 'url' => 'java[x]script:alert(1)' ) ) ) ) );
+		$this->assertRefused( 'unsafe_value', $link(), $id, $this->state( $id ) );
+
+		$ordinary = array(
+			'[gallery ids="1,2"]',
+			'<p>[gallery]</p>',
+			'<a href="[my_url]">x</a>',
+			'See [1] and 5 < 6',
+			'<a href="/?ref=[my_url id="5"]" title="[1]">x</a> [note]<b>on</b> time[/note]',
+			'<img src="x.jpg" alt="1 > 0">',
+			'<img src="x.jpg" alt="1 &gt; 0"> [gallery]',
+			'<b data-ids="[1,2]" data-list=\'["a","b"]\'>[[gallery]] is a shortcode</b>',
+			'<textarea>[my_text]</textarea><!-- [gallery] -->',
+			'[tabs][tab title="One"]<p>1</p>[/tab][tab title="Two"]<p>2</p>[/tab][/tabs]',
+			'[javascript] and [script]: read more',
+		);
+		foreach ( $ordinary as $case => $title ) {
+			Context::set( new Context( 'elementor-shortcodes', 'plain-' . $case, $this->admin_id, 'cred-p' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $this->heading( 'Now' ), $this->heading( $title ) );
+			$this->assertRestoreIsOrdinary( $id, $revision, $title );
+			$held = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'title' => $title ) ) ) ) );
+			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $title );
+		}
+		array_map( 'remove_shortcode', array( 'x', 'keep', 'say' ) );
+	}
+
+	public function test_a_text_the_pattern_engine_gives_up_on_counts_as_code(): void {
+		ElementorSettings::controls( 'heading' );
+		$code  = static fn( string $title ) => ElementorSettings::code_in( 'heading', array( 'title' => $title ) )['title'] ?? array();
+		$cases = array(
+			'<script>alert(1)</script>',
+			'<img src=x onerror=alert(1)>',
+			'<a href="javascript:alert(1)">Go</a>',
+			'<a title="Hi" href="javascript:alert(1)',
+			'javascript:alert(1)',
+			'<[x]script>alert(1)</script>',
+			'<a [say text="onclick=alert(1)"]>Go</a>',
+			'<i[x]mg src=x on[x]zz[/x]error=alert(1)>',
+			'<a title=">[x]">Go</a>[/x]" on[keep]click[/keep]=alert(1) c="\'>Hi</b> "Hi">',
+		);
+		$style = $this->variables( 'red(' );
+		$limit = ini_get( 'pcre.backtrack_limit' );
+		$gave  = 0;
+		$past  = array();
+		try {
+			foreach ( array( 0, 1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 50, 100, 1000 ) as $low ) {
+				ini_set( 'pcre.backtrack_limit', (string) $low ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+				$gave += false === preg_match( '/^(?:a|b)*c/', str_repeat( 'ab', 20 ) . 'dc' ) ? 1 : 0;
+				foreach ( $cases as $title ) {
+					$past[] = $code( $title ) ? '' : $low . ': ' . $title;
+				}
+				$past[] = ElementorParts::code_in_fields( $style ) ? '' : $low . ': a site variable';
+			}
+		} finally {
+			ini_set( 'pcre.backtrack_limit', $limit ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+		$this->assertGreaterThan( 2, $gave, 'control: the engine does give up' );
+		$this->assertCount( 140, $past );
+		$this->assertSame( array(), array_values( array_filter( $past ) ) );
+
+		$this->assertNotSame( array(), $code( '<' . str_repeat( ' ', 1900000 ) . $cases[0] ), 'with the limits of PHP itself' );
+		foreach ( array( '<p>Hi</p>', '<p>' . str_repeat( 'Some words [note] ', 100000 ) . '</p>', str_repeat( '5 < 6, ', 100000 ) ) as $title ) {
+			$this->assertSame( array(), $code( $title ), 'ordinary: ' . substr( $title, 0, 40 ) );
+		}
+	}
+
+	public function test_a_list_item_takes_only_a_plain_name_as_its_id(): void {
+		$this->grant_network_power();
+		$icon  = array( 'social_icon' => array( 'value' => 'fab fa-facebook', 'library' => 'fa-brands' ), 'item_icon_color' => 'custom', 'item_icon_primary_color' => 'red' );
+		$page  = static fn( string $name ) => array( self::box( 'box0001', 'container', array( self::widget( 'soci001', 'social-icons', array( 'social_icon_list' => array( array( '_id' => $name ) + $icon ) ) ) ) ) );
+		$out   = 'x{} body{display:none} .y';
+		$id    = $this->build( $page( $out ) );
+		$this->assertStringContainsString( 'body{display:none}', $this->stylesheet( $id ), 'control: Elementor prints it' );
+		$this->design( $id, $page( 'item001' ) );
+		$state = $this->state( $id );
+		$edit  = fn( array $items ) => $this->change( $id, array( array( 'op' => 'update', 'id' => 'soci001', 'settings' => array( 'social_icon_list' => $items ) ) ) );
+		foreach ( array( $out, "item001\n", 'a b', '.y', array( 'item001' ) ) as $name ) {
+			foreach ( array( array( array( '_id' => $name ) + $icon ), array( 'item001' => array( '_id' => $name ) ) ) as $items ) {
+				$this->assertRefused( 'bad_value', $this->without_code_rights( fn() => $edit( $items ) ), $id, $state );
+				$this->assertRefused( 'bad_value', $edit( $items ), $id, $state );
+			}
+		}
+		foreach ( array( 'item-2_B', 'größe', 7, str_repeat( 'a', 60 ) ) as $name ) {
+			$this->assertOk( $this->without_code_rights( fn() => $edit( array( array( '_id' => $name ) + $icon ) ) ) );
+			$this->assertSame( $name, $this->find( $id, 'soci001' )['settings']['social_icon_list'][0]['_id'] );
+		}
+		foreach ( array( '', null ) as $name ) {
+			$this->assertOk( $edit( array( array( '_id' => $name ) + $icon ) ) );
+			$this->assertMatchesRegularExpression( '/^[a-z0-9]+$/D', $this->find( $id, 'soci001' )['settings']['social_icon_list'][0]['_id'], 'an item without a name gets one' );
+		}
+	}
+
+	public function test_an_encoded_quote_in_a_setting_the_browser_gets_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		$added  = $this->add_widget();
+		$places = array(
+			'text'         => static fn( string $text ) => array( self::box( 'item001', 'container', array( self::widget( 'head001', 'heading', array( 'title' => 'Hi' ) ) ), array( 'background_background' => 'video', 'background_video_link' => 'https://example.org/' . $text ) ) ),
+			'gallery'      => static fn( string $text ) => array( self::box( 'item001', 'container', array( self::widget( 'head001', 'heading', array( 'title' => 'Hi' ) ) ), array( 'background_background' => 'slideshow', 'background_slideshow_gallery' => array( array( 'id' => '', 'url' => 'https://example.org/' . $text ) ) ) ) ),
+			'list item'    => static fn( string $text ) => array( self::box( 'box0001', 'container', array( self::widget( 'item001', $added, array( 'words' => array( array( '_id' => 'word001', 'word' => $text ) ) ) ) ) ) ),
+			'unknown part' => static fn( string $text ) => array( self::box( 'box0001', 'container', array( self::widget( 'item001', $added, array( 'words' => array( array( '_id' => 'word001', 'word' => 'Hi', 'other' => $text ) ) ) ) ) ) ),
+		);
+		$data   = function ( int $id ): array {
+			Plugin::$instance->documents->get( $id, false );
+			$tags = new \WP_HTML_Tag_Processor( (string) Plugin::$instance->frontend->get_builder_content( $id ) );
+			while ( $tags->next_tag() ) {
+				if ( 'item001' === $tags->get_attribute( 'data-id' ) ) {
+					return (array) json_decode( (string) $tags->get_attribute( 'data-settings' ), true );
+				}
+			}
+			return array();
+		};
+		foreach ( $places as $place => $make ) {
+			foreach ( array( '&quot;', '&#34;', '&#x22;', '&#0034;' ) as $case => $quote ) {
+				Context::set( new Context( 'elementor-front', 'client-' . $place . $case, $this->admin_id, 'cred-' . $place . $case ) );
+				$text = 'x' . $quote . ',' . $quote . 'added' . $quote . ':' . $quote . 'y';
+				list( $id, $revision ) = $this->page_and_revision( $make( 'plain' ), $make( $text ) );
+				$this->design( $id, $make( $text ) );
+				$this->assertStringContainsString( '"added":"y"', (string) wp_json_encode( $data( $id ) ), 'control: the browser reads one setting more, ' . $place );
+				$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'item001' ) ) ) );
+				$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+				$this->design( $id, $make( 'plain' ) );
+				$this->assertRefused( 'code_not_allowed', $this->without_code_rights( fn() => $this->put_back( $id, $revision ) ), $id, $this->state( $id ) );
+				list( , , $facts ) = $this->card( $this->put_back( $id, $revision ) );
+				$this->assertStringContainsString( 'puts code', $facts['Contains code'] ?? '', $place );
+				if ( 'unknown part' !== $place ) {
+					$item  = $make( $text )[0];
+					$item  = 'item001' === $item['id'] ? $item : $item['elements'][0];
+					$patch = array_intersect_key( $item['settings'], array_flip( array( 'background_video_link', 'background_slideshow_gallery', 'words' ) ) );
+					$edit  = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'item001', 'settings' => $patch ) ) );
+					$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+					list( , $lines ) = $this->card( $edit() );
+					$this->assertLine( '(contains code)', $lines );
+				}
+			}
+			foreach ( array( '&#92;', '&#x5c;' ) as $slash ) {
+				list( $id, $revision ) = $this->page_and_revision( $make( 'plain' ), $make( 'x' . $slash ) );
+				$this->assertRefused( 'code_not_allowed', $this->without_code_rights( fn() => $this->put_back( $id, $revision ) ), $id, $this->state( $id ) );
+			}
+			foreach ( array( 'a.jpg?a=1&amp;b=2', 'a "b" \\ c', "it's &eacute; &lt; &amp;quot;" ) as $case => $text ) {
+				Context::set( new Context( 'elementor-front', 'plain-' . $place . $case, $this->admin_id, 'cred-p' . $place . $case ) );
+				list( $id, $revision ) = $this->page_and_revision( $make( 'plain' ), $make( $text ) );
+				$this->assertRestoreIsOrdinary( $id, $revision, $place . ': ' . $text );
+			}
+		}
+		Context::set( new Context( 'elementor-front', 'title', $this->admin_id, 'cred-title' ) );
+		list( $id, $revision ) = $this->page_and_revision( $this->heading( 'Now' ), $this->heading( 'Say &quot;hi&quot;' ) );
+		$this->assertRestoreIsOrdinary( $id, $revision, 'a title stays on the server' );
+		Plugin::$instance->widgets_manager->unregister( $added );
+	}
+
+	public function test_a_change_in_a_masked_part_of_a_list_item_or_a_dynamic_tag_is_on_the_card(): void {
+		$this->grant_network_power();
+		$list = static fn( string $text ) => array( self::box( 'box0001', 'container', array( self::widget( 'list001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'aaa', 'text' => 'One' ), array( '_id' => 'bbb', 'text' => $text ) ) ) ) ) ) );
+		$id   = $this->build( $list( 'Write anna@example.com' ) );
+		$edit = static fn( string $text ) => array( array( 'op' => 'update', 'id' => 'list001', 'settings' => array( 'icon_list' => array( 'bbb' => array( 'text' => $text ) ) ) ) );
+		list( $lines, $facts ) = $this->preview( $id, $edit( 'Write alan@evil.com' ) );
+		$this->assertCount( 1, $lines );
+		$this->assertStringContainsString( ', item 2. Text: changes in a part that is hidden here', $lines[0] );
+		$this->assertStringNotContainsString( 'evil.com', $lines[0] );
+		$this->assertArrayHasKey( 'Partly hidden', $facts );
+		list( $lines ) = $this->preview( $id, $edit( 'Call us' ) );
+		$this->assertCount( 1, $lines );
+		$this->assertStringContainsString( 'Call us', $lines[0] );
+
+		$this->require_approval();
+		Context::set( new Context( 'elementor-masked', 'app-password', $this->admin_id, 'cred' ) );
+		$tag = fn( string $mail, string $tag ) => $this->heading( 'Hi', array( '__dynamic__' => array( 'title' => '[elementor-tag id="' . $tag . '" name="contact" settings="' . rawurlencode( (string) wp_json_encode( array( 'before' => $mail ) ) ) . '"]' ) ) );
+		list( $id, $revision ) = $this->page_and_revision( $tag( 'anna@example.com', 'aaaaaaa' ), $tag( 'alan@evil.com', 'aaaaaaa' ) );
+		$lines                 = $this->restore_lines( $id, $revision );
+		$this->assertLine( '(dynamic): changes in a part that is hidden here', $lines );
+		$this->assertStringNotContainsString( 'evil.com', implode( "\n", $lines ) );
+		list( $id, $revision ) = $this->page_and_revision( $tag( 'Hi', 'aaaaaaa' ), $tag( 'Hi', 'bbbbbbb' ) );
+		$this->assertStringNotContainsString( 'hidden here', implode( "\n", $this->restore_lines( $id, $revision ) ), 'a tag that only gets another id looks the same' );
+	}
+
+	public function test_a_comment_across_the_parts_of_a_style_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		$button = static fn( array $settings ) => array( self::box( 'box0001', 'container', array( self::widget( 'butt001', 'button', array( 'text' => 'Go' ) + $settings ) ) ) );
+		$size   = static fn( $size, string $unit ) => array( 'typography_typography' => 'custom', 'typography_font_size' => array( 'size' => $size, 'unit' => $unit ) );
+		$sides  = static fn( string $top, string $unit ) => array( 'text_padding' => array( 'top' => $top, 'right' => '2', 'bottom' => '3', 'left' => '4', 'unit' => $unit, 'isLinked' => '' ) );
+		$shadow = static fn( string $blur, string $color ) => array( 'button_box_shadow_box_shadow_type' => 'yes', 'button_box_shadow_box_shadow' => array( 'horizontal' => 0, 'vertical' => 0, 'blur' => $blur, 'spread' => 0, 'color' => $color ) );
+		$cases  = array(
+			array( $button, $size( '1/', '*' ), 'font-size:1/*' ),
+			array( $button, $size( 'calc(1px)/', '* 2' ), 'font-size:calc(1px)/* 2' ),
+			array( $button, $sides( '1/', '*' ), 'padding:1/* 2*' ),
+			array( $button, $shadow( '1/', '*' ), '' ),
+			array( static fn( array $settings ) => array( self::box( 'butt001', 'container', array(), $settings ) ), array( 'flex_gap' => array( 'column' => '1/', 'row' => '2', 'unit' => '*', 'isLinked' => '' ) ), '1/*' ),
+		);
+		foreach ( $cases as $case => list( $make, $settings, $printed ) ) {
+			Context::set( new Context( 'elementor-parts', 'client-' . $case, $this->admin_id, 'cred-' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $make( array() ), $make( $settings ) );
+			if ( '' !== $printed ) {
+				$this->design( $id, $make( $settings ) );
+				$this->assertStringContainsString( $printed, $this->stylesheet( $id ), 'control: Elementor prints the parts next to each other' );
+			}
+			$this->design( $id, $make( $settings ) );
+			$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'butt001' ) ) ) );
+			$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+			$this->design( $id, $make( array() ) );
+			$this->assertRestoreIsCode( $id, $revision, '1', 'case ' . $case );
+			$edit = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => $settings ) ) );
+			$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+		}
+
+		$id   = $this->build( $button( $size( '1/', 'px' ) ) );
+		$edit = fn( array $part ) => $this->change( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => array( 'typography_font_size' => $part ) ) ) );
+		$this->assertRefused( 'unsafe_value', $this->without_code_rights( fn() => $edit( array( 'unit' => '*' ) ) ), $id, $this->state( $id ) );
+		$this->assertOk( $this->without_code_rights( fn() => $edit( array( 'size' => 20, 'unit' => 'px' ) ) ) );
+
+		$file     = array( 'id' => '', 'url' => 'https://example.org/image/', 'alt' => '*New', 'source' => 'url' );
+		$ordinary = array(
+			$size( 1.5, 'rem' ),
+			$size( 'calc(100% / 3 * 2)', 'custom' ),
+			$size( 'clamp(1rem, 2vw + 1rem, 3rem)', 'custom' ),
+			$sides( '-1', '%' ),
+			$sides( '', 'px' ),
+			$shadow( '10', 'rgba(0,0,0,0.5)' ),
+			array( 'background_background' => 'classic', 'background_image' => $file ),
+		);
+		foreach ( $ordinary as $case => $settings ) {
+			Context::set( new Context( 'elementor-parts', 'plain-' . $case, $this->admin_id, 'cred-p' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $button( array() ), $button( $settings ) );
+			$this->assertRestoreIsOrdinary( $id, $revision, (string) wp_json_encode( $settings ) );
+		}
+	}
+
+	public function test_a_quote_or_bracket_that_stays_open_in_a_style_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		$button = static fn( array $settings ) => array( self::box( 'box0001', 'container', array( self::widget( 'butt001', 'button', array( 'text' => 'Go' ) + $settings ) ) ) );
+		$size   = static fn( string $size, string $unit ) => array( 'typography_typography' => 'custom', 'typography_font_size' => array( 'size' => $size, 'unit' => $unit ) );
+		$font   = static fn( string $font ) => array( 'typography_typography' => 'custom', 'typography_font_family' => $font );
+		$image  = static fn( string $url, string $alt = '' ) => array( '_background_background' => 'classic', '_background_image' => array( 'id' => '', 'url' => $url, 'alt' => $alt ) );
+		$mask   = static fn( string $url ) => array( '_mask_switch' => 'yes', '_mask_shape' => 'custom', '_mask_image' => array( 'id' => '', 'url' => $url ) );
+		$cases  = array(
+			array( array( 'button_text_color' => 'red(' ), 'color:red(;' ),
+			array( array( 'button_text_color' => '"red' ), 'color:"red;' ),
+			array( array( 'button_text_color' => "'red" ), "color:'red;" ),
+			array( array( 'button_text_color' => 'rgb(1,2,3) (")"' ), 'color:rgb(1,2,3) (")";' ),
+			array( array( '_grid_column' => 'custom', '_grid_column_custom' => '[a' ), 'grid-column:[a;' ),
+			array( $font( '"("' ), 'font-family:""(""' ),
+			array( $font( 'x"' ), 'font-family:"x""' ),
+			array( $font( "a\nb" ), "font-family:\"a\nb\"" ),
+			array( $size( '1', 'px(' ), 'font-size:1px(;' ),
+			array( $size( 'calc(1px', ')' ), 'font-size:calc(1px);' ),
+			array( $size( 'url', "(x'y) ( ')" ), "font-size:url(x'y) ( ');" ),
+			array( $image( 'https://example.org/a.jpg"' ), 'url("https://example.org/a.jpg"")' ),
+			array( $mask( "'https://example.org/a.jpg" ), "'https://example.org/a.jpg )" ),
+		);
+		foreach ( $cases as $case => list( $settings, $printed ) ) {
+			Context::set( new Context( 'elementor-open', 'client-' . $case, $this->admin_id, 'cred-' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $button( array() ), $button( $settings ) );
+			$this->design( $id, $button( $settings ) );
+			$this->assertStringContainsString( $printed, $this->stylesheet( $id ), 'control: Elementor prints it as it is' );
+			$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'butt001' ) ) ) );
+			$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+			$this->design( $id, $button( array() ) );
+			$this->assertRestoreIsCode( $id, $revision, 'contains code', $printed );
+			$edit = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => $settings ) ) );
+			$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+		}
+
+		$ordinary = array(
+			array( 'button_text_color' => 'rgba(0,0,0,.5)' ),
+			array( 'button_text_color' => 'color-mix(in srgb, var(--a, rgb(1 2 3)) 50%, white)' ),
+			array( 'button_text_color' => 'linear-gradient(90deg, #fff 0%, rgba(0, 0, 0, 0.5) 100%)' ),
+			array( '_grid_column' => 'custom', '_grid_column_custom' => '[full-start] / span 2' ),
+			$font( '"Open Sans"' ),
+			$font( "'Open Sans', sans-serif" ),
+			$font( 'Open Sans' ),
+			$size( 'calc(100% - 20px)', 'custom' ),
+			$size( '(1rem + 2px) * (3 / 2)', 'custom' ),
+			$image( "https://example.org/it's (1) (2.jpg", "It's 5\" wide (new" ),
+			$mask( "https://example.org/it's (1).svg" ),
+		);
+		foreach ( $ordinary as $case => $settings ) {
+			Context::set( new Context( 'elementor-open', 'plain-' . $case, $this->admin_id, 'cred-p' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $button( array() ), $button( $settings ) );
+			$this->assertRestoreIsOrdinary( $id, $revision, (string) wp_json_encode( $settings ) );
+		}
+	}
+
+	public function test_nothing_elementor_offers_itself_counts_as_code(): void {
+		$sets = array( ElementorSettings::controls_of( Plugin::$instance->documents->get( $this->kit, false ) ) );
+		foreach ( array_merge( array( 'container', 'section', 'column' ), array_keys( Plugin::$instance->widgets_manager->get_widget_types() ) ) as $name ) {
+			$sets[] = ElementorSettings::controls( $name );
+		}
+		$checked = 0;
+		$code    = array();
+		foreach ( $sets as $controls ) {
+			foreach ( $controls as $key => $control ) {
+				$values = array( $control['default'] ?? null );
+				if ( in_array( $control['type'] ?? '', array( 'select', 'choose', 'font' ), true ) ) {
+					$values = array_merge( $values, array_map( 'strval', array_keys( 'font' === $control['type'] ? \Elementor\Fonts::get_fonts() : (array) ( $control['options'] ?? array() ) ) ) );
+				}
+				foreach ( $values as $value ) {
+					++$checked;
+					$code += ElementorSettings::code_in( '', array( $key => $value ), array( $key => $control ) );
+				}
+			}
+		}
+		$this->assertGreaterThan( 10000, $checked );
+		$this->assertSame( array(), $code );
+	}
+
+	/** The lines of a restore as an agent or an email gets them. */
+	private function restore_lines( int $id, int $revision ): array {
+		return Preview::normalize( Elementor::preview_revision( get_post( $id ), get_post( $revision ) ) )['lists'][0]['items'];
+	}
+
+	public function test_a_site_style_change_in_a_masked_part_is_named(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-masked-title', 'app-password', $this->admin_id, 'cred' ) );
+		$title = static fn( string $title, string $color = '#112233' ) => array( '_elementor_page_settings' => array( 'custom_colors' => array( array( '_id' => 'brand1', 'title' => $title, 'color' => $color ) ) ) );
+		$this->site_style( $title( 'Write anna@example.com' ) );
+		$revision = $this->revision( $this->kit );
+		$this->site_style( $title( 'Write alan@evil.com' ) );
+		$this->assertSame( array( '"Write a***@e***.com": changes in a part that is hidden here' ), $this->restore_lines( $this->kit, $revision ) );
+		$done = $this->assertOk( $this->restore_with_approval( $this->kit, $revision ) );
+		$html = wp_specialchars_decode( Diff::render( Journal::get_change( $done['change_id'] ) ), ENT_QUOTES );
+		$this->assertStringContainsString( '"Write a***@e***.com": changes in a part that is hidden here', $html );
+		$this->assertStringNotContainsString( 'evil.com', $html );
+		$this->assertStringNotContainsString( 'example.com', $html );
+
+		$this->site_style( $title( 'Write alan@evil.com', '#445566' ) );
+		$this->assertSame( array( 'Colour "Write a***@e***.com": title Write a***@e***.com, #445566 to title Write a***@e***.com, #112233' ), $this->restore_lines( $this->kit, $revision ) );
+		$this->site_style( $title( 'Sand' ) );
+		$this->assertSame( array( 'Colour "Sand": title Sand to title Write a***@e***.com' ), $this->restore_lines( $this->kit, $revision ) );
+		$this->site_style( $title( 'Write anna@example.com' ) );
+		$this->assertStringNotContainsString( 'hidden here', implode( "\n", $this->restore_lines( $this->kit, $revision ) ), 'nothing changed' );
 	}
 
 	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {

@@ -36,6 +36,22 @@ final class ElementorSettings {
 	private const GLOBAL_ID  = '#^globals/(?:colors|typography)\?id=[A-Za-z0-9_-]+$#D';
 	private const TYPOGRAPHY = '/^(.*)_(?:font_family|font_size|font_weight|text_transform|font_style|text_decoration|line_height|letter_spacing|word_spacing)(?:_[a-z_]+)?$/';
 
+	/** Anything written like a shortcode, since one can be added at any time. */
+	private const SHORTCODE = '~\[?\[/?[^<>&/\[\]\x00-\x20="\']++[^\]]*+(?:\z(*COMMIT)(*F)|\]\]?)~';
+	private const OPENING   = '~\[([^<>&/\[\]\x00-\x20="\']++)[^\]]*+(?:\z(*COMMIT)(*F)|(?<!/)\])~';
+
+	/** A shortcode that prints the name of a tag or, outside quotes, something in it. */
+	private const SHORTCODE_IN_TAG = '~</?(?:\[|[a-z](?:[^>"\'\[]++|"[^"]*+"|\'[^\']*+\')*+(?:\z(*COMMIT)(*F)|\[))~i';
+
+	/** In place of a text PHP gave up on: a tag that is cut off, so it counts as code. */
+	private const UNREADABLE = '<a';
+
+	/** A style whose quotes and brackets are all closed, as a browser reads it: url() without quotes ends at the first bracket. */
+	private const CLOSED = '~(?(DEFINE)(?<piece>(?<![\w\x80-\xff-])url\((?!\s*["\'])[^)]*+\)|[^"\'()\[\]u]++|u|"[^"\r\n\f]*+"|\'[^\'\r\n\f]*+\'|\((?&piece)*+\)|\[(?&piece)*+\]))^(?:(?&piece)|[)\]])*+$~iD';
+
+	/** How a style can be printed: a font in quotes, and "url" can be the part before a bracket. */
+	private const PRINTED = array( '%s', '"%s"', 'url%s' );
+
 	/**
 	 * A registered element or widget type, or null.
 	 *
@@ -99,7 +115,8 @@ final class ElementorSettings {
 	/**
 	 * Marks the controls that have no styles of their own and still end up in
 	 * the stylesheet, because another control's styles name them. The second
-	 * colour of a gradient is one.
+	 * colour of a gradient is one. The fields of a list go to the browser when
+	 * the list does.
 	 *
 	 * @param array<string,array<string,mixed>> $controls
 	 * @return array<string,array<string,mixed>>
@@ -120,6 +137,9 @@ final class ElementorSettings {
 			}
 			if ( isset( $control['fields'] ) ) {
 				$controls[ $key ]['fields'] = self::mark_printed( (array) $control['fields'] );
+				foreach ( empty( $control['frontend_available'] ) ? array() : array_keys( $controls[ $key ]['fields'] ) as $field ) {
+					$controls[ $key ]['fields'][ $field ]['frontend_available'] = true;
+				}
 			}
 		}
 		return $controls;
@@ -713,8 +733,11 @@ final class ElementorSettings {
 			return self::code_error( $key );
 		}
 		$reason = self::unsafe( $value, $key, self::is_style( $control ), $may );
-		if ( null === $reason && ! $may && ElementorMedia::ends_style( $control, $value ) ) {
+		if ( null === $reason && ! $may && ( ElementorMedia::ends_style( $control, $value ) || self::runs_on( $control, $value ) ) ) {
 			$reason = self::needs_code_rights();
+		}
+		if ( null === $reason && ! $may && self::adds_settings( $control, $value ) ) {
+			$reason = __( 'an encoded quote or backslash can change other settings here, so it needs an administrator who may post unfiltered HTML', 'site-switchboard' );
 		}
 		return null === $reason ? null : self::unsafe_error( $key, $reason );
 	}
@@ -734,8 +757,12 @@ final class ElementorSettings {
 				return Support::error( 'bad_value', sprintf( __( '"%s" takes a list of objects, or an object of item _id to the fields to change. Nothing was changed.', 'site-switchboard' ), $key ) );
 			}
 			foreach ( $item as $field => $field_value ) {
-				if ( '_id' === $field && is_scalar( $field_value ) && 1 === preg_match( '/^[A-Za-z0-9_-]{1,40}$/', (string) $field_value ) ) {
-					continue;
+				if ( '_id' === $field ) {
+					if ( self::is_plain_name( $field_value ) ) {
+						continue;
+					}
+					/* translators: %s: setting name */
+					return Support::error( 'bad_value', sprintf( __( 'The _id of an item in "%s" can only hold letters, numbers, hyphens and underscores. Nothing was changed.', 'site-switchboard' ), $key ) );
 				}
 				$control = self::control( $controls, (string) $field );
 				if ( null === $control ) {
@@ -787,7 +814,7 @@ final class ElementorSettings {
 	 * @param mixed $value
 	 */
 	public static function is_unsafe( $value, string $key, bool $style ): bool {
-		return null !== self::unsafe( $value, $key, $style, false );
+		return null !== self::unsafe( $value, $key, $style, false ) || ( $style && is_string( $value ) && self::stays_open( $value ) );
 	}
 
 	/**
@@ -816,27 +843,211 @@ final class ElementorSettings {
 		if ( ! is_string( $value ) ) {
 			return null;
 		}
-		$text   = (string) preg_replace( '/[\x00-\x1f\x7f]+/', '', html_entity_decode( html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 		$is_url = 1 === preg_match( '/(?:^|_)(?:url|href|src|link)$/i', $key );
-		$script = $is_url
-			? 1 === preg_match( '/^(?:javascript|vbscript|data):/i', (string) preg_replace( '/\s+/', '', $text ) )
-			: 1 === preg_match( '/^\s*(?:javascript|vbscript):\S/i', $text );
-		if ( $script || 1 === preg_match( '/<[^>]*\s(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)\s*=\s*["\']?\s*(?:javascript|vbscript|data:text)/i', $text ) ) {
-			return __( 'it holds a script address', 'site-switchboard' );
+		$code   = self::is_cut_by_shortcode( $value );
+		foreach ( self::printed_forms( $value ) as $form ) {
+			$text  = self::without_controls( $form );
+			$html  = self::without_controls( strtr( $form, "\t\n\f\r", '    ' ) );
+			$tags  = array( self::code_in_tags( $form ), self::code_in_tags( $html ) );
+			$found = array(
+				$is_url
+					? preg_match( '/^(?:javascript|vbscript|data):/i', str_replace( ' ', '', $text ) )
+					: preg_match( '/^\s*(?:javascript|vbscript):\S/i', $text ),
+				// For a tag that is cut off, whose attributes can't be read.
+				preg_match( '/<[^>]*\s(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)\s*=\s*["\']?\s*(?:javascript|vbscript|data:text)/i', $html ),
+			);
+			if ( in_array( 1, $found, true ) || in_array( 'address', $tags, true ) ) {
+				return __( 'it holds a script address', 'site-switchboard' );
+			}
+			// A pattern PHP gives up on gives false, and that counts as code.
+			$code = $code || array_filter( $tags ) || in_array( false, $found, true ) || 0 !== preg_match( self::SHORTCODE_IN_TAG, $form )
+				|| 0 !== preg_match( '#<\s*+/?+\s*+(?:script|style|iframe|noscript|object|embed|form|link|meta|base|svg|math)\b#i', $html );
 		}
 		if ( $trusted ) {
 			return null;
 		}
-		if ( 1 === preg_match( '#<\s*/?\s*(?:script|style|iframe|object|embed|form|link|meta|base|svg|math)\b#i', $text ) || 1 === preg_match( '#<[^>]*[\s/"\']on[a-z]+\s*=#i', $text ) ) {
+		if ( $code ) {
 			return __( 'scripts, embeds and event handlers need an administrator who may post unfiltered HTML', 'site-switchboard' );
 		}
 		// Elementor prints a style as it is stored, so what decoding uses up counts too.
-		foreach ( $style ? array( $text, $value ) : array() as $css ) {
-			if ( 1 === preg_match( '#[{}<>;\\\\]|/\*|@import|expression\s*\(#i', $css ) ) {
+		foreach ( $style ? array( self::without_controls( self::decoded( self::decoded( $value ) ) ), $value ) : array() as $css ) {
+			if ( 0 !== preg_match( '#[{}<>;\\\\]|/\*|@import|expression\s*\(#i', $css ) ) {
 				return self::needs_code_rights();
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Whether a style can take the rules after it with it: a quote or bracket
+	 * in it stays open, or a part of it opens a comment with the one printed
+	 * next to it. Elementor joins a size and its unit, the sides of a padding
+	 * and the like without a space, and an edit can change one part only.
+	 *
+	 * @param array<string,mixed> $control
+	 * @param mixed               $value
+	 */
+	private static function runs_on( array $control, $value ): bool {
+		if ( ! self::is_style( $control ) ) {
+			return false;
+		}
+		$parts = (array) $value;
+		$forms = self::PRINTED;
+		// An address is printed in url(), with or without quotes.
+		if ( 'url' === ( $control['type'] ?? '' ) || '' !== ElementorMedia::kind( $control ) ) {
+			$parts = array( $parts['url'] ?? null );
+			$forms = array( 'url("%s")', 'url(%s)' );
+		} elseif ( is_array( $value ) && preg_grep( '#^\*|/$#D', array_filter( $parts, 'is_string' ) ) ) {
+			return true;
+		}
+		foreach ( array_filter( $parts, 'is_string' ) as $part ) {
+			if ( self::stays_open( $part, $forms ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a quote or bracket in a style is still open where it ends.
+	 *
+	 * @param array<int,string> $forms How it can be printed.
+	 */
+	private static function stays_open( string $css, array $forms = self::PRINTED ): bool {
+		foreach ( $forms as $form ) {
+			if ( 1 !== preg_match( self::CLOSED, str_replace( '%s', $css, $form ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a setting can add others next to it. Elementor hands some to the
+	 * browser as JSON in an attribute, and esc_attr() keeps a quote or a
+	 * backslash that is encoded already, so the browser reads it as part of
+	 * the JSON.
+	 *
+	 * @param array<string,mixed> $control
+	 * @param mixed               $value
+	 */
+	private static function adds_settings( array $control, $value ): bool {
+		$json = empty( $control['frontend_available'] ) ? '' : (string) wp_json_encode( $value );
+		$seen = html_entity_decode( esc_attr( $json ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		return substr_count( $seen, '"' ) !== substr_count( $json, '"' ) || substr_count( $seen, '\\' ) !== substr_count( $json, '\\' );
+	}
+
+	/**
+	 * The text as it is stored and as it can end up on the page: Elementor
+	 * decodes entities, and a shortcode can print nothing or what it encloses.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function printed_forms( string $value ): array {
+		$forms = array( $value );
+		for ( $level = 0; $level < 3; $level++ ) {
+			foreach ( $forms as $form ) {
+				if ( $level < 2 ) {
+					$forms[] = self::decoded( $form );
+				}
+				if ( false !== strpos( $form, '[' ) ) {
+					$forms[] = preg_replace( self::SHORTCODE, '', $form ) ?? self::UNREADABLE;
+					$forms[] = preg_replace( self::SHORTCODE, '', self::without_enclosed( $form ) ) ?? self::UNREADABLE;
+				}
+			}
+			$forms = array_unique( $forms );
+		}
+		return $forms;
+	}
+
+	/**
+	 * The text without the shortcodes that enclose something and what is in them.
+	 */
+	private static function without_enclosed( string $text ): string {
+		$kept   = '';
+		$from   = 0;
+		$at     = 0;
+		$single = array();
+		while ( 1 === preg_match( self::OPENING, $text, $match, PREG_OFFSET_CAPTURE, $at ) ) {
+			$name  = $match[1][0];
+			$at    = $match[0][1] + strlen( $match[0][0] );
+			$close = isset( $single[ $name ] ) ? false : strpos( $text, "[/$name]", $at );
+			if ( false === $close ) {
+				$single[ $name ] = true;
+				continue;
+			}
+			$kept .= substr( $text, $from, $match[0][1] - $from );
+			$from  = $close + strlen( "[/$name]" );
+			$at    = $from;
+		}
+		return PREG_NO_ERROR === preg_last_error() ? $kept . substr( $text, $from ) : self::UNREADABLE;
+	}
+
+	/**
+	 * Whether WordPress sees a tag end before the browser does, at a ">" in
+	 * quotes, in a text with shortcodes. It then takes the rest of the tag for
+	 * text and prints what a shortcode in it returns as it is.
+	 */
+	private static function is_cut_by_shortcode( string $value ): bool {
+		if ( false === strpos( $value, '[' ) ) {
+			return false;
+		}
+		$pieces = wp_html_split( $value );
+		if ( PREG_NO_ERROR !== preg_last_error() ) {
+			return true;
+		}
+		foreach ( $pieces as $piece ) {
+			// As a "b", because some tags are also open until their closing tag.
+			$tag = preg_replace( '#^<(?![!?])(?:.*?<)??(/?)[a-z][^\s/>]*#is', '<$1b', $piece, 1, $count );
+			if ( null === $tag || ( $count && '' !== self::code_in_tags( $tag ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static function decoded( string $text ): string {
+		return html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+	}
+
+	private static function without_controls( string $text ): string {
+		return str_replace( array_map( 'chr', array_merge( range( 0, 31 ), array( 127 ) ) ), '', $text );
+	}
+
+	/**
+	 * What the tags in a text hold: "address" for a script address, "code"
+	 * for an event handler or a tag that is cut off, since what follows on the
+	 * page would end it. Comments and attributes are read as well, because a
+	 * script can put them on the page.
+	 */
+	private static function code_in_tags( string $html ): string {
+		if ( false === strpos( $html, '<' ) ) {
+			return '';
+		}
+		$found = '';
+		$tags  = new \WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_token() ) {
+			$inside = '#text' === $tags->get_token_type() ? array() : array( $tags->get_modifiable_text() );
+			foreach ( array_map( 'strval', (array) $tags->get_attribute_names_with_prefix( '' ) ) as $name ) {
+				$value    = (string) $tags->get_attribute( $name );
+				$inside[] = $value;
+				$is_link  = preg_match( '/^(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)$/D', $name );
+				$script   = 0 === $is_link ? 0 : preg_match( '/^\s*(?:javascript|vbscript|data:text)/i', self::without_controls( $value ) );
+				if ( 1 === $is_link && 1 === $script ) {
+					return 'address';
+				}
+				if ( false === $is_link || false === $script || 0 !== preg_match( '/^on[a-z]/', $name ) ) {
+					$found = 'code';
+				}
+			}
+			foreach ( array_map( array( __CLASS__, 'code_in_tags' ), $inside ) as $deeper ) {
+				if ( 'address' === $deeper ) {
+					return 'address';
+				}
+				$found = '' === $deeper ? $found : $deeper;
+			}
+		}
+		return $tags->paused_at_incomplete_token() ? 'code' : $found;
 	}
 
 	private static function needs_code_rights(): string {
@@ -888,7 +1099,7 @@ final class ElementorSettings {
 						$found[] = '_id:' . Write::exact( $part );
 						continue;
 					}
-					$found = array_merge( $found, self::code_parts( $name, (string) $field, $fields[ $field ] ?? array(), $part ) );
+					$found = array_merge( $found, self::code_parts( $name, (string) $field, $fields[ $field ] ?? array_intersect_key( $control, array( 'frontend_available' => true ) ), $part ) );
 				}
 			}
 			return $found;
@@ -902,7 +1113,7 @@ final class ElementorSettings {
 			}
 			return $found;
 		}
-		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $control, $value );
+		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $control, $value ) || self::runs_on( $control, $value ) || self::adds_settings( $control, $value );
 		return $is_code ? array( $key . ':' . Write::exact( $value ) ) : array();
 	}
 
@@ -970,9 +1181,13 @@ final class ElementorSettings {
 			$old = $was[ $key ] ?? null;
 			$new = $now[ $key ] ?? null;
 			if ( in_array( $key, array( self::GLOBALS, self::DYNAMIC ), true ) ) {
-				$old = (array) $old;
-				$new = (array) $new;
-				foreach ( self::changed_keys( $old, $new ) as $entry ) {
+				$old   = (array) $old;
+				$new   = (array) $new;
+				$sides = array();
+				foreach ( $stored as $side ) {
+					$sides[] = Support::arr( self::spell_out_dynamic( array( $key => $side[ $key ] ?? null ) )[ $key ] );
+				}
+				foreach ( self::changed_keys( $sides[0], $sides[1] ) as $entry ) {
 					$label = self::label( $controls, $entry );
 					/* translators: %s: setting name */
 					$label   = self::GLOBALS === $key ? sprintf( __( '%s (site style)', 'site-switchboard' ), $label ) : sprintf( __( '%s (dynamic)', 'site-switchboard' ), $label );
@@ -1030,7 +1245,8 @@ final class ElementorSettings {
 			if ( $ids[0] !== $ids[1] && ! self::is_plain_name( $ids[1] ) ) {
 				$lines[] = $item . '. ' . self::line( __( 'Its name in the stylesheet', 'site-switchboard' ), $old['_id'] ?? null, $new['_id'] ?? null, true, $whole );
 			}
-			foreach ( self::describe( $name, $fields, array_values( array_diff( self::changed_keys( $old, $new ), array( '_id' ) ) ), $old, $new, $whole, array( Support::arr( $stored[0][ $id ] ?? null ), Support::arr( $stored[1][ $id ] ?? null ) ) ) as $line ) {
+			$sides = array( Support::arr( $stored[0][ $id ] ?? null ), Support::arr( $stored[1][ $id ] ?? null ) );
+			foreach ( self::describe( $name, $fields, array_values( array_diff( self::changed_keys( $sides[0], $sides[1] ), array( '_id' ) ) ), $old, $new, $whole, $sides ) as $line ) {
 				$lines[] = $item . '. ' . $line;
 			}
 		}
