@@ -283,16 +283,16 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 	/**
 	 * Another plugin reports an error once the coupon is saved, and may have changed its status first.
 	 */
-	private function refuse_after_save( string $hook, string $status = '' ): void {
+	private function refuse_after_save( string $hook, string $status = '', ?\Throwable $error = null ): void {
 		add_action(
 			$hook,
-			static function ( $id ) use ( $status ) {
+			static function ( $id ) use ( $status, $error ) {
 				global $wpdb;
 				if ( '' !== $status ) {
 					$wpdb->update( $wpdb->posts, array( 'post_status' => $status ), array( 'ID' => $id ) );
 					clean_post_cache( $id );
 				}
-				throw new \WC_Data_Exception( 'not_this_one', 'Not this coupon.' );
+				throw $error ?? new \WC_Data_Exception( 'not_this_one', 'Not this coupon.' );
 			}
 		);
 	}
@@ -376,6 +376,77 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 			$this->assertSame( array( 'amount' => '90' ), $this->recorded( $result->get_error_data()['change_id'], 'after' ) );
 		}
 		$this->assertNotContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+	}
+
+	/**
+	 * @return array<string,array{0:string,1:string,2:string}> The status another plugin sets, the one the coupon ends with and its label.
+	 */
+	public function data_broken_plugins(): array {
+		return array(
+			'published first'   => array( 'publish', 'trash', 'Trash' ),
+			'status left alone' => array( '', 'draft', 'Draft' ),
+		);
+	}
+
+	private function assertPlainError( $result, string $label ): array {
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_coupon_status', $result->get_error_code() );
+		$this->assertStringNotContainsString( 'undefined_thing', $result->get_error_message(), 'written for developers' );
+		$this->assertStringContainsString( 'Its status is ' . $label . '.', $result->get_error_message() );
+		$data = $result->get_error_data();
+		$this->assertStringContainsString( 'undefined_thing', $data['exception_message'], 'the adapter writes it to the PHP log' );
+		return $data;
+	}
+
+	/**
+	 * @dataProvider data_broken_plugins
+	 */
+	public function test_a_new_coupon_is_checked_and_recorded_when_another_plugin_breaks( string $status, string $ends, string $label ): void {
+		$this->require_approval();
+		$this->refuse_after_save( 'woocommerce_new_coupon', $status, new \Error( 'Call to undefined function undefined_thing()' ) );
+		$data = $this->assertPlainError( $this->run_ability( 'create-woo-coupon', array( 'code' => 'broken', 'discount_type' => 'percent', 'amount' => '5' ) ), $label );
+		$this->assertCouponStatus( $ends, $data['coupon_id'], 'broken' );
+		$this->assertNull( $this->recorded( $data['change_id'], 'before' ) );
+		$this->assertSame( $ends, $this->recorded( $data['change_id'], 'after' )['status'] );
+		$this->assertSame( '' !== $status, in_array( 'unapproved_coupon_unpublished', $this->audit_events(), true ) );
+	}
+
+	/**
+	 * @dataProvider data_broken_plugins
+	 */
+	public function test_an_edit_is_checked_and_recorded_when_another_plugin_breaks( string $status ): void {
+		$id = $this->make( 'editbroken' )['id'];
+		$this->require_approval();
+		$this->refuse_after_save( 'woocommerce_update_coupon', $status, new \Error( 'Call to undefined function undefined_thing()' ) );
+		$data = $this->assertPlainError( $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90' ) ), 'Draft' );
+		$this->assertCouponStatus( 'draft', $id, 'editbroken' );
+		$this->assertSame( array( 'amount' => '90' ), $this->recorded( $data['change_id'], 'after' ) );
+		$this->assertSame( '' !== $status, in_array( 'unapproved_coupon_unpublished', $this->audit_events(), true ) );
+	}
+
+	public function test_a_new_coupon_another_plugin_broke_before_it_was_saved_leaves_no_record(): void {
+		$this->refuse_after_save( 'woocommerce_before_data_object_save', '', new \Error( 'Call to undefined function undefined_thing()' ) );
+		$result = $this->run_ability( 'create-woo-coupon', array( 'code' => 'neverbroke', 'discount_type' => 'percent', 'amount' => '5' ) );
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_create_failed', $result->get_error_code() );
+		$this->assertStringNotContainsString( 'undefined_thing', $result->get_error_message() );
+		$this->assertSame( 0, $this->count_rows( 'changes' ) );
+	}
+
+	public function test_a_failed_save_forgets_the_coupon_found_for_a_code(): void {
+		$id    = $this->make( 'cached', array( 'status' => 'publish' ) )['id'];
+		$found = 0;
+		add_action(
+			'woocommerce_update_coupon',
+			static function () use ( &$found ) {
+				$found = wc_get_coupon_id_by_code( 'cached' );
+			},
+			5
+		);
+		$this->refuse_after_save( 'woocommerce_update_coupon', 'draft' );
+		$this->assertWPError( $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90' ) ) );
+		$this->assertSame( $id, $found, 'WooCommerce cached the code while the coupon was live' );
+		$this->assertCouponStatus( 'draft', $id, 'cached' );
 	}
 
 	/**
