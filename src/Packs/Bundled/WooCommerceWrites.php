@@ -5,6 +5,7 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Packs\Bundled;
 
 use RebelCode\SiteSwitchboard\Abilities\PostMeta;
+use RebelCode\SiteSwitchboard\Abilities\PostPreview;
 use RebelCode\SiteSwitchboard\Abilities\Posts;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
@@ -2030,6 +2031,65 @@ final class WooCommerceWrites {
 	}
 
 	/**
+	 * What a change of one product's price, stock or status will leave, from
+	 * reads only.
+	 *
+	 * @param mixed $input
+	 * @return array<string,mixed>|null
+	 */
+	public static function preview_field( $input = null ): ?array {
+		$input   = Support::arr( $input );
+		$product = WooCommerce::product( (int) ( $input['product_id'] ?? 0 ) );
+		if ( null === $product ) {
+			return null;
+		}
+		if ( array_key_exists( 'status', $input ) ) {
+			$status = (string) $input['status'];
+			$apply  = static function ( \WC_Product $product ) use ( $status ): void {
+				$product->set_status( $status );
+			};
+			/* translators: %s: product name */
+			$title = __( 'Change the status of %s', 'site-switchboard' );
+		} elseif ( array_intersect( WooCommerce::STOCK_DATA, array_keys( $input ) ) ) {
+			$apply = WooCommerce::stock_setter( $product, $input );
+			/* translators: %s: product name */
+			$title = __( 'Change the stock of %s', 'site-switchboard' );
+		} else {
+			$apply = WooCommerce::price_setter( $product, $input );
+			/* translators: %s: product name */
+			$title = __( 'Change the price of %s', 'site-switchboard' );
+		}
+		$after = is_wp_error( $apply ) ? null : self::dry_run( $product, $apply );
+		if ( ! $after instanceof \WC_Product ) {
+			return null;
+		}
+		// Saving works the stock status out from a tracked quantity.
+		if ( true === $after->get_manage_stock( 'edit' ) ) {
+			$after->validate_props();
+		}
+		return array(
+			'kind'  => 'woo_product',
+			'title' => sprintf( $title, self::item_label( $product ) ),
+			'facts' => array_merge(
+				array(
+					array( __( 'Product', 'site-switchboard' ), self::item_label( $product ) ),
+					array( __( 'Visible to visitors now', 'site-switchboard' ), self::visible( $product ) ),
+				),
+				self::product_facts( $product, $after )
+			),
+		);
+	}
+
+	private static function visible( \WC_Product $product ): string {
+		$post = get_post( $product->get_id() );
+		if ( $product->is_type( 'variation' ) ) {
+			// A variation has no page of its own: it shows on its product's, unless switched off.
+			$post = 'publish' === $post->post_status ? get_post( $product->get_parent_id() ) : null;
+		}
+		return PostPreview::visible( $post );
+	}
+
+	/**
 	 * What a variation change will leave, from reads only.
 	 *
 	 * @param mixed $input
@@ -2269,6 +2329,12 @@ final class WooCommerceWrites {
 			$facts[] = array( __( 'Sale dates', 'site-switchboard' ), $dates );
 		}
 		$facts[] = array( __( 'Stock', 'site-switchboard' ), self::arrow( self::stock_text( $before ), self::stock_text( $after ) ) );
+		$backorders = wc_get_product_backorder_options();
+		if ( $before->get_backorders( 'edit' ) !== $after->get_backorders( 'edit' ) ) {
+			$was     = (string) $before->get_backorders( 'edit' );
+			$now     = (string) $after->get_backorders( 'edit' );
+			$facts[] = array( __( 'Backorders', 'site-switchboard' ), self::arrow( (string) ( $backorders[ $was ] ?? $was ), (string) ( $backorders[ $now ] ?? $now ) ) );
+		}
 		$facts[] = array( __( 'Status', 'site-switchboard' ), self::arrow( self::status_name( (string) $before->get_status( 'edit' ) ), self::status_name( (string) $after->get_status( 'edit' ) ) ) );
 		return $facts;
 	}
