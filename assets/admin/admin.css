@@ -40,8 +40,18 @@
 .site-switchboard-field-value :is(ins, del) { white-space: pre-wrap; }
 .site-switchboard-field-value ins { background: #e6ffed; text-decoration: none; padding: 0 2px; }
 .site-switchboard-field-value del { background: #ffebe9; padding: 0 2px; }
+.site-switchboard-diff { container-type: inline-size; }
 .site-switchboard-diff table.diff { table-layout: fixed; width: 100%; }
 .site-switchboard-diff table.diff td, .site-switchboard-diff table.diff th { word-break: break-word; white-space: pre-wrap; }
+/* The side by side table as one column: the - line, then the + line. */
+@container (width < 600px) {
+	.site-switchboard-diff table.diff.is-split-view,
+	.site-switchboard-diff table.diff.is-split-view tbody { display: block; }
+	.site-switchboard-diff table.diff.is-split-view thead { display: none; }
+	.site-switchboard-diff table.diff.is-split-view tbody tr { display: flex; flex-direction: column; }
+	.site-switchboard-diff table.diff.is-split-view tbody td { box-sizing: border-box; width: auto; }
+	.site-switchboard-diff table.diff.is-split-view :is(td.diff-context + td.diff-context, td:not([class])) { display: none; }
+}
 
 .site-switchboard-tabs { margin-bottom: 12px; }
 .site-switchboard-cards { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
