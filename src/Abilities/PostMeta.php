@@ -193,6 +193,9 @@ final class PostMeta {
 		if ( self::filter_allows( $key, $post ) ) {
 			return null;
 		}
+		if ( self::is_elementor( $key ) ) {
+			return __( 'is internal to Elementor', 'site-switchboard' );
+		}
 		$registered = array_merge(
 			get_registered_meta_keys( 'post' ),
 			get_registered_meta_keys( 'post', $post->post_type )
@@ -201,6 +204,14 @@ final class PostMeta {
 			return null;
 		}
 		return __( 'is internal to WordPress or another plugin', 'site-switchboard' );
+	}
+
+	/**
+	 * Elementor offers its raw design to REST. It can hold API keys, and code
+	 * that no approval would show as code.
+	 */
+	public static function is_elementor( string $key ): bool {
+		return 0 === stripos( $key, '_elementor' );
 	}
 
 	public static function katina_type( string $type ): bool {

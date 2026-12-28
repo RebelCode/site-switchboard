@@ -123,6 +123,7 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 * Approvals cover items in the order they were given.
 * Arguments that can't be stored exactly are refused.
 * The Approvals screen says when part of a request is hidden, and can show it.
+* Elementor's raw design data stays out of the general field and REST tools.
 * Secret-named custom fields are withheld from post lists, single posts, field reads, search and REST reads, at any depth.
 * REST reads show the same internal custom fields that field reads do.
 * Version numbers are tied to the site. Read an item again before saving a change you prepared before the update; a waiting approval may be asked for again.
