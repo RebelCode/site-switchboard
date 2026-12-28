@@ -131,7 +131,7 @@ class Test_Own_Abilities_Only extends TestCase {
 			$this->assertSame( '', $clients[ $id ]['basic'], $id );
 			$this->assertStringNotContainsString( 'Application Password', implode( ' ', array_merge( $clients[ $id ]['steps'], $clients[ $id ]['notes'] ) ), $id );
 		}
-		foreach ( array( 'claude-code', 'cursor', 'vscode' ) as $id ) {
+		foreach ( array( 'claude-code', 'cursor', 'vscode', 'codex', 'opencode', 'openclaw', 'antigravity' ) as $id ) {
 			$this->assertNotSame( '', $clients[ $id ]['basic'], $id );
 		}
 
@@ -139,6 +139,6 @@ class Test_Own_Abilities_Only extends TestCase {
 		\RebelCode\SiteSwitchboard\Admin\Connect\Page::render();
 		$html = (string) ob_get_clean();
 		$this->assertNotSame( '', $html );
-		$this->assertSame( 3, substr_count( $html, '<h4>Application Password</h4>' ), 'only the three local clients show it' );
+		$this->assertSame( 7, substr_count( $html, '<h4>Application Password</h4>' ), 'only the local clients show it' );
 	}
 }
