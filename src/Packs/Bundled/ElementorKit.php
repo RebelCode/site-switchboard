@@ -327,7 +327,14 @@ final class ElementorKit {
 						continue;
 					}
 					$was  = array_diff_key( $old[ $id ], array( '_id' => '' ) );
-					$diff = array_udiff_assoc( $item + array_fill_keys( array_keys( $was ), '' ), $was, array( Elementor::class, 'differ' ) );
+					$diff = array_filter(
+						array_udiff_assoc( $item + array_fill_keys( array_keys( $was ), '' ), $was, array( Elementor::class, 'differ' ) ),
+						static function ( $value, $key ) use ( $was ): bool {
+							// Saving fills in the fields a font never had.
+							return self::PREFIX . 'typography' !== $key && ( ! self::is_unset( $value ) || ! self::is_unset( $was[ $key ] ?? '' ) );
+						},
+						ARRAY_FILTER_USE_BOTH
+					);
 					if ( $diff ) {
 						$lines[] = self::changed_line( $kind, (string) ( $was['title'] ?? $id ), $was, $diff );
 					}
@@ -341,6 +348,7 @@ final class ElementorKit {
 	 * @param array<string,mixed> $fields
 	 */
 	private static function added_line( string $kind, array $fields ): string {
+		$fields = array_diff_key( $fields, array_filter( $fields, array( __CLASS__, 'is_unset' ) ) );
 		/* translators: 1: name of the colour or font, 2: its values */
 		return sprintf( 'colors' === $kind ? __( 'New colour "%1$s": %2$s', 'site-switchboard' ) : __( 'New font "%1$s": %2$s', 'site-switchboard' ), (string) ( $fields['title'] ?? '' ), self::summary( $fields ) );
 	}
@@ -426,6 +434,13 @@ final class ElementorKit {
 	}
 
 	/**
+	 * @param mixed $value
+	 */
+	private static function is_unset( $value ): bool {
+		return '' === ( is_array( $value ) ? (string) ( $value['size'] ?? '' ) : (string) $value );
+	}
+
+	/**
 	 * @param array<string,mixed> $fields
 	 */
 	private static function summary( array $fields ): string {
@@ -435,7 +450,7 @@ final class ElementorKit {
 				continue;
 			}
 			if ( is_array( $value ) ) {
-				$value = ( $value['size'] ?? '' ) . ( $value['unit'] ?? '' );
+				$value = self::is_unset( $value ) ? '' : $value['size'] . ( $value['unit'] ?? '' );
 			}
 			$name    = str_replace( '_', ' ', 0 === strpos( (string) $key, self::PREFIX ) ? substr( (string) $key, strlen( self::PREFIX ) ) : (string) $key );
 			$value   = '' === (string) $value ? __( 'not set', 'site-switchboard' ) : (string) $value;

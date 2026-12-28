@@ -1560,6 +1560,27 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		return $held;
 	}
 
+	public function test_activity_lists_only_what_a_site_style_change_did(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-kit-lines', 'app-password', $this->admin_id, 'cred' ) );
+		// A site that never saved its own colours and fonts: Elementor fills in every field the first time.
+		$settings = (array) get_post_meta( $this->kit, '_elementor_page_settings', true );
+		update_post_meta( $this->kit, '_elementor_page_settings', array_diff_key( $settings, array_flip( array( 'system_typography', 'custom_typography', 'system_colors', 'custom_colors' ) ) ) );
+		Plugin::$instance->documents->get( $this->kit, false );
+
+		$lines = function ( array $input ): array {
+			$done = $this->assertOk( $this->update_style( $input ) );
+			$row  = Journal::get_change( $done['change_id'] );
+			$said = Elementor::history( json_decode( $row['before'], true ), json_decode( $row['after'], true ) );
+			$this->assertSame( array( array(), array() ), array( $said['before'], $said['after'] ) );
+			return $said['lines'];
+		};
+		$this->assertSame( array( 'Colour "Primary": #6EC1E4 to #112233' ), $lines( array( 'colors' => array( array( 'id' => 'primary', 'color' => '#112233' ) ) ) ) );
+		$this->assertSame( array( 'Font "Text": font size not set to font size 18px' ), $lines( array( 'fonts' => array( array( 'id' => 'text', 'font_size' => array( 'size' => 18, 'unit' => 'px' ) ) ) ) ) );
+		$this->assertSame( array( 'New font "Quote": title Quote, font family Georgia' ), $lines( array( 'fonts' => array( array( 'title' => 'Quote', 'font_family' => 'Georgia' ) ) ) ) );
+		$this->assertArrayHasKey( 'typography_letter_spacing', get_post_meta( $this->kit, '_elementor_page_settings', true )['system_typography'][3], 'Elementor did fill in the font nobody touched' );
+	}
+
 	public function test_the_site_style_always_asks_and_undoes_exactly(): void {
 		$this->grant_network_power();
 		Context::set( new Context( 'elementor-kit', 'app-password', $this->admin_id, 'cred' ) );
