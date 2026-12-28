@@ -39,6 +39,36 @@ class Test_Synced_Patterns extends SiteBuildingTestCase {
 		$this->assertStringContainsString( 'Old offer', get_post( $id )->post_content );
 	}
 
+	/**
+	 * The preview stored on the approval, which is what the Approvals screen shows.
+	 */
+	private function card( $refused ): array {
+		$this->preview_of( $refused );
+		return $this->stored_preview( $refused );
+	}
+
+	public function test_the_card_shows_what_each_tool_changes(): void {
+		$id = $this->pattern();
+		$this->insert( $id, 2 );
+		$this->require_approval();
+		$before = "=== content\n--- before\n  <!-- wp:paragraph --><p>Old offer</p><!-- /wp:paragraph -->\n+++ after\n  ";
+
+		$card = $this->card( $this->run_ability( 'update-post', array( 'post_id' => $id, 'content' => "<!-- wp:paragraph -->\n<p>New offer</p>\n<!-- /wp:paragraph -->", 'title' => 'Deal' ) ) );
+		$this->assertStringContainsString( "=== title\n--- before\n  Offer\n+++ after\n  Deal\n", $card['code'] );
+		$this->assertStringContainsString( $before . "<!-- wp:paragraph -->\n  <p>New offer</p>\n  <!-- /wp:paragraph -->\n", $card['code'] );
+
+		$card = $this->card( $this->run_ability( 'replace-in-post', array( 'post_id' => $id, 'find' => 'Old', 'replace' => 'Big' ) ) );
+		$this->assertStringContainsString( $before . '<!-- wp:paragraph --><p>Big offer</p>', $card['code'] );
+
+		$card = $this->card( $this->run_ability( 'update-post-blocks', array( 'post_id' => $id, 'path' => array( 0 ), 'block' => array( 'blockName' => 'core/paragraph', 'innerHTML' => '<p>Block offer</p>' ) ) ) );
+		$this->assertStringContainsString( '<p>Block offer</p>', $card['code'] );
+
+		$card = $this->card( $this->run_ability( 'trash-post', array( 'post_id' => $id ) ) );
+		$this->assertSame( 'Move the synced pattern "Offer" to the Trash', $card['title'] );
+		$this->assertSame( '', $card['code'] );
+		$this->assertStringContainsString( '2 posts, pages or templates', $card['facts'][0]['value'] );
+	}
+
 	private function approved_again( string $name, array $input ) {
 		global $wpdb;
 		$wpdb->query( 'UPDATE ' . \RebelCode\SiteSwitchboard\Schema::table( 'approvals' ) . " SET status = 'approved' WHERE status = 'pending'" );

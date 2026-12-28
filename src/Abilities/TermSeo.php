@@ -291,7 +291,11 @@ final class TermSeo {
 			return null;
 		}
 		$entry  = (array) self::entry( $change['term']->taxonomy, $change['term']->term_id );
-		$labels = array_flip( self::KEYS );
+		$labels = array(
+			'wpseo_title'   => __( 'SEO title', 'site-switchboard' ),
+			'wpseo_desc'    => __( 'Meta description', 'site-switchboard' ),
+			'wpseo_focuskw' => __( 'Focus keyword', 'site-switchboard' ),
+		);
 		$facts  = array();
 		foreach ( $change['values'] as $key => $value ) {
 			/* translators: 1: old value, 2: new value */

@@ -10,7 +10,7 @@ final class GlobalStyles {
 
 	private const PARTS = array( 'settings', 'styles' );
 
-	private const PREVIEW_ROWS = 30;
+	private const ITEM_MAX = 80;
 
 	public static function supported(): bool {
 		return wp_is_block_theme() || wp_theme_has_theme_json();
@@ -157,38 +157,59 @@ final class GlobalStyles {
 	}
 
 	/**
-	 * Leaf values by dotted path. A list counts as one value.
+	 * Leaf values with the keys leading to each. A list counts as one value.
 	 *
-	 * @param array<mixed> $tree
-	 * @return array<string,mixed>
+	 * @param array<mixed>      $tree
+	 * @param array<int,string> $prefix
+	 * @return array<int,array{0:array<int,string>,1:mixed}>
 	 */
-	private static function leaves( array $tree, string $prefix = '' ): array {
+	private static function walk( array $tree, array $prefix = array() ): array {
 		$out = array();
 		foreach ( $tree as $key => $value ) {
-			$path = '' === $prefix ? (string) $key : $prefix . '.' . $key;
+			$path = array_merge( $prefix, array( (string) $key ) );
 			if ( self::is_map( $value ) ) {
-				$out += self::leaves( $value, $path );
+				$out = array_merge( $out, self::walk( $value, $path ) );
 			} else {
-				$out[ $path ] = $value;
+				$out[] = array( $path, $value );
 			}
 		}
 		return $out;
 	}
 
 	/**
-	 * Every additional CSS value in a tree, wherever it sits.
-	 *
-	 * @param array<mixed> $styles
-	 * @return array<string,mixed>
+	 * @param array<mixed> $tree
+	 * @return array<string,mixed> Leaf values by dotted path, for showing.
 	 */
-	private static function css_values( array $styles ): array {
-		return array_filter(
-			self::leaves( $styles ),
-			static function ( $path ) {
-				return 'css' === $path || '.css' === substr( $path, -4 );
-			},
-			ARRAY_FILTER_USE_KEY
-		);
+	private static function leaves( array $tree ): array {
+		$out = array();
+		foreach ( self::walk( $tree ) as list( $path, $value ) ) {
+			$out[ implode( '.', $path ) ] = $value;
+		}
+		return $out;
+	}
+
+	/**
+	 * The one place that says what counts as additional CSS: a key named css
+	 * under styles. A key called css anywhere else is an ordinary value.
+	 *
+	 * @param array<int,string> $path
+	 */
+	private static function is_css( array $path ): bool {
+		return 'styles' === $path[0] && 'css' === end( $path );
+	}
+
+	/**
+	 * @param array<mixed> $data Saved styles or a change to them.
+	 * @return array<string,mixed> Every additional CSS value in it.
+	 */
+	private static function css_values( array $data ): array {
+		$out = array();
+		foreach ( self::walk( array_intersect_key( $data, array( 'styles' => 1 ) ) ) as list( $path, $value ) ) {
+			if ( self::is_css( $path ) ) {
+				$out[ (string) wp_json_encode( $path ) ] = $value;
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -207,33 +228,36 @@ final class GlobalStyles {
 	}
 
 	/**
-	 * What WordPress would strip for a user without raw HTML access.
+	 * What a user without raw HTML access may not save: a value WordPress
+	 * would strip, or markup in a value or a key. Custom settings are printed
+	 * into the style block as they are, keys included.
 	 *
 	 * @param array<string,mixed> $patch settings and styles.
-	 * @return array<int,string> Dotted paths that would not survive.
+	 * @return array<int,string> Dotted paths that are refused.
 	 */
 	private static function unsafe_paths( array $patch ): array {
-		$added = array();
-		foreach ( self::PARTS as $part ) {
-			foreach ( self::leaves( $patch[ $part ] ?? array(), $part ) as $path => $value ) {
-				if ( null !== $value ) {
-					$added[ $path ] = $value;
+		$added = array_values(
+			array_filter(
+				self::walk( $patch ),
+				static function ( array $leaf ): bool {
+					return null !== $leaf[1];
 				}
-			}
+			)
+		);
+		$tree  = array( 'version' => \WP_Theme_JSON::LATEST_SCHEMA );
+		foreach ( $added as list( $path, $value ) ) {
+			_wp_array_set( $tree, $path, $value );
 		}
-		if ( ! $added ) {
-			return array();
-		}
-		$tree = array( 'version' => \WP_Theme_JSON::LATEST_SCHEMA );
-		foreach ( $added as $path => $value ) {
-			_wp_array_set( $tree, explode( '.', $path ), $value );
-		}
-		$safe   = self::leaves( \WP_Theme_JSON::remove_insecure_properties( $tree, 'custom' ) );
+		$safe   = \WP_Theme_JSON::remove_insecure_properties( $tree, 'custom' );
 		$unsafe = array();
-		foreach ( $added as $path => $value ) {
+		foreach ( $added as list( $path, $value ) ) {
 			// Additional CSS has its own capability check.
-			if ( 'css' !== substr( $path, -3 ) && ( ! array_key_exists( $path, $safe ) || Write::exact( $safe[ $path ] ) !== Write::exact( $value ) || self::contains( $value, '<' ) ) ) {
-				$unsafe[] = $path;
+			if ( self::is_css( $path ) && is_string( $value ) ) {
+				continue;
+			}
+			$kept = _wp_array_get( $safe, $path, null );
+			if ( null === $kept || Write::exact( $kept ) !== Write::exact( $value ) || self::contains( $path, '<' ) || self::contains( $value, '<' ) ) {
+				$unsafe[] = implode( '.', $path );
 			}
 		}
 		return $unsafe;
@@ -262,8 +286,8 @@ final class GlobalStyles {
 		$old = self::data();
 		$new = self::merge( $old, $patch );
 
-		$old_css = self::css_values( (array) ( $old['styles'] ?? array() ) );
-		$new_css = self::css_values( (array) ( $new['styles'] ?? array() ) );
+		$old_css = self::css_values( $old );
+		$new_css = self::css_values( $new );
 		if ( Write::exact( $old_css ) !== Write::exact( $new_css ) ) {
 			if ( ! current_user_can( 'edit_css' ) ) {
 				return Support::error( 'css_forbidden', __( 'This connection\'s role cannot edit CSS, so nothing was changed.', 'site-switchboard' ), 403 );
@@ -385,12 +409,29 @@ final class GlobalStyles {
 	/**
 	 * @param mixed $value
 	 */
+	private static function whole( $value ): ?string {
+		if ( null === $value ) {
+			return null;
+		}
+		return is_string( $value ) ? $value : (string) wp_json_encode( $value, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+	}
+
+	/**
+	 * One value on one line of the list. A long one is cut and says so; the
+	 * preview's code holds it whole.
+	 *
+	 * @param mixed $value
+	 */
 	private static function shown( $value ): string {
 		if ( null === $value ) {
 			return __( 'not set', 'site-switchboard' );
 		}
 		$text = is_string( $value ) ? $value : (string) wp_json_encode( $value, JSON_UNESCAPED_SLASHES );
-		return mb_strlen( $text ) > 80 ? mb_substr( $text, 0, 80 ) . '…' : $text;
+		if ( mb_strlen( $text ) <= self::ITEM_MAX ) {
+			return $text;
+		}
+		/* translators: 1: the start of a value, 2: its length */
+		return sprintf( __( '%1$s… (cut here, %2$d characters in all)', 'site-switchboard' ), mb_substr( $text, 0, self::ITEM_MAX ), mb_strlen( $text ) );
 	}
 
 	/**
@@ -402,31 +443,29 @@ final class GlobalStyles {
 		if ( is_wp_error( $change ) ) {
 			return null;
 		}
-		$old   = self::leaves( array_intersect_key( $change['old'], array_flip( self::PARTS ) ) );
-		$new   = self::leaves( array_intersect_key( $change['new'], array_flip( self::PARTS ) ) );
-		$items = array();
+		$old      = self::leaves( array_intersect_key( $change['old'], array_flip( self::PARTS ) ) );
+		$new      = self::leaves( array_intersect_key( $change['new'], array_flip( self::PARTS ) ) );
+		$items    = array();
+		$sections = array();
 		foreach ( array_unique( array_merge( array_keys( $old ), array_keys( $new ) ) ) as $path ) {
 			$was = $old[ $path ] ?? null;
 			$now = $new[ $path ] ?? null;
 			if ( Write::exact( $was ) !== Write::exact( $now ) ) {
 				/* translators: 1: setting path, 2: old value, 3: new value */
-				$items[] = (string) Redact::personal( sprintf( __( '%1$s: %2$s becomes %3$s', 'site-switchboard' ), $path, self::shown( $was ), self::shown( $now ) ), array(), true );
+				$items[]    = (string) Redact::personal( sprintf( __( '%1$s: %2$s becomes %3$s', 'site-switchboard' ), $path, self::shown( $was ), self::shown( $now ) ), array(), true );
+				$sections[] = ChangeText::section( (string) $path, self::whole( $was ), self::whole( $now ) );
 			}
-		}
-		$total = count( $items );
-		$facts = array(
-			array( __( 'Where visitors see it', 'site-switchboard' ), __( 'Every page of the site, as soon as the change is made.', 'site-switchboard' ) ),
-			array( __( 'Theme', 'site-switchboard' ), (string) wp_get_theme()->get( 'Name' ) ),
-		);
-		if ( $total > self::PREVIEW_ROWS ) {
-			/* translators: %d: number of values */
-			$facts[] = array( __( 'Not all shown', 'site-switchboard' ), sprintf( __( '%d values change; the first are listed.', 'site-switchboard' ), $total ) );
 		}
 		return array(
 			'kind'  => 'global_styles',
 			'title' => __( 'Change the site\'s styles', 'site-switchboard' ),
-			'facts' => $facts,
-			'lists' => array( array( __( 'Changes', 'site-switchboard' ), array_slice( $items, 0, self::PREVIEW_ROWS ) ) ),
+			'facts' => array(
+				array( __( 'Where visitors see it', 'site-switchboard' ), __( 'Every page of the site, as soon as the change is made.', 'site-switchboard' ) ),
+				array( __( 'Theme', 'site-switchboard' ), (string) wp_get_theme()->get( 'Name' ) ),
+				array( __( 'Values changed', 'site-switchboard' ), (string) count( $items ) ),
+			),
+			'lists' => array( array( __( 'Changes', 'site-switchboard' ), $items ) ),
+			'code'  => ChangeText::join( $sections ),
 		);
 	}
 }

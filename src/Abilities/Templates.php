@@ -13,8 +13,6 @@ final class Templates {
 		'template_part' => 'wp_template_part',
 	);
 
-	private const PREVIEW_MAX = 4000;
-
 	public static function supported(): bool {
 		return current_theme_supports( 'block-templates' ) || current_theme_supports( 'block-template-parts' ) || wp_is_block_theme();
 	}
@@ -197,17 +195,6 @@ final class Templates {
 	}
 
 	/**
-	 * What WordPress would store for this user. Without raw HTML access, scripts
-	 * and other unsafe markup are taken out before anything is written.
-	 */
-	private static function allowed_markup( string $content ): string {
-		if ( ! current_user_can( 'edit_css' ) && function_exists( 'wp_strip_custom_css_from_blocks' ) ) {
-			$content = wp_unslash( wp_strip_custom_css_from_blocks( wp_slash( $content ) ) );
-		}
-		return current_user_can( 'unfiltered_html' ) ? $content : wp_kses_post( $content );
-	}
-
-	/**
 	 * @param array<string,mixed> $input
 	 * @return array{template:\WP_Block_Template,kind:string,content:string,title:string,description:string,removed:bool}|\WP_Error
 	 */
@@ -220,8 +207,11 @@ final class Templates {
 		if ( null === $template ) {
 			return Support::not_found( 'template' );
 		}
-		$wanted      = array_key_exists( 'content', $input ) ? (string) $input['content'] : (string) $template->content;
-		$content     = self::allowed_markup( $wanted );
+		$wanted  = array_key_exists( 'content', $input ) ? (string) $input['content'] : (string) $template->content;
+		$content = TemplateMarkup::allowed( (string) $template->content, $wanted );
+		if ( is_wp_error( $content ) ) {
+			return $content;
+		}
 		$title       = array_key_exists( 'title', $input ) ? sanitize_text_field( (string) $input['title'] ) : (string) $template->title;
 		$description = array_key_exists( 'description', $input ) ? sanitize_textarea_field( (string) $input['description'] ) : (string) $template->description;
 		if ( $content === (string) $template->content && $title === (string) $template->title && $description === (string) $template->description ) {
@@ -265,7 +255,10 @@ final class Templates {
 			return Support::error( 'bad_value', __( 'That is not a template part area of this site.', 'site-switchboard' ) );
 		}
 		$wanted  = (string) ( $input['content'] ?? '' );
-		$content = self::allowed_markup( $wanted );
+		$content = TemplateMarkup::allowed( '', $wanted );
+		if ( is_wp_error( $content ) ) {
+			return $content;
+		}
 		if ( Redact::adds_masked( $content, '' ) ) {
 			return Redact::masked_write_error();
 		}
@@ -398,11 +391,18 @@ final class Templates {
 					'post_content' => $change['content'],
 					'post_excerpt' => $change['description'],
 				);
-				if ( $template->wp_id ) {
-					$saved = wp_update_post( wp_slash( array_merge( $postarr, array( 'ID' => $template->wp_id ) ) ), true );
-				} else {
-					$saved = self::insert( $postarr, $template->theme, 'wp_template_part' === $type ? (string) $template->area : '', (string) $template->source );
-				}
+				// The markup was checked above; core's filters would rewrite what the change never touched.
+				$saved = RawSave::run(
+					static function () use ( $postarr, $change, $template, $type ) {
+						if ( ! $template->wp_id ) {
+							return self::insert( $postarr, $template->theme, 'wp_template_part' === $type ? (string) $template->area : '', (string) $template->source );
+						}
+						if ( $change['content'] === (string) $template->content ) {
+							unset( $postarr['post_content'] );
+						}
+						return wp_update_post( wp_slash( array_merge( $postarr, array( 'ID' => $template->wp_id ) ) ), true );
+					}
+				);
 				return is_wp_error( $saved ) ? $saved : array(
 					'id'             => $template->id,
 					'copy_created'   => ! $template->wp_id,
@@ -452,18 +452,22 @@ final class Templates {
 				return self::snapshot( $id, $type );
 			},
 			'mutate'   => static function () use ( $change, $type ) {
-				$saved = self::insert(
-					array(
-						'post_type'    => $type,
-						'post_status'  => 'publish',
-						'post_name'    => $change['slug'],
-						'post_title'   => $change['title'],
-						'post_content' => $change['content'],
-						'post_excerpt' => $change['description'],
-					),
-					get_stylesheet(),
-					'wp_template_part' === $type ? $change['area'] : '',
-					''
+				$saved = RawSave::run(
+					static function () use ( $change, $type ) {
+						return self::insert(
+							array(
+								'post_type'    => $type,
+								'post_status'  => 'publish',
+								'post_name'    => $change['slug'],
+								'post_title'   => $change['title'],
+								'post_content' => $change['content'],
+								'post_excerpt' => $change['description'],
+							),
+							get_stylesheet(),
+							'wp_template_part' === $type ? $change['area'] : '',
+							''
+						);
+					}
 				);
 				return is_wp_error( $saved ) ? $saved : array(
 					'id'             => $change['id'],
@@ -499,9 +503,10 @@ final class Templates {
 	/**
 	 * @param array<string,mixed> $change
 	 * @param array<int,array{0:string,1:string}> $facts
+	 * @param array<int,string> $sections
 	 * @return array<string,mixed>
 	 */
-	private static function preview( string $title, array $change, string $slug, array $facts ): array {
+	private static function preview( string $title, array $change, string $slug, array $facts, array $sections ): array {
 		$facts = array_merge(
 			array(
 				array( __( 'Where visitors see it', 'site-switchboard' ), self::where( $slug, $change['kind'] ) ),
@@ -510,13 +515,14 @@ final class Templates {
 			$facts
 		);
 		if ( $change['removed'] ) {
-			$facts[] = array( __( 'Removed markup', 'site-switchboard' ), __( 'This connection cannot save raw HTML, so scripts and other unsafe markup are taken out.', 'site-switchboard' ) );
+			$facts[] = array( __( 'Removed markup', 'site-switchboard' ), __( 'This connection cannot save raw HTML, so scripts and other unsafe markup are taken out of what it adds.', 'site-switchboard' ) );
 		}
 		return array(
 			'kind'  => 'template',
 			'title' => $title,
 			'facts' => $facts,
-			'code'  => (string) Redact::personal( mb_substr( $change['content'], 0, self::PREVIEW_MAX ), array(), true ),
+			// Only the approval screen shows this, to the owner; the agent gets the title and facts.
+			'code'  => ChangeText::join( $sections ),
 		);
 	}
 
@@ -546,12 +552,19 @@ final class Templates {
 		if ( $change['title'] !== (string) $template->title ) {
 			$facts[] = array( __( 'New name', 'site-switchboard' ), $change['title'] );
 		}
+		$sections = array();
+		foreach ( array( 'title', 'description', 'content' ) as $field ) {
+			if ( $change[ $field ] !== (string) $template->$field ) {
+				$sections[] = ChangeText::section( $field, (string) $template->$field, $change[ $field ] );
+			}
+		}
 		return self::preview(
 			/* translators: %s: template name */
 			sprintf( 'template' === $change['kind'] ? __( 'Change the "%s" template', 'site-switchboard' ) : __( 'Change the "%s" template part', 'site-switchboard' ), $template->title ),
 			$change,
 			$template->slug,
-			$facts
+			$facts,
+			$sections
 		);
 	}
 
@@ -569,7 +582,11 @@ final class Templates {
 			sprintf( 'template' === $change['kind'] ? __( 'Add a "%s" template', 'site-switchboard' ) : __( 'Add a "%s" template part', 'site-switchboard' ), $change['title'] ),
 			$change,
 			$change['slug'],
-			array( array( __( 'Slug', 'site-switchboard' ), $change['slug'] ) )
+			array( array( __( 'Slug', 'site-switchboard' ), $change['slug'] ) ),
+			array(
+				ChangeText::section( 'title', null, $change['title'] ),
+				ChangeText::section( 'content', null, $change['content'] ),
+			)
 		);
 	}
 }

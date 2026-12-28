@@ -46,26 +46,86 @@ final class Patterns {
 	 * @return array<string,mixed>|null
 	 */
 	public static function preview( string $ability, array $input ): ?array {
-		if ( ! in_array( substr( $ability, strlen( Registry::PREFIX ) ), self::ABILITIES, true ) ) {
+		$tool = substr( $ability, strlen( Registry::PREFIX ) );
+		if ( ! in_array( $tool, self::ABILITIES, true ) ) {
 			return null;
 		}
 		$post = Posts::allowed_post( (int) ( $input['post_id'] ?? 0 ) );
 		if ( null === $post || ! self::is_synced( $post ) ) {
 			return null;
 		}
-		$uses = self::uses( $post->ID );
-		return array(
-			'kind'  => 'pattern',
-			/* translators: %s: pattern name */
-			'title' => sprintf( __( 'Change the synced pattern "%s"', 'site-switchboard' ), $post->post_title ),
-			'facts' => array(
-				array(
-					__( 'Used by', 'site-switchboard' ),
-					/* translators: %d: number of posts */
-					sprintf( _n( '%d post, page or template', '%d posts, pages or templates', $uses, 'site-switchboard' ), $uses ),
-				),
-				array( __( 'Where visitors see it', 'site-switchboard' ), __( 'Everywhere the pattern is inserted, as soon as the change is made.', 'site-switchboard' ) ),
+		$uses  = self::uses( $post->ID );
+		$trash = 'trash-post' === $tool;
+		$facts = array(
+			array(
+				__( 'Used by', 'site-switchboard' ),
+				/* translators: %d: number of posts */
+				sprintf( _n( '%d post, page or template', '%d posts, pages or templates', $uses, 'site-switchboard' ), $uses ),
 			),
 		);
+		if ( 'publish' !== $post->post_status ) {
+			$where = __( 'The pattern is not published, so visitors do not see it now.', 'site-switchboard' );
+		} elseif ( $trash ) {
+			$where = __( 'Every place that inserts the pattern shows nothing in its place, as soon as it is trashed. Restoring the pattern brings it back.', 'site-switchboard' );
+		} else {
+			$where = __( 'Everywhere the pattern is inserted, as soon as the change is made.', 'site-switchboard' );
+		}
+		$facts[] = array( __( 'Where visitors see it', 'site-switchboard' ), $where );
+
+		$sections = array();
+		foreach ( self::proposed( $tool, $post, $input ) as $field => $value ) {
+			$name = (string) array_search( $field, UpdatePost::FIELD_MAP, true );
+			if ( (string) $post->$field !== $value ) {
+				$sections[] = ChangeText::section( $name, (string) $post->$field, $value );
+			}
+		}
+		$other = array_diff_key( $input, UpdatePost::FIELD_MAP, array_flip( array( 'post_id', 'expected', 'confirm_replace' ) ) );
+		if ( 'update-post' === $tool && $other ) {
+			$facts[] = array( __( 'Also sets', 'site-switchboard' ), (string) wp_json_encode( $other, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) );
+		}
+		/* translators: %s: pattern name */
+		$title = $trash ? __( 'Move the synced pattern "%s" to the Trash', 'site-switchboard' ) : __( 'Change the synced pattern "%s"', 'site-switchboard' );
+		return array(
+			'kind'  => 'pattern',
+			'title' => sprintf( $title, $post->post_title ),
+			'facts' => $facts,
+			'code'  => ChangeText::join( $sections ),
+		);
+	}
+
+	/**
+	 * What the call would store, column by column.
+	 *
+	 * @param array<string,mixed> $input
+	 * @return array<string,string>
+	 */
+	private static function proposed( string $tool, \WP_Post $post, array $input ): array {
+		$out = array();
+		switch ( $tool ) {
+			case 'update-post':
+				foreach ( UpdatePost::FIELD_MAP as $key => $field ) {
+					if ( array_key_exists( $key, $input ) ) {
+						$out[ $field ] = (string) $input[ $key ];
+					}
+				}
+				break;
+			case 'replace-in-post':
+				return ReplaceInPost::proposed( $post, $input );
+			case 'update-post-blocks':
+				$blocks = Blocks::proposed( $post, $input );
+				if ( ! is_wp_error( $blocks ) ) {
+					$out['post_content'] = serialize_blocks( $blocks );
+				}
+				break;
+			case 'restore-revision':
+				$revision = get_post( (int) ( $input['revision_id'] ?? 0 ) );
+				if ( $revision instanceof \WP_Post && 'revision' === $revision->post_type && $revision->post_parent === $post->ID ) {
+					foreach ( array( 'post_title', 'post_content', 'post_excerpt' ) as $field ) {
+						$out[ $field ] = (string) $revision->$field;
+					}
+				}
+				break;
+		}
+		return $out;
 	}
 }

@@ -50,6 +50,12 @@ abstract class SiteBuildingTestCase extends AbilitiesTestCase {
 		return $error->get_error_message();
 	}
 
+	protected function stored_preview( \WP_Error $refused ): array {
+		global $wpdb;
+		$stored = $wpdb->get_var( $wpdb->prepare( 'SELECT preview FROM %i WHERE id = %d', \RebelCode\SiteSwitchboard\Schema::table( 'approvals' ), (int) $refused->get_error_data()['approval_id'] ) );
+		return (array) \RebelCode\SiteSwitchboard\Safety\Preview::decode( (string) $stored );
+	}
+
 	protected function assertCode( string $code, $result ): void {
 		$this->assertWPError( $result, $code );
 		$this->assertSame( $code, $result->get_error_code(), $result->get_error_message() );

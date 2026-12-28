@@ -12,7 +12,7 @@ final class UpdatePost {
 
 	public const NAME = 'site-switchboard/update-post';
 
-	private const FIELD_MAP = array(
+	public const FIELD_MAP = array(
 		'title'   => 'post_title',
 		'content' => 'post_content',
 		'excerpt' => 'post_excerpt',

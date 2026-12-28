@@ -414,6 +414,64 @@ final class ReplaceInPost {
 	}
 
 	/**
+	 * The new value of each column the call would change, for showing it before it is approved.
+	 *
+	 * @param array<string,mixed> $input
+	 * @return array<string,string>
+	 */
+	public static function proposed( \WP_Post $post, array $input ): array {
+		$pattern = self::pattern( (string) ( $input['find'] ?? '' ), ! empty( $input['regex'] ), ! array_key_exists( 'case_sensitive', $input ) || ! empty( $input['case_sensitive'] ) );
+		$changes = is_wp_error( $pattern ) ? $pattern : self::changes( $post, $input, $pattern );
+		return is_wp_error( $changes ) ? array() : $changes[1];
+	}
+
+	/**
+	 * @param array<string,mixed> $input
+	 * @return array{0:int,1:array<string,string>,2:array<string,mixed>}|\WP_Error Matches, new column values and the report.
+	 */
+	private static function changes( \WP_Post $post, array $input, string $pattern ) {
+		$regex     = ! empty( $input['regex'] );
+		$replace   = (string) ( $input['replace'] ?? '' );
+		$masking   = ! Redact::shares_contact_details();
+		$text_only = ! $regex && false === strpos( (string) ( $input['find'] ?? '' ), '<' );
+		$chosen = ! empty( $input['fields'] ) && is_array( $input['fields'] ) ? array_values( array_intersect( array_keys( self::FIELDS ), $input['fields'] ) ) : array( 'content' );
+
+		$total   = 0;
+		$updates = array();
+		$report  = array();
+		foreach ( $chosen as $name ) {
+			$column = self::FIELDS[ $name ];
+			$old    = (string) $post->$column;
+			$result = self::apply( $pattern, $regex, $replace, $old, $text_only, $masking );
+			if ( is_wp_error( $result ) ) {
+				return $result;
+			}
+			list( $new, $count, $snippets ) = $result;
+			if ( 0 === $count ) {
+				continue;
+			}
+			if ( $masking ) {
+				$before = self::addresses( $old );
+				// A change that reshapes an address, such as text added right after it, reads as no match so it can't be used to probe one.
+				if ( null === $before || self::addresses( $new ) !== $before ) {
+					continue;
+				}
+			}
+			if ( 'content' === $name && ! BlockMarkup::keeps_structure( $post->post_content, $new, $text_only ) ) {
+				return Support::error( 'breaks_blocks', __( 'That replacement would break the block markup or change the post\'s block structure, so nothing was changed. Use update-post-blocks to change blocks.', 'site-switchboard' ) );
+			}
+			$total          += $count;
+			$updates[ $column ] = $new;
+			$report[ $name ]  = array(
+				'count' => $count,
+				'hits'  => Redact::personal( $snippets, array(), true ),
+			);
+		}
+
+		return array( $total, $updates, $report );
+	}
+
+	/**
 	 * @param mixed $input
 	 * @return array<string,mixed>|\WP_Error
 	 */
@@ -451,39 +509,11 @@ final class ReplaceInPost {
 		if ( $text_only && ( false !== strpos( $replace, '<!--' ) || false !== strpos( $replace, '-->' ) ) ) {
 			return Support::error( 'breaks_blocks', __( 'A text replacement cannot add comment markers such as <!-- or -->. To change block markup, include it in find or use update-post-blocks.', 'site-switchboard' ) );
 		}
-		$chosen = ! empty( $input['fields'] ) && is_array( $input['fields'] ) ? array_values( array_intersect( array_keys( self::FIELDS ), $input['fields'] ) ) : array( 'content' );
-
-		$total   = 0;
-		$updates = array();
-		$report  = array();
-		foreach ( $chosen as $name ) {
-			$column = self::FIELDS[ $name ];
-			$old    = (string) $post->$column;
-			$result = self::apply( $pattern, $regex, $replace, $old, $text_only, $masking );
-			if ( is_wp_error( $result ) ) {
-				return $result;
-			}
-			list( $new, $count, $snippets ) = $result;
-			if ( 0 === $count ) {
-				continue;
-			}
-			if ( $masking ) {
-				$before = self::addresses( $old );
-				// A change that reshapes an address, such as text added right after it, reads as no match so it can't be used to probe one.
-				if ( null === $before || self::addresses( $new ) !== $before ) {
-					continue;
-				}
-			}
-			if ( 'content' === $name && ! BlockMarkup::keeps_structure( $post->post_content, $new, $text_only ) ) {
-				return Support::error( 'breaks_blocks', __( 'That replacement would break the block markup or change the post\'s block structure, so nothing was changed. Use update-post-blocks to change blocks.', 'site-switchboard' ) );
-			}
-			$total          += $count;
-			$updates[ $column ] = $new;
-			$report[ $name ]  = array(
-				'count' => $count,
-				'hits'  => Redact::personal( $snippets, array(), true ),
-			);
+		$changes = self::changes( $post, $input, $pattern );
+		if ( is_wp_error( $changes ) ) {
+			return $changes;
 		}
+		list( $total, $updates, $report ) = $changes;
 
 		if ( isset( $input['expected_count'] ) && (int) $input['expected_count'] !== $total ) {
 			return new \WP_Error(

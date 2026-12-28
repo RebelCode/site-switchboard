@@ -92,6 +92,48 @@ class Test_Global_Styles extends SiteBuildingTestCase {
 		$this->assertSame( '#123456', $this->stored()['styles']['color']['text'] );
 	}
 
+	public function test_the_card_holds_every_change_in_full(): void {
+		$css    = implode( "\n", array_map( static fn( $i ) => ".promo-$i { margin: {$i}px; color: #111111 }", range( 1, 60 ) ) );
+		$custom = array();
+		for ( $i = 0; $i < 40; $i++ ) {
+			$custom[ "value$i" ] = str_repeat( "part $i, ", 20 );
+		}
+		$refused = $this->run_ability( 'update-global-styles', array( 'css' => $css, 'settings' => array( 'custom' => $custom ) ) );
+		$this->assertStringContainsString( 'characters in all', $this->preview_of( $refused ) );
+		$card = $this->stored_preview( $refused );
+		$this->assertCount( 41, $card['lists'][0]['items'] );
+		$this->assertStringContainsString( sprintf( '(cut here, %d characters in all)', mb_strlen( $css ) ), implode( "\n", $card['lists'][0]['items'] ) );
+		$this->assertStringContainsString( "=== styles.css\n--- before (none)\n+++ after\n  " . str_replace( "\n", "\n  ", $css ) . "\n", $card['code'] );
+		foreach ( $custom as $key => $value ) {
+			$this->assertStringContainsString( "=== settings.custom.$key\n--- before (none)\n+++ after\n  $value\n", $card['code'] );
+		}
+
+		$this->assertOk( $this->approved( 'update-global-styles', array( 'css' => 'a { color: red }' ) ) );
+		$card = $this->stored_preview( $this->run_ability( 'update-global-styles', array( 'css' => "+++ after\n=== fake" ) ) );
+		$this->assertSame( "=== styles.css\n--- before\n  a { color: red }\n+++ after\n  +++ after\n  === fake\n", $card['code'] );
+	}
+
+	public function hostile_custom_settings(): array {
+		$script = '</style><script>alert(1)</script>';
+		return array(
+			'a custom value called css'     => array( array( 'css' => $script ) ),
+			'a custom key ending in css'    => array( array( 'xcss' => $script ) ),
+			'a hostile key'                 => array( array( $script . 'css' => 'y' ) ),
+			'a hostile key, nested'         => array( array( 'a' => array( $script => array( 'css' => 'y' ) ) ) ),
+			'a custom value in a list'      => array( array( 'xcss' => array( $script ) ) ),
+		);
+	}
+
+	/**
+	 * @dataProvider hostile_custom_settings
+	 */
+	public function test_custom_settings_cannot_carry_markup_without_raw_html( array $custom ): void {
+		$this->limit_to_role();
+		$this->assertCode( 'site_switchboard_unsafe_styles', $this->run_ability( 'update-global-styles', array( 'settings' => array( 'custom' => $custom ) ) ) );
+		$this->assertSame( 0, $this->count_rows( 'approvals' ) );
+		$this->assertCount( 0, $this->saved() );
+	}
+
 	public function test_an_owners_css_survives_a_change_and_undo_by_a_role_that_cannot_edit_css(): void {
 		$first = $this->assertOk( $this->approved( 'update-global-styles', array( 'css' => 'body > p { color: red; }' ) ) );
 		$this->assertOk( $first );

@@ -147,6 +147,120 @@ class Test_Templates extends SiteBuildingTestCase {
 		$this->assertStringNotContainsString( '<script', $this->read( 'page-x' )['content'] );
 	}
 
+	public function test_the_card_holds_the_whole_template_before_and_after(): void {
+		$long   = static fn( $word ) => implode( "\n\n", array_map( static fn( $i ) => "<!-- wp:paragraph -->\n<p>$word line $i mail jane@example.com</p>\n<!-- /wp:paragraph -->", range( 1, 100 ) ) );
+		$this->assertOk( $this->approved( 'create-template', array( 'slug' => 'page-long', 'content' => $long( 'first' ) ) ) );
+		$refused = $this->run_ability( 'update-template', array( 'id' => $this->id( 'page-long' ), 'content' => $long( 'second' ) ) );
+		$this->assertStringNotContainsString( 'line 100', $this->preview_of( $refused ), 'the agent is not sent the markup' );
+		$indent  = static fn( $text ) => '  ' . str_replace( "\n", "\n  ", $text );
+		$this->assertGreaterThan( 4000, strlen( $long( 'first' ) ) );
+		$this->assertSame( "=== content\n--- before\n" . $indent( $long( 'first' ) ) . "\n+++ after\n" . $indent( $long( 'second' ) ) . "\n", $this->stored_preview( $refused )['code'] );
+	}
+
+	private const SVG    = "<!-- wp:html -->\n<svg viewBox=\"0 0 10 10\" onload=\"logo()\"><path d=\"M0 0h10v10z\"/></svg>\n<!-- /wp:html -->";
+	private const SCRIPT = "<!-- wp:html -->\n<script>window.theme = 1;</script>\n<!-- /wp:html -->";
+	private const HEAD   = "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Old heading</h2>\n<!-- /wp:heading -->";
+	private const STYLED = "<!-- wp:paragraph {\"style\":{\"css\":\"color:red\"}} -->\n<p>Styled</p>\n<!-- /wp:paragraph -->";
+
+	private function branded(): string {
+		return "<!-- wp:group -->\n<div class=\"wp-block-group\">" . self::SVG . "\n\n" . self::HEAD . "</div>\n<!-- /wp:group -->\n\n" . self::SCRIPT . "\n\n" . self::STYLED;
+	}
+
+	/**
+	 * A template the site owner saved with markup a limited role could not write, then that role's connection.
+	 */
+	private function branded_template( ?string $content = null ): string {
+		$this->assertOk( $this->approved( 'create-template', array( 'slug' => 'page-brand', 'content' => $content ?? $this->branded() ) ) );
+		$this->assertSame( $content ?? $this->branded(), $this->stored() );
+		$this->limit_to_role();
+		kses_init();
+		wp_custom_css_kses_init();
+		return $this->id( 'page-brand' );
+	}
+
+	private function stored(): string {
+		clean_post_cache( 0 );
+		return get_posts( array( 'post_type' => 'wp_template', 'post_status' => 'any', 'suppress_filters' => false ) )[0]->post_content;
+	}
+
+	public function tear_down(): void {
+		kses_remove_filters();
+		wp_custom_css_remove_filters();
+		parent::tear_down();
+	}
+
+	public function test_a_heading_edit_leaves_existing_markup_alone(): void {
+		$id     = $this->branded_template();
+		$new    = str_replace( 'Old heading', 'New heading', $this->branded() );
+		$result = $this->assertOk( $this->approved( 'update-template', array( 'id' => $id, 'content' => $new ) ) );
+		$this->assertFalse( $result['markup_removed'] );
+		$this->assertSame( $new, $this->stored() );
+
+		$more = $new . "\n\n<!-- wp:paragraph -->\n<p>Added below</p>\n<!-- /wp:paragraph -->";
+		$this->assertOk( $this->approved( 'update-template', array( 'id' => $id, 'content' => $more ) ) );
+		$this->assertSame( $more, $this->stored() );
+
+		$less = str_replace( self::SCRIPT, '', $more );
+		$this->assertOk( $this->approved( 'update-template', array( 'id' => $id, 'content' => $less ) ) );
+		$this->assertSame( $less, $this->stored() );
+	}
+
+	public function test_a_title_or_description_edit_leaves_content_byte_identical(): void {
+		$id = $this->branded_template();
+		$this->assertOk( $this->approved( 'update-template', array( 'id' => $id, 'title' => 'Brand page' ) ) );
+		$this->assertSame( $this->branded(), $this->stored() );
+		$this->assertOk( $this->approved( 'update-template', array( 'id' => $id, 'description' => 'About it' ) ) );
+		$this->assertSame( $this->branded(), $this->stored() );
+	}
+
+	public function unsafe_changes(): array {
+		$inside = "<div class=\"wp-block-group\">";
+		return array(
+			'a new script'                     => array( 'Old heading</h2>', 'Old heading</h2><script>alert(1)</script>' ),
+			'a new script block'               => array( self::HEAD, self::HEAD . "\n\n<!-- wp:html -->\n<script>alert(1)</script>\n<!-- /wp:html -->" ),
+			'an altered copy of the script'    => array( self::SCRIPT, self::SCRIPT . "\n\n" . str_replace( 'theme = 1', 'theme = 2', self::SCRIPT ) ),
+			'the script altered'               => array( 'theme = 1', 'theme = 2' ),
+			'an event handler altered'         => array( 'logo()', 'steal()' ),
+			'a second copy of the SVG'         => array( self::HEAD, self::HEAD . "\n\n" . self::SVG ),
+			'the SVG moved past the heading'   => array( self::SVG . "\n\n" . self::HEAD, self::HEAD . "\n\n" . self::SVG ),
+			'the SVG moved out of its group'   => array( $inside . self::SVG, self::SVG . "\n\n<!-- wp:group -->\n" . $inside ),
+			'new block CSS'                    => array( self::HEAD, self::HEAD . "\n\n<!-- wp:paragraph {\"style\":{\"css\":\"color:blue\"}} -->\n<p>More</p>\n<!-- /wp:paragraph -->" ),
+			'block CSS altered'                => array( 'color:red', 'color:blue' ),
+		);
+	}
+
+	/**
+	 * @dataProvider unsafe_changes
+	 */
+	public function test_unsafe_markup_cannot_be_added_or_rearranged( string $find, string $replace ): void {
+		$id      = $this->branded_template();
+		$content = str_replace( $find, $replace, $this->branded() );
+		if ( 'the SVG moved out of its group' === $this->dataName() ) {
+			$content = str_replace( "<!-- wp:group -->\n" . self::SVG, self::SVG, $content );
+		}
+		$this->assertNotSame( $this->branded(), $content );
+		$before = $this->count_rows( 'approvals' );
+		$this->assertCode( 'site_switchboard_unsafe_markup', $this->run_ability( 'update-template', array( 'id' => $id, 'content' => $content ) ) );
+		$this->assertSame( $before, $this->count_rows( 'approvals' ) );
+		$this->assertSame( $this->branded(), $this->stored() );
+	}
+
+	public function test_nothing_can_be_slipped_into_a_script_left_open_across_blocks(): void {
+		$open    = "<!-- wp:html -->\n<script>\n<!-- /wp:html -->";
+		$close   = "<!-- wp:html -->\n</script>\n<!-- /wp:html -->";
+		$id      = $this->branded_template( $open . "\n\n" . $close );
+		$content = $open . "\n\n<!-- wp:html -->\nalert(document.cookie)\n<!-- /wp:html -->\n\n" . $close;
+		$this->assertCode( 'site_switchboard_unsafe_markup', $this->run_ability( 'update-template', array( 'id' => $id, 'content' => $content ) ) );
+	}
+
+	public function test_a_title_edit_of_a_theme_file_copies_its_content_unchanged(): void {
+		$before = $this->read();
+		$this->limit_to_role();
+		kses_init();
+		$this->assertOk( $this->approved( 'update-template', array( 'id' => $this->id(), 'title' => 'Posts' ) ) );
+		$this->assertSame( $before['content'], $this->stored() );
+	}
+
 	public function test_the_post_tools_do_not_reach_templates(): void {
 		$this->assertOk( $this->approved( 'update-template', array( 'id' => $this->id(), 'content' => '<!-- wp:paragraph --><p>A</p><!-- /wp:paragraph -->' ) ) );
 		$copy = get_posts( array( 'post_type' => 'wp_template', 'post_status' => 'any' ) )[0];
