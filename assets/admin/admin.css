@@ -1,6 +1,7 @@
 .site-switchboard-wrap { max-width: 1100px; }
 .site-switchboard-wrap code { overflow-wrap: anywhere; }
 .site-switchboard-muted { color: #646970; }
+.site-switchboard-wrap code.site-switchboard-muted { color: #50575e; }
 .site-switchboard-note { margin: 0 0 6px; color: #646970; font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .site-switchboard-empty { background: #fff; border: 1px solid #c3c4c7; padding: 8px 16px; margin-top: 16px; }
@@ -30,7 +31,7 @@
 
 .site-switchboard-change { border: 1px solid #dcdcde; border-radius: 3px; margin-top: 12px; padding: 12px; }
 .site-switchboard-change.is-undone { background: #f6f7f7; }
-.site-switchboard-change.is-undone .site-switchboard-diff { opacity: .65; }
+.site-switchboard-change.is-undone .site-switchboard-diff { filter: grayscale(1); }
 .site-switchboard-change-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-bottom: 8px; }
 .site-switchboard-change-foot { margin-top: 10px; }
 .site-switchboard-conflict { margin: 0 0 8px; padding: 8px 12px; border-left: 4px solid #dba617; background: #fcf9e8; }
