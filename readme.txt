@@ -130,6 +130,7 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 * Coupons are saved with the status that was asked for, on older WooCommerce versions too. After updating, check the status of coupons agents made there.
 * A coupon that goes on sale without approval is taken off sale again, and the audit log says so.
 * Approved price and status changes still go through when a sale changes the stock in the meantime.
+* An approved price or stock change is asked for again when the product is renamed or a variation gets other options first.
 * An approval to publish or hide a product covers its variations, stock settings and page content. An approval for a coupon covers everything shoppers get from it.
 * A change whose text doesn't fit in the approval email is approved on the Approvals screen.
 * Tools list correctly when another plugin loads its own copy of the MCP Adapter first, as Elementor and WooCommerce can.
