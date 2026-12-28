@@ -31,13 +31,13 @@ final class Journal {
 		'post_type',
 	);
 
-	private const SKIP_META = array( '_edit_lock', '_edit_last', '_wp_old_slug', '_wp_old_date', '_encloseme', '_pingme', '_wp_trash_meta_status', '_wp_trash_meta_time', '_wp_desired_post_slug' );
+	private const SKIP_META = array( '_edit_lock', '_edit_last', '_wp_old_slug', '_wp_old_date', '_encloseme', '_pingme', '_wp_trash_meta_status', '_wp_trash_meta_time', '_wp_desired_post_slug', '_elementor_css', '_elementor_element_cache', '_elementor_page_assets', '_elementor_markdown_cache', '_elementor_oembed_cache', '_elementor_used_global_class', '_elementor_used_global_class_preview', '_elementor_global_class_usage_indexed', '_elementor_global_class_usage_indexed_preview' );
 
 	/**
 	 * Object types whose snapshots have the post shape (fields, meta, terms)
 	 * and are recorded, compared and restored one field at a time.
 	 */
-	private const POST_SHAPED = array( 'post', 'menu_item' );
+	private const POST_SHAPED = array( 'post', 'menu_item', 'elementor_page', 'elementor_kit' );
 
 	/**
 	 * Object types whose snapshots are flat maps of field => value. A change
@@ -90,7 +90,8 @@ final class Journal {
 
 	/**
 	 * Meta keys WordPress itself adds, changes and removes in the background,
-	 * such as `_encloseme` after saving content with links. They are never
+	 * such as `_encloseme` after saving content with links, and the styles and
+	 * caches Elementor rebuilds when a page is viewed. They are never
 	 * recorded, compared or restored.
 	 *
 	 * @return array<int,string>

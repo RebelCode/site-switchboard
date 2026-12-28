@@ -216,7 +216,10 @@ final class ActivityScreen {
 	 */
 	private static function object_label( array $change ): string {
 		$id = (string) $change['object_id'];
-		if ( 'post' === $change['object_type'] ) {
+		if ( 'elementor_kit' === $change['object_type'] ) {
+			return __( 'on the Elementor site style', 'site-switchboard' );
+		}
+		if ( in_array( $change['object_type'], array( 'post', 'elementor_page' ), true ) ) {
 			$title = get_the_title( (int) $id );
 			/* translators: 1: post id, 2: post title */
 			return '' !== $title ? sprintf( __( 'on post #%1$s "%2$s"', 'site-switchboard' ), $id, Screens::shorten( $title, 60 ) ) : sprintf( __( 'on post #%s', 'site-switchboard' ), $id );

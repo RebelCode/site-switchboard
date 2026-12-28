@@ -7,6 +7,7 @@ namespace RebelCode\SiteSwitchboard\Packs;
 use RebelCode\SiteSwitchboard\Abilities\CustomFieldGroups;
 use RebelCode\SiteSwitchboard\Abilities\Redirects;
 use RebelCode\SiteSwitchboard\Abilities\Seo;
+use RebelCode\SiteSwitchboard\Packs\Bundled\Elementor;
 use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerce;
 
 defined( 'ABSPATH' ) || exit;
@@ -18,5 +19,6 @@ final class Bundled {
 		Packs::register( 'yoast', Seo::pack() );
 		Packs::register( 'yoast-premium', Redirects::pack() );
 		Packs::register( 'woocommerce', WooCommerce::pack() );
+		Packs::register( 'elementor', Elementor::pack() );
 	}
 }
