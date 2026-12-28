@@ -644,16 +644,22 @@ final class Templates {
 		if ( is_wp_error( $change ) ) {
 			return null;
 		}
+		$facts    = array( array( __( 'Slug', 'site-switchboard' ), $change['slug'] ) );
+		$sections = array( ChangeText::section( 'title', null, $change['title'] ) );
+		if ( 'template_part' === $change['kind'] ) {
+			$facts[] = array( __( 'Area', 'site-switchboard' ), (string) array_column( get_allowed_block_template_part_areas(), 'label', 'area' )[ $change['area'] ] );
+		}
+		if ( '' !== $change['description'] ) {
+			$sections[] = ChangeText::section( 'description', null, $change['description'] );
+		}
+		$sections[] = ChangeText::section( 'content', null, $change['content'] );
 		return self::preview(
 			/* translators: %s: template name */
 			sprintf( 'template' === $change['kind'] ? __( 'Add a "%s" template', 'site-switchboard' ) : __( 'Add a "%s" template part', 'site-switchboard' ), $change['title'] ),
 			$change,
 			$change['slug'],
-			array( array( __( 'Slug', 'site-switchboard' ), $change['slug'] ) ),
-			array(
-				ChangeText::section( 'title', null, $change['title'] ),
-				ChangeText::section( 'content', null, $change['content'] ),
-			)
+			$facts,
+			$sections
 		);
 	}
 }

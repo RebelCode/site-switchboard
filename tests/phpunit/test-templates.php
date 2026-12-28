@@ -361,4 +361,19 @@ class Test_Templates extends SiteBuildingTestCase {
 		}
 		$this->assertStringNotContainsString( 'Page-other', $asked );
 	}
+
+	public function test_the_card_for_a_new_part_shows_its_description_and_area(): void {
+		$refused = $this->run_ability( 'create-template', array( 'kind' => 'template_part', 'slug' => 'promo', 'area' => 'footer', 'description' => 'Spring offer', 'content' => '' ) );
+		$this->preview_of( $refused );
+		$card = $this->stored_preview( $refused );
+		$this->assertContains( 'Footer', array_column( $card['facts'], 'value', 'label' ) );
+		$this->assertStringContainsString( "=== description\n--- before (none)\n", $card['code'] );
+		$this->assertStringContainsString( 'Spring offer', $card['code'] );
+
+		$plain = $this->run_ability( 'create-template', array( 'slug' => 'page-plain', 'content' => '' ) );
+		$this->preview_of( $plain );
+		$card = $this->stored_preview( $plain );
+		$this->assertArrayNotHasKey( 'Area', array_column( $card['facts'], 'value', 'label' ) );
+		$this->assertStringNotContainsString( '=== description', $card['code'] );
+	}
 }
