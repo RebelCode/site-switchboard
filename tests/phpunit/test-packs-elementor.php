@@ -1175,7 +1175,7 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 	}
 
 	public function test_a_long_file_name_that_gets_masked_is_named_by_its_number(): void {
-		$name = 'the-whole-team-at-the-autumn-gathering-by-the-lake.jpg';
+		$name = 'the_whole_team_at_the_autumn_gathering_by_the_lake.jpg';
 		$file = $this->upload( $name );
 		$id   = $this->gallery_of_everything();
 		$all  = self::places();
@@ -2484,7 +2484,7 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 	}
 
 	public function test_the_card_says_so_when_only_the_words_about_a_file_are_masked(): void {
-		$long  = $this->upload( 'the-whole-team-at-the-autumn-gathering-by-the-lake.jpg' );
+		$long  = $this->upload( 'the_whole_team_at_the_autumn_gathering_by_the_lake.jpg' );
 		$short = $this->upload( 'short.jpg' );
 		$id    = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => array( 'id' => $long, 'url' => wp_get_attachment_url( $short ) ) ) ) ) ) ) );
 		list( $lines, $facts ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'imag001', 'settings' => array( 'image' => array( 'id' => $short ) ) ) ) );
