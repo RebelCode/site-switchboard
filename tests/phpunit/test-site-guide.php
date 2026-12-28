@@ -579,4 +579,24 @@ class Test_Site_Guide extends AbilitiesTestCase {
 			SiteGuide::invisible( "a\u{2065}\u{FFF0}\u{FFF8}\u{E0000}\u{E0041}\u{E0100}\u{E0FFF}b \u{FFFC}\u{E1000}" )
 		);
 	}
+
+	public function test_saving_again_after_a_conflict_still_does_not_overwrite(): void {
+		$this->on();
+		$seen = array( 'version_guide' => Write::hash( 'Built with the block editor.' ) );
+		SiteGuide::save( array( 'guide' => 'Approved agent change.' ) );
+
+		foreach ( array( array(), array( 'draft' => '1' ), array() ) as $button ) {
+			$this->assertFalse( $this->post_screen( $button + array( 'guide' => 'My edit.' ), $seen ) );
+			$html = $this->screen();
+			$this->assertStringContainsString( 'This changed after you opened the page', $html );
+			$this->assertSame( 1, preg_match( '/name="version_guide" value="([^"]*)"/', $html, $shown ) );
+			$seen = array( 'version_guide' => $shown[1] );
+			SiteGuideScreen::reset();
+		}
+		$this->assertSame( 'Approved agent change.', SiteGuide::all()['guide'] );
+
+		$this->assertSame( 1, preg_match( '/name="version_guide" value="([^"]*)"/', $this->screen(), $reloaded ) );
+		$this->assertTrue( $this->post_screen( array( 'guide' => 'My edit.' ), array( 'version_guide' => $reloaded[1] ) ) );
+		$this->assertSame( 'My edit.', SiteGuide::all()['guide'] );
+	}
 }

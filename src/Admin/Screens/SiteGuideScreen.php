@@ -17,7 +17,7 @@ final class SiteGuideScreen {
 	public const PAGE   = 'site-guide';
 	public const ACTION = 'site_switchboard_save_site_guide';
 
-	/** @var array{values:array<string,mixed>,errors:array<string,string>,drafted:bool}|null What was submitted and not saved, kept for this request only. */
+	/** @var array{values:array<string,mixed>,errors:array<string,string>,versions:array<string,string>,drafted:bool}|null What was submitted and not saved, kept for this request only. */
 	private static ?array $unsaved = null;
 
 	public static function boot(): void {
@@ -58,36 +58,35 @@ final class SiteGuideScreen {
 			$values[ $section ] = SiteGuide::normalize( isset( $_POST[ $section ] ) && is_string( $_POST[ $section ] ) ? wp_unslash( $_POST[ $section ] ) : '' ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		}
 
-		if ( isset( $_POST['draft'] ) ) {
-			$values['guide'] = ltrim( $values['guide'] . "\n\n" . self::draft() );
-			self::$unsaved   = array(
-				'values'  => $values,
-				'errors'  => array(),
-				'drafted' => true,
-			);
-			return false;
-		}
-
-		$stored = SiteGuide::all();
-		$errors = array();
+		$stored   = SiteGuide::all();
+		$errors   = array();
+		$versions = array();
 		foreach ( SiteGuide::SECTIONS as $section ) {
+			$versions[ $section ] = Write::hash( $stored[ $section ] );
 			if ( $values[ $section ] === $stored[ $section ] ) {
 				continue;
 			}
-			$seen    = isset( $_POST[ 'version_' . $section ] ) ? sanitize_key( wp_unslash( $_POST[ 'version_' . $section ] ) ) : '';
-			$problem = SiteGuide::problem( $values[ $section ] );
-			if ( $problem ) {
-				$errors[ $section ] = $problem->get_error_message();
-			} elseif ( Write::hash( $stored[ $section ] ) !== $seen ) {
-				$errors[ $section ] = __( 'This changed after you opened the page, so nothing was saved. Copy your text, reload the page and add it again.', 'site-switchboard' );
+			$seen = isset( $_POST[ 'version_' . $section ] ) ? sanitize_key( wp_unslash( $_POST[ 'version_' . $section ] ) ) : '';
+			if ( $versions[ $section ] !== $seen ) {
+				// The form keeps the old version, so saving again cannot overwrite the newer text.
+				$versions[ $section ] = $seen;
+				$errors[ $section ]   = __( 'This changed after you opened the page, so nothing was saved. Copy your text, reload the page and add it again.', 'site-switchboard' );
 			}
 		}
-		if ( $errors ) {
-			self::$unsaved = array(
-				'values'  => $values,
-				'errors'  => $errors,
-				'drafted' => false,
-			);
+
+		$drafted = isset( $_POST['draft'] );
+		if ( $drafted ) {
+			$values['guide'] = ltrim( $values['guide'] . "\n\n" . self::draft() );
+		} else {
+			foreach ( SiteGuide::SECTIONS as $section ) {
+				$problem = $values[ $section ] === $stored[ $section ] ? null : SiteGuide::problem( $values[ $section ] );
+				if ( $problem ) {
+					$errors[ $section ] = $problem->get_error_message();
+				}
+			}
+		}
+		if ( $drafted || $errors ) {
+			self::$unsaved = compact( 'values', 'errors', 'versions', 'drafted' );
 			return false;
 		}
 		SiteGuide::save( $values );
@@ -130,7 +129,7 @@ final class SiteGuideScreen {
 			$length = mb_strlen( $text, 'UTF-8' );
 			echo '<div class="site-switchboard-guide-field' . ( isset( $errors[ $section ] ) ? ' has-error' : '' ) . '">';
 			echo '<h2><label for="' . esc_attr( $id ) . '">' . esc_html( SiteGuide::label( $section ) ) . '</label></h2>';
-			echo '<input type="hidden" name="version_' . esc_attr( $section ) . '" value="' . esc_attr( Write::hash( $stored[ $section ] ) ) . '">';
+			echo '<input type="hidden" name="version_' . esc_attr( $section ) . '" value="' . esc_attr( self::$unsaved ? self::$unsaved['versions'][ $section ] : Write::hash( $stored[ $section ] ) ) . '">';
 			// The leading newline is dropped by the HTML parser, so a text that starts with one keeps it.
 			echo '<textarea id="' . esc_attr( $id ) . '" name="' . esc_attr( $section ) . '" rows="' . ( 'guide' === $section ? 18 : 8 ) . '" class="large-text code" placeholder="' . esc_attr( $placeholders[ $section ] ) . '">' . "\n" . esc_textarea( $text ) . '</textarea>';
 			printf(
