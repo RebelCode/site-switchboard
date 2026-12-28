@@ -758,6 +758,49 @@ class Test_Approval_Binding extends TestCase {
 		$this->assertSame( $before, $this->state_now( 'update-woo-product-status', $input, $id ), 'internal fields leave it' );
 	}
 
+	public function test_a_status_approval_covers_the_terms_agents_can_change(): void {
+		register_taxonomy( 'binding_shelf', 'product', array( 'public' => true ) );
+		register_taxonomy( 'binding_ledger', 'product', array( 'public' => false ) );
+		foreach ( array( 'draft' => 'publish', 'publish' => 'draft' ) as $from => $to ) {
+			$id     = $this->woo_product( array( 'status' => $from ) );
+			$input  = array( 'product_id' => $id, 'status' => $to );
+			$before = $this->state_now( 'update-woo-product-status', $input, $id );
+			wp_set_object_terms( $id, 'Counted', 'binding_ledger' );
+			$this->assertSame( $before, $this->state_now( 'update-woo-product-status', $input, $id ), $from . ' control: a taxonomy agents cannot reach leaves it' );
+			wp_set_object_terms( $id, 'Top shelf', 'binding_shelf' );
+			$this->assertNotSame( $before, $this->state_now( 'update-woo-product-status', $input, $id ), $from );
+		}
+		unregister_taxonomy( 'binding_shelf' );
+		unregister_taxonomy( 'binding_ledger' );
+	}
+
+	/**
+	 * Page builders keep the layout in protected fields and save the post with it.
+	 */
+	public function test_a_publish_approval_expires_when_a_page_builder_saves_another_layout(): void {
+		$this->approver( 'builder-layout' );
+		foreach ( array( 'draft' => 'publish', 'publish' => 'draft' ) as $from => $to ) {
+			$id    = $this->woo_product( array( 'status' => $from ) );
+			$input = array( 'product_id' => $id, 'status' => $to );
+			$this->backdate( $id );
+			$approval = $this->approved_call( 'update-woo-product-status', $input );
+			update_post_meta( $id, '_fl_builder_data', array( 'row' => 'Another layout' ) );
+			wp_update_post( array( 'ID' => $id ) );
+			$this->assertNotSame( self::BACKDATED, get_post( $id )->post_modified_gmt );
+
+			$result = $this->ability( 'update-woo-product-status', $input );
+			if ( 'publish' === $from ) {
+				$this->assertIsArray( $result, 'control: the modified time of a live product, which sales move, leaves it' );
+				$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
+				continue;
+			}
+			$this->assertWPError( $result );
+			$this->assertSame( 'site_switchboard_approval_required', $result->get_error_code() );
+			$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
+			$this->assertSame( 'draft', get_post_status( $id ) );
+		}
+	}
+
 	/**
 	 * Asks with a call that waits, and approves it.
 	 *

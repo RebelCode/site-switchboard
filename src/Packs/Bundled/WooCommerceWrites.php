@@ -10,6 +10,7 @@ use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\Seo;
 use RebelCode\SiteSwitchboard\Abilities\Support;
+use RebelCode\SiteSwitchboard\Abilities\Terms;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Safety\ApprovalMode;
 use RebelCode\SiteSwitchboard\Safety\Audit;
@@ -360,8 +361,8 @@ final class WooCommerceWrites {
 	 * product the approver was told it is, the fields the call changes and who
 	 * can see the product. Any price brings all prices and the tax settings,
 	 * any stock field brings all stock settings, and a status brings everything
-	 * it would show or hide, variations included. The modified time is left
-	 * out, because every sale moves it.
+	 * it would show or hide, variations included. The modified time of a
+	 * product shoppers can buy is left out, because every sale moves it.
 	 *
 	 * @param mixed $input
 	 */
@@ -402,22 +403,26 @@ final class WooCommerceWrites {
 
 	/**
 	 * What a change of status shows or hides of one product. While shoppers can
-	 * buy it, orders move its stock and visits can move its custom fields, so
-	 * those count only when they can't.
+	 * buy it, orders move its stock and modified time and visits can move its
+	 * custom fields, so those count only when they can't. The modified time
+	 * stands for what a page builder keeps in fields of its own.
 	 *
 	 * @return array<string,mixed>
 	 */
 	private static function shown_state( \WC_Product $product ): array {
-		$state = array(
+		$post       = get_post( $product->get_id() );
+		$taxonomies = array_filter( get_object_taxonomies( $post, 'objects' ), array( Terms::class, 'taxonomy_allowed' ) );
+		$state      = array(
 			'details' => array_diff_key( WooCommerce::product_details( $product ), array( 'price' => true ) ),
 			'stock'   => WooCommerce::product_stock( $product ),
+			'terms'   => WooCommerce::sorted_ids( wp_get_object_terms( $product->get_id(), array_keys( $taxonomies ), array( 'fields' => 'ids' ) ) ),
 		);
 		if ( WooCommerce::can_be_bought_now( $product ) ) {
 			unset( $state['stock']['stock_quantity'], $state['stock']['stock_status'] );
 			return $state;
 		}
-		$post = get_post( $product->get_id() );
-		$meta = (array) get_post_meta( $product->get_id() );
+		$state['modified'] = $post instanceof \WP_Post ? $post->post_modified_gmt : '';
+		$meta              = (array) get_post_meta( $product->get_id() );
 		unset( $meta['total_sales'] );
 		foreach ( $post instanceof \WP_Post ? $meta : array() as $key => $values ) {
 			if ( null === PostMeta::key_problem( (string) $key, $post ) ) {
