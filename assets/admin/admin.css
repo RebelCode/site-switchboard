@@ -47,7 +47,7 @@
 /* The side by side table as one column: the - line, then the + line. */
 @container (width < 600px) {
 	.site-switchboard-diff table.diff.is-split-view,
-	.site-switchboard-diff table.diff.is-split-view tbody { display: block; }
+	.site-switchboard-diff table.diff.is-split-view tbody { display: block; white-space: normal; }
 	.site-switchboard-diff table.diff.is-split-view thead { display: none; }
 	.site-switchboard-diff table.diff.is-split-view tbody tr { display: flex; flex-direction: column; }
 	.site-switchboard-diff table.diff.is-split-view tbody td { box-sizing: border-box; width: auto; }
@@ -149,6 +149,7 @@
 }
 .site-switchboard-raw > summary, .site-switchboard-texts > summary, .site-switchboard-migrate-items > summary { padding-block: 3px; }
 .site-switchboard-hidden p > a { display: inline-block; padding-block: 3px; }
+.site-switchboard-wrap .tablenav-pages a.page-numbers { display: inline-block; min-inline-size: 24px; min-block-size: 24px; text-align: center; }
 .site-switchboard-migrate-notice .button-link { min-block-size: 24px; }
 @media (max-width: 782px) {
 	.site-switchboard-wrap .button { display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; }
