@@ -70,6 +70,8 @@ remove_all_actions( 'wpmu_new_blog' );
 
 if ( class_exists( 'WC_Install' ) ) {
 	WC_Install::install();
+	// Email hooks added during a test are dropped when it ends, and WooCommerce adds its own only once. Recent versions do it while installing, 9.0 does not.
+	WC()->mailer();
 	// WP_Roles::add_cap() leaves the role objects as they were, so read them again with WooCommerce's capabilities.
 	wp_roles()->for_site();
 	if ( getenv( 'SITE_SWITCHBOARD_WC_STORAGE' ) && 'posts' !== getenv( 'SITE_SWITCHBOARD_WC_STORAGE' ) && function_exists( 'wc_get_container' ) ) {

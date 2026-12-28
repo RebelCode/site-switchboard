@@ -149,6 +149,9 @@ class Test_Adapter_Noise extends TestCase {
 		if ( getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) ) {
 			$this->markTestSkipped( 'Covers the case where our adapter copy is the one in use.' );
 		}
+		if ( ! class_exists( '\Automattic\WooCommerce\Internal\MCP\MCPAdapterProvider' ) ) {
+			$this->markTestSkipped( 'This WooCommerce version has no MCP server of its own yet.' );
+		}
 		global $wpdb;
 		$wpdb->insert(
 			$wpdb->prefix . 'woocommerce_api_keys',
