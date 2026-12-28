@@ -201,7 +201,7 @@ final class ElementorSettings {
 			if ( $error ) {
 				return $error;
 			}
-			$merged = self::merge( $settings[ $key ] ?? null, $value, $control, $key );
+			$merged = self::merge( $settings[ $key ] ?? null, self::fill_media( $control, $value ), $control, $key );
 			if ( is_wp_error( $merged ) ) {
 				return $merged;
 			}
@@ -220,6 +220,11 @@ final class ElementorSettings {
 			$new = $result;
 		}
 
+		$error = self::settle_media( $name, $controls, $settings, $new );
+		if ( $error ) {
+			return $error;
+		}
+
 		$keys = self::changed_keys( $settings, $new );
 		$was  = self::mask( $settings );
 		$old  = self::spell_out_dynamic( $settings );
@@ -232,14 +237,138 @@ final class ElementorSettings {
 		if ( Redact::adds_masked( (string) wp_json_encode( $new ), (string) wp_json_encode( $settings ) ) ) {
 			return Redact::masked_write_error();
 		}
-		$shown = self::mask( $new );
+		$old = self::display( $controls, $settings );
+		$now = self::display( $controls, $new );
 		return array(
 			'settings' => $new,
 			'keys'     => $keys,
-			'lines'    => self::describe( $name, $controls, $keys, $was, $shown ),
-			'whole'    => self::describe( $name, $controls, $keys, $was, $shown, true ),
+			'lines'    => self::describe( $name, $controls, $keys, $old, $now ),
+			'whole'    => self::describe( $name, $controls, $keys, $old, $now, true ),
 			'masked'   => self::hides( $settings, $keys ) || self::hides( $new, $keys ),
 		);
+	}
+
+	/**
+	 * Gives files in a patch that name only an id their address, so it doesn't
+	 * end up next to the address of the file they replace.
+	 *
+	 * @param array<string,mixed> $control
+	 * @param mixed               $value
+	 * @return mixed
+	 */
+	private static function fill_media( array $control, $value ) {
+		if ( ! isset( $control['fields'] ) || ! is_array( $value ) ) {
+			return ElementorMedia::fill( ElementorMedia::kind( $control ), $value );
+		}
+		$fields = self::by_name( (array) $control['fields'] );
+		foreach ( $value as $index => $item ) {
+			foreach ( is_array( $item ) ? $item : array() as $field => $part ) {
+				$value[ $index ][ $field ] = self::fill_media( self::control_of( $fields, (string) $field ), $part );
+			}
+		}
+		return $value;
+	}
+
+	/**
+	 * Checks that every file a change sets is one file, not the id of one and
+	 * the address of another. What the page already had is left alone.
+	 *
+	 * @param string                            $name     Element or widget type.
+	 * @param array<string,array<string,mixed>> $controls
+	 * @param array<mixed>                      $old
+	 * @param array<mixed>                      $new      Files left without an address get theirs.
+	 */
+	public static function settle_media( string $name, array $controls, array $old, array &$new ): ?\WP_Error {
+		foreach ( self::changed_keys( $old, $new ) as $key ) {
+			$control = self::control_of( $controls, $key );
+			$value   = $new[ $key ] ?? null;
+			if ( ! is_array( $value ) || in_array( $key, array( self::DYNAMIC, self::GLOBALS ), true ) ) {
+				continue;
+			}
+			if ( isset( $control['fields'] ) ) {
+				$fields = self::by_name( (array) $control['fields'] );
+				$items  = self::by_id( Support::arr( $old[ $key ] ?? null ) );
+				foreach ( $value as $index => $item ) {
+					if ( is_array( $item ) ) {
+						$error = self::settle_media( $name, $fields, Support::arr( $items[ $item['_id'] ?? $index ] ?? $items[ $index ] ?? null ), $item );
+						if ( $error ) {
+							return $error;
+						}
+						$new[ $key ][ $index ] = $item;
+					}
+				}
+				continue;
+			}
+			$kind        = ElementorMedia::kind( $control );
+			$new[ $key ] = ElementorMedia::fill( $kind, $value );
+			$error       = ElementorMedia::error( $name, $key, $kind, $new[ $key ] );
+			if ( $error ) {
+				return $error;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Settings for a person to read: files under the address the page shows,
+	 * and secrets and contact details masked.
+	 *
+	 * @param array<string,array<string,mixed>> $controls
+	 * @param array<string,mixed>               $settings
+	 * @return array<string,mixed>
+	 */
+	public static function display( array $controls, array $settings ): array {
+		return self::mask( self::show_media( $controls, $settings ) );
+	}
+
+	/**
+	 * @param array<string,array<string,mixed>> $controls
+	 * @param array<mixed>                      $settings
+	 * @return array<mixed>
+	 */
+	private static function show_media( array $controls, array $settings ): array {
+		foreach ( $settings as $key => $value ) {
+			if ( ! is_array( $value ) || in_array( $key, array( self::DYNAMIC, self::GLOBALS ), true ) ) {
+				continue;
+			}
+			$control = self::control_of( $controls, (string) $key );
+			if ( isset( $control['fields'] ) ) {
+				$fields = self::by_name( (array) $control['fields'] );
+				foreach ( $value as $index => $item ) {
+					$settings[ $key ][ $index ] = is_array( $item ) ? self::show_media( $fields, $item ) : $item;
+				}
+				continue;
+			}
+			$settings[ $key ] = ElementorMedia::shown( ElementorMedia::kind( $control ), $value );
+		}
+		return $settings;
+	}
+
+	/**
+	 * Files in stored settings whose id and address are of two files, in words.
+	 *
+	 * @param array<string,array<string,mixed>> $controls
+	 * @param array<mixed>                      $settings
+	 * @return array<int,string>
+	 */
+	public static function mixed_up_media( array $controls, array $settings ): array {
+		$lines = array();
+		foreach ( $settings as $key => $value ) {
+			$control = self::control_of( $controls, (string) $key );
+			if ( ! is_array( $value ) || self::DYNAMIC === $key ) {
+				continue;
+			}
+			if ( isset( $control['fields'] ) ) {
+				foreach ( array_filter( $value, 'is_array' ) as $item ) {
+					$lines = array_merge( $lines, self::mixed_up_media( self::by_name( (array) $control['fields'] ), $item ) );
+				}
+				continue;
+			}
+			foreach ( ElementorMedia::mixed_up( ElementorMedia::kind( $control ), $value ) as $file ) {
+				$lines[] = self::label( $controls, (string) $key ) . ': ' . Redact::mask( $file );
+			}
+		}
+		return $lines;
 	}
 
 	/**
@@ -711,7 +840,8 @@ final class ElementorSettings {
 				continue;
 			}
 			$code    = self::code_parts( $name, $key, $control, $old ) || self::code_parts( $name, $key, $control, $new );
-			$lines[] = self::line( $label, $old, $new, $code, $whole );
+			$media   = '' !== ElementorMedia::kind( $control );
+			$lines[] = self::line( $label, $old, $new, $code, $whole, $media );
 		}
 		return $lines;
 	}
@@ -755,21 +885,31 @@ final class ElementorSettings {
 	/**
 	 * @param mixed $was
 	 * @param mixed $now
-	 * @param bool  $code Whether either value holds code.
+	 * @param bool  $code  Whether either value holds code.
+	 * @param bool  $media Whether the values are files from the media library.
 	 */
-	private static function line( string $label, $was, $now, bool $code, bool $whole ): string {
-		$old = self::shorten( $was );
-		$new = self::shorten( $now );
+	private static function line( string $label, $was, $now, bool $code, bool $whole, bool $media = false ): string {
+		$old = self::shorten( $was, $media );
+		$new = self::shorten( $now, $media );
 		if ( self::raw( $was ) === self::raw( $now ) ) {
 			/* translators: %s: setting name */
 			return sprintf( __( '%s: changes in a part that is hidden here', 'site-switchboard' ), $label );
 		}
-		if ( $whole && ( $code || ! self::says_all( $was, $old ) || ! self::says_all( $now, $new ) ) ) {
+		if ( $whole && ( $code || ! self::says_all( $was, $old, $media ) || ! self::says_all( $now, $new, $media ) ) ) {
 			return self::whole_line( $label, self::raw( $was ), self::raw( $now ), $code );
 		}
 		if ( $code ) {
 			/* translators: %s: setting name */
 			$label = sprintf( __( '%s (contains code)', 'site-switchboard' ), $label );
+		}
+		$ids  = array();
+		$same = self::raw( self::gist( $was ) ) === self::raw( self::gist( $now ) );
+		foreach ( $media && $same ? array( $was, $now ) : array() as $side ) {
+			$ids[] = empty( $side['id'] ) ? __( 'none', 'site-switchboard' ) : '#' . self::raw( $side['id'] );
+		}
+		if ( $ids && $ids[0] !== $ids[1] ) {
+			/* translators: 1: setting name, 2: address of a file, 3: old media library id, 4: new media library id */
+			return sprintf( __( '%1$s: "%2$s" stays the address, but the media library item changes from %3$s to %4$s', 'site-switchboard' ), $label, $new, $ids[0], $ids[1] );
 		}
 		if ( $old === $new ) {
 			/* translators: %s: setting name */
@@ -825,12 +965,12 @@ final class ElementorSettings {
 	 *
 	 * @param mixed $value
 	 */
-	private static function says_all( $value, string $short ): bool {
+	private static function says_all( $value, string $short, bool $media ): bool {
 		$left = array();
 		if ( is_array( $value ) && isset( $value['size'] ) ) {
 			$left = array_diff_key( $value, array_flip( array( 'size', 'unit' ) ) );
 		} elseif ( is_array( $value ) && isset( $value['url'] ) ) {
-			$left = array_diff_key( $value, array_flip( array( 'url', 'id', 'source' ) ) );
+			$left = array_diff_key( $value, array_flip( $media ? array( 'url', 'id' ) : array( 'url' ) ) );
 		} elseif ( is_array( $value ) && isset( $value['tag'] ) ) {
 			$left = array_diff_key( $value, array( 'tag' => true ) );
 		}
@@ -878,8 +1018,8 @@ final class ElementorSettings {
 	/**
 	 * @param mixed $value
 	 */
-	private static function shorten( $value ): string {
-		return self::text( self::raw( self::gist( $value ) ), 100 );
+	private static function shorten( $value, bool $media ): string {
+		return self::text( self::raw( self::gist( $value ) ), $media ? 300 : 100 );
 	}
 
 	public static function text( string $value, int $length ): string {

@@ -84,7 +84,7 @@ final class Elementor {
 				'detect' => array( __CLASS__, 'active' ),
 			),
 			'skills'      => array(
-				__( 'Pages built with Elementor keep their content in elements, so use these tools instead of update-post for them. Start with list-elementor-pages, then get-elementor-page for an outline with element ids, and get-elementor-element for one element\'s settings. Before setting something for the first time, look up its name and accepted values with get-elementor-widget. Put related changes in one update-elementor-page call: its operations run in order, are approved together and undone together. Pass the version you read as expected. Layouts are either section > column > widget or container > widget; a widget always needs a column or container as its parent. Settings ending in _tablet or _mobile apply to that screen size. Prefer site colours and fonts through __globals__ over fixed values, so the page follows the site\'s style. update-elementor-kit changes every page that uses those colours and fonts, so only use it when the user asks for a site-wide change. HTML widgets, custom CSS and dynamic tags may be refused for this connection.', 'site-switchboard' ),
+				__( 'Pages built with Elementor keep their content in elements, so use these tools instead of update-post for them. Start with list-elementor-pages, then get-elementor-page for an outline with element ids, and get-elementor-element for one element\'s settings. Before setting something for the first time, look up its name and accepted values with get-elementor-widget. Put related changes in one update-elementor-page call: its operations run in order, are approved together and undone together. Pass the version you read as expected. Layouts are either section > column > widget or container > widget; a widget always needs a column or container as its parent. Settings ending in _tablet or _mobile apply to that screen size. For an image or other file, pass the id of a media library item; its address is filled in. Prefer site colours and fonts through __globals__ over fixed values, so the page follows the site\'s style. update-elementor-kit changes every page that uses those colours and fonts, so only use it when the user asks for a site-wide change. HTML widgets, custom CSS and dynamic tags may be refused for this connection.', 'site-switchboard' ),
 			),
 			'restore'     => array(
 				self::PAGE_TYPE => array(
@@ -348,7 +348,10 @@ final class Elementor {
 	 * @param mixed $input
 	 */
 	public static function page_state( $input = null ): string {
-		return self::version( (int) ( Support::arr( $input )['post_id'] ?? 0 ) );
+		$input   = Support::arr( $input );
+		$version = self::version( (int) ( $input['post_id'] ?? 0 ) );
+		$files   = ElementorMedia::addresses( array_column( Support::arr( $input['operations'] ?? null ), 'settings' ) );
+		return '' === $version || ! $files ? $version : Write::hash( array( $version, $files ) );
 	}
 
 	/**

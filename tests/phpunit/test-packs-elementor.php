@@ -860,6 +860,375 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertStringNotContainsString( 'Secondary', $html, 'only what changed is listed' );
 	}
 
+	/* Files ------------------------------------------------------------------ */
+
+	private function upload( string $name, string $type = 'image/jpeg' ): int {
+		$id = (int) self::factory()->attachment->create_object( '2026/12/' . $name, 0, array( 'post_mime_type' => $type, 'post_title' => $name ) );
+		wp_update_attachment_metadata(
+			$id,
+			array(
+				'width'          => 1200,
+				'height'         => 800,
+				'file'           => '2026/12/' . $name,
+				'original_image' => 'original-' . $name,
+				'sizes'          => array( 'medium' => array( 'file' => 'medium-' . $name, 'width' => 300, 'height' => 200, 'mime-type' => $type ) ),
+			)
+		);
+		return $id;
+	}
+
+	private function gallery_of_everything( array $args = array() ): int {
+		return $this->build(
+			array(
+				self::box( 'sec0001', 'section', array( self::box( 'col0001', 'column', array(), array( '_column_size' => 100, '_inline_size' => null ) ) ), array( 'structure' => '10' ) ),
+				self::box(
+					'box0001',
+					'container',
+					array(
+						self::widget( 'imag001', 'image', array() ),
+						self::widget( 'ibox001', 'image-box', array() ),
+						self::widget( 'test001', 'testimonial', array() ),
+						self::widget( 'caro001', 'image-carousel', array() ),
+						self::widget( 'gall001', 'image-gallery', array() ),
+						self::widget( 'icon001', 'icon', array() ),
+						self::widget( 'list001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'aaa', 'text' => 'One' ), array( '_id' => 'bbb', 'text' => 'Two' ) ) ) ),
+						self::widget( 'vide001', 'video', array( 'video_type' => 'hosted' ) ),
+						self::widget( 'path001', 'text-path', array( 'path' => 'custom' ) ),
+						self::widget( 'wpim001', 'wp-widget-media_image', array() ),
+					)
+				),
+			),
+			$args
+		);
+	}
+
+	/**
+	 * Every kind of place a file can be set: element, and settings around the file.
+	 */
+	private static function places(): array {
+		$plain = static function ( string $key ): callable {
+			return static function ( array $file ) use ( $key ): array {
+				return array( $key => $file );
+			};
+		};
+		$list  = static function ( string $key ): callable {
+			return static function ( array $file ) use ( $key ): array {
+				return array( $key => array( $file ) );
+			};
+		};
+		return array(
+			'widget'                => array( 'imag001', $plain( 'image' ) ),
+			'image box'             => array( 'ibox001', $plain( 'image' ) ),
+			'testimonial'           => array( 'test001', $plain( 'testimonial_image' ) ),
+			'widget background'     => array( 'imag001', $plain( '_background_image' ) ),
+			'widget mask'           => array( 'imag001', $plain( '_mask_image' ) ),
+			'section background'    => array( 'sec0001', $plain( 'background_image' ) ),
+			'column overlay'        => array( 'col0001', $plain( 'background_overlay_image' ) ),
+			'container background'  => array( 'box0001', $plain( 'background_image' ) ),
+			'tablet background'     => array( 'box0001', $plain( 'background_image_tablet' ) ),
+			'mobile background'     => array( 'sec0001', $plain( 'background_image_mobile' ) ),
+			'hover background'      => array( 'box0001', $plain( 'background_hover_image' ) ),
+			'background video'      => array( 'box0001', $plain( 'background_video_fallback' ) ),
+			'background slideshow'  => array( 'box0001', $list( 'background_slideshow_gallery' ) ),
+			'carousel'              => array( 'caro001', $list( 'carousel' ) ),
+			'gallery'               => array( 'gall001', $list( 'wp_gallery' ) ),
+			'video poster'          => array( 'vide001', $plain( 'poster' ) ),
+			'video overlay'         => array( 'vide001', $plain( 'image_overlay' ) ),
+			'video file'            => array( 'vide001', $plain( 'hosted_url' ) ),
+			'text path'             => array( 'path001', $plain( 'custom_path' ) ),
+			'svg icon'              => array(
+				'icon001',
+				static function ( array $file ): array {
+					return array( 'selected_icon' => array( 'value' => $file, 'library' => 'svg' ) );
+				},
+			),
+			'icon in a list item'   => array(
+				'list001',
+				static function ( array $file ): array {
+					return array( 'icon_list' => array( 'bbb' => array( 'selected_icon' => array( 'value' => $file, 'library' => 'svg' ) ) ) );
+				},
+			),
+			'icon in a new list'    => array(
+				'list001',
+				static function ( array $file ): array {
+					return array( 'icon_list' => array( array( 'text' => 'New', 'selected_icon' => array( 'value' => $file, 'library' => 'svg' ) ) ) );
+				},
+			),
+			'WordPress image'       => array(
+				'wpim001',
+				static function ( array $file ): array {
+					return array( 'wp' => array_filter( array( 'attachment_id' => $file['id'] ?? null, 'url' => $file['url'] ?? null ) ) );
+				},
+			),
+		);
+	}
+
+	private function set_file( array $place, array $file ): array {
+		return array( array( 'op' => 'update', 'id' => $place[0], 'settings' => $place[1]( $file ) ) );
+	}
+
+	/**
+	 * Each place on its own, so one that lets a file through doesn't hide the others.
+	 *
+	 * @dataProvider place_names
+	 */
+	public function test_a_file_is_refused_when_its_id_and_address_differ( string $name ): void {
+		$place = self::places()[ $name ];
+		$shown = $this->upload( 'harmless.jpg' );
+		$other = $this->upload( 'other.jpg' );
+		$url   = wp_get_attachment_url( $shown );
+		$id    = $this->gallery_of_everything();
+		$state = $this->state( $id );
+		foreach ( array( $other, (string) $other, 99999999, $shown . 'abc', -5, 1.5, true ) as $wrong ) {
+			$this->assertRefused( 'bad_media', $this->change( $id, $this->set_file( $place, array( 'id' => $wrong, 'url' => $url ) ) ), $id, $state );
+		}
+		wp_delete_post( $other, true );
+		$this->assertRefused( 'bad_media', $this->change( $id, $this->set_file( $place, array( 'id' => $other ) ) ), $id, $state );
+	}
+
+	/**
+	 * @dataProvider place_names
+	 */
+	public function test_a_file_from_the_media_library_goes_through_and_is_named_on_the_card( string $name ): void {
+		$place = self::places()[ $name ];
+		$file  = $this->upload( 'team.jpg' );
+		$url   = wp_get_attachment_url( $file );
+		$id    = $this->gallery_of_everything();
+		$whole = $this->set_file( $place, array( 'id' => $file, 'url' => $url ) );
+		$short = $this->set_file( $place, array( 'id' => $file ) );
+		foreach ( array( $whole, $short ) as $operations ) {
+			list( $lines ) = $this->preview( $id, $operations );
+			$this->assertLine( $url, $lines );
+		}
+		$this->assertOk( $this->change( $id, $short ) );
+		$stored = wp_json_encode( $this->find( $id, $place[0] )['settings'], JSON_UNESCAPED_SLASHES );
+		$this->assertStringContainsString( '"' . $url . '"', $stored, 'an id on its own gets its address' );
+		$this->assertStringContainsString( ':' . $file, $stored );
+	}
+
+	public function place_names(): array {
+		$names = array_keys( self::places() );
+		return array_combine( $names, array_map( static fn( $name ) => array( $name ), $names ) );
+	}
+
+	public function test_a_file_in_an_added_widget_follows_the_same_rule(): void {
+		$file  = $this->upload( 'one.jpg' );
+		$other = $this->upload( 'two.jpg' );
+		$id    = $this->boxes();
+		$state = $this->state( $id );
+		$add   = static function ( array $image ): array {
+			return array( array( 'op' => 'add', 'type' => 'image', 'parent' => 'box0001', 'settings' => array( 'image' => $image ) ) );
+		};
+		$this->assertRefused( 'bad_media', $this->change( $id, $add( array( 'id' => $other, 'url' => wp_get_attachment_url( $file ) ) ) ), $id, $state );
+		$done = $this->assertOk( $this->change( $id, $add( array( 'id' => $other ) ) ) );
+		$this->assertSame( wp_get_attachment_url( $other ), $this->find( $id, $done['created'][0]['id'] )['settings']['image']['url'] );
+	}
+
+	public function test_changing_one_half_of_a_stored_file_cannot_split_it(): void {
+		$old   = $this->upload( 'old.jpg' );
+		$new   = $this->upload( 'new.jpg' );
+		$image = array( 'id' => $old, 'url' => wp_get_attachment_url( $old ) );
+		$id    = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => $image ) ) ) ) ) );
+		$state = $this->state( $id );
+		$set   = static function ( array $image ): array {
+			return array( array( 'op' => 'update', 'id' => 'imag001', 'settings' => array( 'image' => $image ) ) );
+		};
+		$this->assertRefused( 'bad_media', $this->change( $id, $set( array( 'url' => wp_get_attachment_url( $new ) ) ) ), $id, $state );
+		$this->assertRefused( 'bad_media', $this->change( $id, $set( array( 'id' => $new, 'url' => $image['url'] ) ) ), $id, $state );
+
+		list( $lines ) = $this->preview( $id, $set( array( 'id' => $new ) ) );
+		$this->assertLine( '"' . $image['url'] . '" to "' . wp_get_attachment_url( $new ) . '"', $lines );
+		$this->assertOk( $this->change( $id, $set( array( 'id' => $new ) ) ) );
+		$this->assertSame( wp_get_attachment_url( $new ), $this->find( $id, 'imag001' )['settings']['image']['url'] );
+	}
+
+	public function test_an_address_on_its_own_is_fine_where_elementor_shows_it(): void {
+		$id   = $this->gallery_of_everything();
+		$file = array( 'id' => '', 'url' => 'https://images.example.com/a.jpg' );
+		$all  = self::places();
+		foreach ( array( 'widget', 'container background', 'carousel', 'video poster', 'WordPress image' ) as $name ) {
+			$this->assertOk( $this->change( $id, $this->set_file( $all[ $name ], $file ) ) );
+			$this->assertStringContainsString( $file['url'], wp_json_encode( $this->find( $id, $all[ $name ][0] )['settings'], JSON_UNESCAPED_SLASHES ) );
+		}
+		$state = $this->state( $id );
+		foreach ( array( 'gallery', 'text path', 'svg icon', 'icon in a list item' ) as $name ) {
+			$this->assertRefused( 'bad_media', $this->change( $id, $this->set_file( $all[ $name ], $file ) ), $id, $state );
+		}
+		$this->assertRefused( 'bad_media', $this->change( $id, $this->set_file( $all['gallery'], array( 'id' => '' ) ) ), $id, $state );
+		$this->assertOk( $this->change( $id, array( array( 'op' => 'update', 'id' => 'icon001', 'settings' => array( 'selected_icon' => array( 'value' => 'fas fa-heart', 'library' => 'fa-solid' ) ) ) ) ) );
+	}
+
+	public function test_every_address_of_the_same_file_is_accepted_and_no_other(): void {
+		$file  = $this->upload( 'boat.jpg' );
+		$other = $this->upload( 'boat.jpg.jpg' );
+		$url   = wp_get_attachment_url( $file );
+		$dir   = dirname( $url );
+		$cdn   = static function ( $address, $id ) use ( $file ) {
+			return $id === $file ? 'https://cdn.example.net/media/boat.jpg?sig=abc' : $address;
+		};
+		$good  = array( $url, set_url_scheme( $url, 'https' ), set_url_scheme( $url, 'http' ), $dir . '/medium-boat.jpg', $dir . '/original-boat.jpg', $url . '?ver=2' );
+		$bad   = array(
+			wp_get_attachment_url( $other ),
+			'https://elsewhere.example.net/wp-content/uploads/2026/12/boat.jpg',
+			'https://cdn.example.net/media/boat.jpg',
+			$dir . '/../12/boat.jpg',
+			$dir . '/boat.jpg%3F/../../01/secret.jpg',
+			$dir . '/boat.jpg%2F..%2Fother.jpg',
+			$dir . '/large-boat.jpg',
+			'ftp:' . substr( $url, strpos( $url, '//' ) ),
+			' ' . $url,
+		);
+		$id    = $this->gallery_of_everything();
+		$place = self::places()['widget'];
+		$state = $this->state( $id );
+		foreach ( $bad as $address ) {
+			$this->assertRefused( 'bad_media', $this->change( $id, $this->set_file( $place, array( 'id' => $file, 'url' => $address ) ) ), $id, $state );
+		}
+		foreach ( $good as $address ) {
+			$this->assertIsArray( Elementor::preview_page( array( 'post_id' => $id, 'operations' => $this->set_file( $place, array( 'id' => $file, 'url' => $address ) ) ) ), $address );
+		}
+		add_filter( 'wp_get_attachment_url', $cdn, 10, 2 );
+		foreach ( array_merge( $good, array( 'https://cdn.example.net/media/boat.jpg?sig=abc', 'http://CDN.example.net/media/boat.jpg?sig=later', 'https://cdn.example.net/media/medium-boat.jpg' ) ) as $address ) {
+			$this->assertIsArray( Elementor::preview_page( array( 'post_id' => $id, 'operations' => $this->set_file( $place, array( 'id' => $file, 'url' => $address ) ) ) ), $address );
+		}
+		remove_filter( 'wp_get_attachment_url', $cdn, 10 );
+	}
+
+	public function test_a_copy_of_a_split_file_is_refused_and_a_move_names_the_file(): void {
+		$shown  = $this->upload( 'shown.jpg' );
+		$other  = $this->upload( 'other.jpg' );
+		$split  = array( 'id' => $other, 'url' => wp_get_attachment_url( $shown ) );
+		$whole  = array( 'id' => $shown, 'url' => wp_get_attachment_url( $shown ) );
+		$icons  = array( array( '_id' => 'aaa', 'text' => 'One', 'selected_icon' => array( 'value' => $split, 'library' => 'svg' ) ), array( '_id' => 'bbb', 'text' => 'Two' ) );
+		$id     = $this->build(
+			array(
+				self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => $split ) ), self::widget( 'head001', 'heading', array( 'title' => 'Hi' ) ) ) ),
+				self::box( 'box0002', 'container', array( self::widget( 'list001', 'icon-list', array( 'icon_list' => $icons ) ) ) ),
+				self::box( 'box0003', 'container', array( self::widget( 'imag003', 'image', array( 'image' => $whole ) ) ), array( 'background_background' => 'classic', 'background_image' => $whole ) ),
+			)
+		);
+		$state  = $this->state( $id );
+		foreach ( array( 'imag001', 'box0001', 'list001', 'box0002' ) as $element ) {
+			$this->assertRefused( 'bad_media', $this->change( $id, array( array( 'op' => 'duplicate', 'id' => $element ) ) ), $id, $state );
+		}
+		$new_item = array( array( 'op' => 'update', 'id' => 'list001', 'settings' => array( 'icon_list' => array( array_merge( $icons[0], array( '_id' => 'ccc' ) ) ) ) ) );
+		$this->assertRefused( 'bad_media', $this->change( $id, $new_item ), $id, $state );
+
+		list( $lines ) = $this->preview( $id, array( array( 'op' => 'move', 'id' => 'box0001', 'position' => 2 ), array( 'op' => 'move', 'id' => 'list001', 'parent' => 'box0003' ) ) );
+		$this->assertLine( 'In the moved Image. Choose Image: ' . wp_get_attachment_url( $other ) . ' (media library item #' . $other . ', but stored with the address of another file: ' . $split['url'] . ')', $lines );
+		$this->assertLine( 'In the moved Icon List "One, Two". Icon: ' . wp_get_attachment_url( $other ), $lines );
+
+		$this->assertOk( $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'box0003' ) ) ) );
+		$text = array( 'op' => 'update', 'id' => 'list001', 'settings' => array( 'icon_list' => array( 'bbb' => array( 'text' => 'Three' ) ) ) );
+		$this->assertOk( $this->change( $id, array( $text, array( 'op' => 'update', 'id' => 'imag001', 'settings' => array( 'align' => 'center' ) ) ) ) );
+		$this->assertSame( $split, $this->find( $id, 'imag001' )['settings']['image'], 'what a call does not touch stays as it is' );
+		$this->assertSame( $icons[0], $this->find( $id, 'list001' )['settings']['icon_list'][0] );
+	}
+
+	public function test_a_change_of_the_id_alone_is_named(): void {
+		$one   = $this->upload( 'shared.jpg' );
+		$two   = $this->upload( 'shared.jpg' );
+		$url   = wp_get_attachment_url( $one );
+		$id    = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => array( 'id' => $one, 'url' => $url ) ) ) ) ) ) );
+		$edit  = array( array( 'op' => 'update', 'id' => 'imag001', 'settings' => array( 'image' => array( 'id' => $two ) ) ) );
+		$words = sprintf( 'Choose Image: "%s" stays the address, but the media library item changes from #%d to #%d', $url, $one, $two );
+
+		list( $lines ) = $this->preview( $id, $edit );
+		$this->assertLine( $words, $lines );
+		$done = $this->assertOk( $this->change( $id, $edit ) );
+		$this->assertStringContainsString( $words, wp_specialchars_decode( Diff::render( Journal::get_change( $done['change_id'] ) ), ENT_QUOTES ) );
+	}
+
+	public function test_the_activity_screen_names_the_file_behind_the_id(): void {
+		$shown = $this->upload( 'shown.jpg' );
+		$other = $this->upload( 'other.jpg' );
+		$split = array( 'id' => $other, 'url' => wp_get_attachment_url( $shown ) );
+		$id    = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => $split ) ) ) ) ) );
+		$done  = $this->assertOk( $this->change( $id, array( array( 'op' => 'update', 'id' => 'imag001', 'settings' => array( 'image' => array( 'id' => $shown ) ) ) ) ) );
+		$html  = wp_specialchars_decode( Diff::render( Journal::get_change( $done['change_id'] ) ), ENT_QUOTES );
+		$this->assertStringContainsString( '"' . wp_get_attachment_url( $other ) . ' (media library item #' . $other, $html );
+		$this->assertStringContainsString( 'to "' . $split['url'] . '"', $html );
+	}
+
+	public function test_what_the_owner_approves_is_the_image_on_the_page(): void {
+		$this->require_approval();
+		Context::set( new Context( 'elementor-image', 'app-password', $this->admin_id, 'cred' ) );
+		$old  = $this->upload( 'old.jpg' );
+		$new  = $this->upload( 'new.jpg' );
+		$id   = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'imag001', 'image', array( 'image' => array( 'id' => $old, 'url' => wp_get_attachment_url( $old ) ) ) ) ) ) ), array( 'post_status' => 'publish' ) );
+		$edit = array( array( 'op' => 'update', 'id' => 'imag001', 'settings' => array( 'image' => array( 'id' => $new ) ) ) );
+		$held = $this->change( $id, $edit );
+		$this->approve( $held );
+		$this->assertStringContainsString( '2026/12/new.jpg', $held->get_error_message() );
+
+		update_post_meta( $new, '_wp_attached_file', '2026/12/swapped.jpg' );
+		$again = $this->change( $id, $edit );
+		$this->approve( $again );
+		$this->assertStringContainsString( '2026/12/swapped.jpg', $again->get_error_message(), 'the approval was for another file' );
+		$this->assertOk( $this->change( $id, $edit ) );
+
+		$html = Plugin::$instance->frontend->get_builder_content( $id );
+		$this->assertStringContainsString( 'swapped.jpg', $html );
+		$this->assertStringNotContainsString( 'old.jpg', $html );
+	}
+
+	public function test_a_long_file_name_that_gets_masked_is_named_by_its_number(): void {
+		$name = 'the-whole-team-at-the-autumn-gathering-by-the-lake.jpg';
+		$file = $this->upload( $name );
+		$id   = $this->gallery_of_everything();
+		$all  = self::places();
+		foreach ( array( 'widget', 'carousel', 'icon in a list item', 'WordPress image' ) as $place ) {
+			list( $lines, $facts ) = $this->preview( $id, $this->set_file( $all[ $place ], array( 'id' => $file ) ) );
+			$this->assertLine( 'media library item #' . $file . ': http', $lines );
+			$this->assertStringNotContainsString( $name, implode( "\n", $lines ), $place );
+			$this->assertArrayHasKey( 'Partly hidden', $facts, $place );
+		}
+		$short = $this->upload( 'team.jpg' );
+		list( $lines, $facts ) = $this->preview( $id, $this->set_file( $all['widget'], array( 'id' => $short ) ) );
+		$this->assertStringNotContainsString( 'media library item', implode( "\n", $lines ) );
+		$this->assertArrayNotHasKey( 'Partly hidden', $facts );
+	}
+
+
+	public function test_a_wordpress_gallery_names_its_files(): void {
+		$one   = $this->upload( 'one.jpg' );
+		$two   = $this->upload( 'two.jpg' );
+		$id    = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'wpga001', 'wp-widget-media_gallery', array() ) ) ) ) );
+		$state = $this->state( $id );
+		$set   = static function ( array $ids ): array {
+			return array( array( 'op' => 'update', 'id' => 'wpga001', 'settings' => array( 'wp' => array( 'ids' => $ids ) ) ) );
+		};
+		$this->assertRefused( 'bad_media', $this->change( $id, $set( array( $one, 99999999 ) ) ), $id, $state );
+		list( $lines ) = $this->preview( $id, $set( array( $one, $two ) ) );
+		$this->assertLine( '#' . $two . ' ' . wp_get_attachment_url( $two ), $lines );
+		$this->assertOk( $this->change( $id, $set( array( $one, $two ) ) ) );
+	}
+
+	public function test_an_id_next_to_a_link_is_shown_as_it_is(): void {
+		$file = $this->upload( 'file.jpg' );
+		$id   = $this->classic();
+		list( $lines ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => array( 'link' => array( 'url' => 'https://example.com/new', 'id' => $file ) ) ) ) );
+		$this->assertLine( '"url":"https://example.com/new"', $lines );
+		$this->assertLine( '"id":' . $file, $lines );
+	}
+
+	public function test_page_settings_and_the_site_style_take_no_files(): void {
+		$this->grant_network_power();
+		$file  = $this->upload( 'file.jpg' );
+		$image = array( 'id' => $file, 'url' => wp_get_attachment_url( $file ) );
+		$id    = $this->classic();
+		$state = $this->state( $id );
+		$kit   = get_post_meta( $this->kit, '_elementor_page_settings', true );
+		foreach ( array( 'background_image', 'post_featured_image' ) as $key ) {
+			$this->assertWPError( $this->run_ability( 'update-elementor-page-settings', array( 'post_id' => $id, 'hide_title' => true, $key => $image ) ) );
+		}
+		foreach ( array( 'site_logo', 'site_favicon', 'body_background_image' ) as $key ) {
+			$this->assertWPError( $this->update_style( array( 'colors' => array( array( 'id' => 'primary', 'color' => '#112233' ) ), $key => $image ) ) );
+		}
+		$this->assertSame( $state, $this->state( $id ) );
+		$this->assertSame( $kit, get_post_meta( $this->kit, '_elementor_page_settings', true ) );
+	}
+
 	/* Permissions ------------------------------------------------------------ */
 
 	public function test_writes_are_refused_without_the_right_to_edit(): void {
