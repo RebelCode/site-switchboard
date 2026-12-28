@@ -389,6 +389,76 @@ class Test_Data_Lifecycle extends TestCase {
 		$this->assertSame( array(), Privacy::export( 'nobody@example.com', 1 )['data'] );
 	}
 
+	public function test_an_export_masks_other_people_in_previews_and_snapshots(): void {
+		global $wpdb;
+		list( $subject, $email ) = $this->subject();
+		Settings::update( array( 'share_customer_contact' => true ) );
+
+		$approval = $this->approval( $subject, wp_json_encode( array( 'note' => 'hello' ) ) );
+		$wpdb->update(
+			Schema::table( 'approvals' ),
+			array(
+				'preview' => wp_json_encode(
+					array(
+						'title'  => 'Card',
+						'facts'  => array( array( 'label' => 'Emailed to', 'value' => 'buyer@example.org' ) ),
+						'code'   => "mail {$email} and buyer@example.org",
+						'masked' => array( 'title' => 'Card', 'facts' => array( array( 'label' => 'Emailed to', 'value' => 'b***@e***.org' ) ), 'code' => '' ),
+					)
+				),
+			),
+			array( 'id' => $approval )
+		);
+		Journal::record( 'site-switchboard/update-user', 'user', '5', array( 'user_email' => 'buyer@example.org' ), array( 'user_email' => $email ) );
+
+		$values = wp_json_encode( Privacy::export( $email, 1 )['data'] );
+		$this->assertStringNotContainsString( 'buyer@example.org', $values );
+		$this->assertStringContainsString( $email, $values );
+		$this->assertStringContainsString( 'b***@e***', $values );
+	}
+
+	public function test_an_export_masks_other_people_in_every_payload_column(): void {
+		global $wpdb;
+		list( $subject, $email ) = $this->subject();
+		Settings::update( array( 'share_customer_contact' => true ) );
+		$prefixed = 'joint.' . $email;
+		$longer   = $email . '.au';
+
+		$id = $this->approval( $subject, wp_json_encode( array( 'own' => $email, 'cc' => 'carol@example.org', 'a' => $prefixed, 'b' => $longer ) ) );
+		$wpdb->update(
+			Schema::table( 'approvals' ),
+			array( 'preview' => wp_json_encode( array( 'title' => 'Card', 'facts' => array(), 'code' => 'Ring Dan Vella on +356 2123 4567' ) ) ),
+			array( 'id' => $id )
+		);
+		Audit::log(
+			'note',
+			array(
+				'to'     => $email,
+				'also'   => 'erin@example.org',
+				'before' => $prefixed,
+				'after'  => $longer,
+			)
+		);
+		$this->approval( $subject, 'not JSON: ' . $email . ' and frank@example.org' );
+		$this->approval( $subject, 'plain words for ' . $email );
+
+		$items  = Privacy::export( $email, 1 )['data'];
+		$values = array();
+		foreach ( $items as $item ) {
+			foreach ( $item['data'] as $pair ) {
+				$values[] = (string) $pair['value'];
+			}
+		}
+		$all = implode( "\n", $values );
+		foreach ( array( $prefixed, $longer, 'carol@example.org', 'erin@example.org', 'frank@example.org', 'Dan Vella', '2123 4567' ) as $other ) {
+			$this->assertStringNotContainsString( $other, $all );
+		}
+		$this->assertStringContainsString( '"own":"' . $email . '"', $all );
+		$this->assertStringContainsString( '"to":"' . $email . '"', $all );
+		$this->assertContains( 'plain words for ' . $email, $values );
+		$this->assertStringContainsString( 'not JSON: ', $all );
+	}
+
 	public function test_lookalike_addresses_are_neither_exported_nor_erased(): void {
 		list( , $email ) = $this->subject();
 
@@ -396,12 +466,16 @@ class Test_Data_Lifecycle extends TestCase {
 		$longer   = $this->approval( $this->admin_id, wp_json_encode( array( 'email' => $email . '.au' ) ) );
 		$exact    = $this->approval( $this->admin_id, wp_json_encode( array( 'email' => $email ) ) );
 		$quoted   = $this->approval( $this->admin_id, wp_json_encode( array( 'note' => 'mail ' . $email . '. thanks' ) ) );
+		$irish    = $this->approval( $this->admin_id, wp_json_encode( array( 'email' => "o'" . $email ) ) );
+		$marked   = $this->approval( $this->admin_id, wp_json_encode( array( 'note' => "mail '" . $email . "' today" ) ) );
 
 		$ids = wp_list_pluck( Privacy::export( $email, 1 )['data'], 'item_id' );
 		$this->assertContains( 'site-switchboard-approvals-' . $exact, $ids );
 		$this->assertContains( 'site-switchboard-approvals-' . $quoted, $ids );
 		$this->assertNotContains( 'site-switchboard-approvals-' . $prefixed, $ids );
 		$this->assertNotContains( 'site-switchboard-approvals-' . $longer, $ids );
+		$this->assertNotContains( 'site-switchboard-approvals-' . $irish, $ids );
+		$this->assertContains( 'site-switchboard-approvals-' . $marked, $ids );
 
 		$result = Privacy::erase( $email );
 		$this->assertTrue( $result['done'] );
@@ -409,6 +483,8 @@ class Test_Data_Lifecycle extends TestCase {
 		$this->assertNull( Guard::get_approval( $quoted ) );
 		$this->assertNotNull( Guard::get_approval( $prefixed ) );
 		$this->assertNotNull( Guard::get_approval( $longer ) );
+		$this->assertNotNull( Guard::get_approval( $irish ) );
+		$this->assertNull( Guard::get_approval( $marked ) );
 	}
 
 	public function test_a_full_page_of_lookalikes_does_not_keep_the_eraser_looping(): void {

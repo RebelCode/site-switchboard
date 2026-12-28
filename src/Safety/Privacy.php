@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Safety;
 
+use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Auth\Store;
 use RebelCode\SiteSwitchboard\Schema;
 
@@ -278,7 +279,7 @@ final class Privacy {
 	 * @param array<string,mixed> $row
 	 */
 	private static function holds_email( array $table, array $row, string $email ): bool {
-		$pattern = '/(?<![A-Za-z0-9._%+\-])' . preg_quote( $email, '/' ) . '(?![A-Za-z0-9\-]|\.[A-Za-z0-9])/i';
+		$pattern = self::address_pattern( $email );
 		foreach ( $table['payload'] as $column ) {
 			$raw     = (string) $row[ $column ];
 			$decoded = json_decode( $raw, true );
@@ -314,6 +315,58 @@ final class Privacy {
 			$out = array_merge( $out, self::strings( $item ) );
 		}
 		return $out;
+	}
+
+	/**
+	 * A stored payload with other people's contact details masked, whether or
+	 * not the site shows them to AI agents.
+	 */
+	private static function without_others( string $stored, string $email, bool $preview ): string {
+		$value = json_decode( $stored, true );
+		$json  = null !== $value || 'null' === trim( $stored );
+		if ( ! $json ) {
+			$value = $stored;
+		}
+		// Names and phone numbers are told by their key, so a preview's plain text code stays out, as it does from the masked copy.
+		if ( $preview && is_array( $value ) ) {
+			$value = is_array( $value['masked'] ?? null ) ? $value['masked'] : $value;
+			unset( $value['code'] );
+		}
+		add_filter( 'site_switchboard_share_customer_contact', '__return_false', PHP_INT_MAX );
+		$masked = Redact::personal( $value, array(), true );
+		remove_filter( 'site_switchboard_share_customer_contact', '__return_false', PHP_INT_MAX );
+		$kept = self::keeping_own( $value, $masked, $email );
+		return $json ? (string) wp_json_encode( $kept, JSON_UNESCAPED_SLASHES ) : (string) $kept;
+	}
+
+	/**
+	 * The masked copy, with every string whose only address is this person's
+	 * left as it was.
+	 *
+	 * @param mixed $value
+	 * @param mixed $masked
+	 * @return mixed
+	 */
+	private static function keeping_own( $value, $masked, string $email ) {
+		if ( is_array( $value ) && is_array( $masked ) ) {
+			foreach ( $masked as $key => $item ) {
+				$masked[ $key ] = self::keeping_own( $value[ $key ] ?? null, $item, $email );
+			}
+			return $masked;
+		}
+		if ( ! is_string( $value ) || ! preg_match( self::address_pattern( $email ), $value ) ) {
+			return $masked;
+		}
+		$rest = preg_replace( self::address_pattern( $email ), ' ', $value );
+		return null !== $rest && array() === Redact::contact_spans( $rest ) ? $value : $masked;
+	}
+
+	/**
+	 * Matches the whole address only, not one that merely contains it. A quote
+	 * before it is part of a longer address only when something comes before the quote.
+	 */
+	private static function address_pattern( string $email ): string {
+		return '/(?<![A-Za-z0-9._%+\-])(?<![A-Za-z0-9._%+\-]\')' . preg_quote( $email, '/' ) . '(?![A-Za-z0-9\-]|\.[A-Za-z0-9])/i';
 	}
 
 	/**
@@ -375,7 +428,7 @@ final class Privacy {
 			foreach ( $table['payload'] as $column ) {
 				$data[] = array(
 					'name'  => $column,
-					'value' => (string) $row[ $column ],
+					'value' => self::without_others( (string) $row[ $column ], $email, 'preview' === $column ),
 				);
 			}
 		}

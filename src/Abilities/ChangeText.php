@@ -18,7 +18,9 @@ defined( 'ABSPATH' ) || exit;
  *
  * Every line of text is indented by two spaces and no other line is, so text
  * can't pass itself off as a marker. A side that doesn't exist has " (none)"
- * after its marker. Parts are separated by nothing but the line break.
+ * after its marker. A text that is shown though the call leaves it as it is has
+ * the one marker "=== kept" instead of the two sides. Parts are separated by
+ * nothing but the line break.
  */
 final class ChangeText {
 
@@ -26,6 +28,10 @@ final class ChangeText {
 		return '=== ' . str_replace( array( "\r", "\n" ), ' ', $name ) . "\n"
 			. self::side( '--- before', $before )
 			. self::side( '+++ after', $after );
+	}
+
+	public static function kept( string $name, string $text ): string {
+		return '=== ' . str_replace( array( "\r", "\n" ), ' ', $name ) . "\n" . self::side( '=== kept', $text );
 	}
 
 	/**
@@ -39,7 +45,7 @@ final class ChangeText {
 	 * The parts of a code field, a side that doesn't exist as null. Anything
 	 * that joining them again would not give back exactly is null as a whole.
 	 *
-	 * @return array<int,array{name:string,before:?string,after:?string}>|null
+	 * @return array<int,array{name:string,before:?string,after:?string,kept?:bool}>|null
 	 */
 	public static function parse( string $code ): ?array {
 		$lines    = explode( "\n", $code );
@@ -51,7 +57,8 @@ final class ChangeText {
 				return null;
 			}
 			$section = array( 'name' => substr( $lines[ $at++ ], 4 ) );
-			foreach ( array(
+			$kept    = '=== kept' === ( $lines[ $at ] ?? '' );
+			foreach ( $kept ? array( 'after' => '=== kept' ) : array(
 				'before' => '--- before',
 				'after'  => '+++ after',
 			) as $side => $marker ) {
@@ -69,11 +76,15 @@ final class ChangeText {
 				}
 				$section[ $side ] = implode( "\n", $text );
 			}
+			if ( $kept ) {
+				$section['before'] = $section['after'];
+				$section['kept']   = true;
+			}
 			$sections[] = $section;
 		}
 		$again = '';
 		foreach ( $sections as $section ) {
-			$again .= self::section( $section['name'], $section['before'], $section['after'] );
+			$again .= isset( $section['kept'] ) ? self::kept( $section['name'], (string) $section['after'] ) : self::section( $section['name'], $section['before'], $section['after'] );
 		}
 		return $sections && $again === $code ? $sections : null;
 	}
