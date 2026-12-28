@@ -315,17 +315,20 @@ final class ElementorKit {
 				$kit     = self::kit();
 				$control = is_wp_error( $kit ) ? array() : ( ElementorSettings::controls_of( $kit )[ $list ] ?? array() );
 				$default = Support::arr( $control['default'] ?? null );
-				$old     = array_column( Support::arr( $before[ $list ] ?? $default ), null, '_id' );
-				$new     = array_column( Support::arr( $after[ $list ] ?? $default ), null, '_id' );
+				$old     = ElementorSettings::by_id( array_filter( Support::arr( $before[ $list ] ?? $default ), 'is_array' ) );
+				$new     = ElementorSettings::by_id( array_filter( Support::arr( $after[ $list ] ?? $default ), 'is_array' ) );
 				foreach ( array_diff_key( $old, $new ) as $id => $item ) {
 					/* translators: %s: element */
 					$lines[] = sprintf( __( 'Removed %s', 'site-switchboard' ), (string) ( $item['title'] ?? $id ) );
 				}
 				foreach ( $new as $id => $item ) {
 					$code = (bool) ElementorSettings::code_in( '', array( $list => array( $old[ $id ] ?? array(), $item ) ), array( $list => $control ) );
+					$from = $old[ $id ]['_id'] ?? '';
+					$name = $item['_id'] ?? '';
+					$name = $name === $from || ElementorSettings::is_plain_name( $name ) ? array() : array( 'id' => is_scalar( $name ) ? $name : '' );
 					unset( $item['_id'] );
 					if ( ! isset( $old[ $id ] ) ) {
-						$lines[] = self::marked( self::added_line( $kind, $item + ( ElementorSettings::is_plain_name( $id ) ? array() : array( 'id' => $id ) ) ), $code );
+						$lines[] = self::marked( self::added_line( $kind, $item + $name ), $code );
 						continue;
 					}
 					$was  = array_diff_key( $old[ $id ], array( '_id' => '' ) );
@@ -337,8 +340,8 @@ final class ElementorKit {
 						},
 						ARRAY_FILTER_USE_BOTH
 					);
-					if ( $diff ) {
-						$lines[] = self::marked( self::changed_line( $kind, (string) ( $was['title'] ?? $id ), $was, $diff ), $code );
+					if ( $diff || $name ) {
+						$lines[] = self::marked( self::changed_line( $kind, (string) ( $was['title'] ?? $id ), $was + array( 'id' => $from ), $diff + $name ), $code );
 					}
 				}
 			}

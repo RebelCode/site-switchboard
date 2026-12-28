@@ -222,21 +222,29 @@ final class ElementorParts {
 		$style = $style || null !== $printed;
 		$names = $printed ?? $names;
 		if ( ! is_array( $value ) ) {
-			// Elementor drops these from a variable, which can join what was around them.
-			$joined = $style && is_string( $value ) ? (string) preg_replace( '/%[a-f0-9]{2}/i', '', $value ) : $value;
-			$unsafe = ElementorSettings::is_unsafe( $value, $key, $style ) || ElementorSettings::is_unsafe( $joined, $key, $style );
-			return $unsafe || ( in_array( $key, $names, true ) && ! ElementorSettings::is_plain_name( $value ) ) ? array( $key . ':' . $value ) : array();
+			return self::is_unsafe( $value, $key, $style ) || ( in_array( $key, $names, true ) && ! ElementorSettings::is_plain_name( $value ) ) ? array( $key . ':' . $value ) : array();
 		}
 		$is_map = 0 === strpos( str_replace( '_elementor_', '', $key ), 'global_classes_labels' );
 		$found  = array();
 		foreach ( $value as $name => $item ) {
-			if ( is_string( $name ) && ElementorSettings::is_unsafe( $name, '', $style ) ) {
+			if ( is_string( $name ) && self::is_unsafe( $name, '', $style ) ) {
 				$found[] = array( 'name:' . $name );
 			}
 			$inner   = is_string( $name ) && 'value' !== $name ? $name : $key;
 			$found[] = self::code_in( $item, $is_map ? 'label' : $inner, $style, $names );
 		}
 		return $found ? array_merge( ...$found ) : array();
+	}
+
+	/**
+	 * Elementor cleans a variable before it prints it, and dropping a part can
+	 * join what was around it, so both forms are checked.
+	 *
+	 * @param mixed $value
+	 */
+	private static function is_unsafe( $value, string $key, bool $style ): bool {
+		return ElementorSettings::is_unsafe( $value, $key, $style )
+			|| ( $style && is_string( $value ) && ElementorSettings::is_unsafe( sanitize_text_field( $value ), $key, true ) );
 	}
 
 	/**

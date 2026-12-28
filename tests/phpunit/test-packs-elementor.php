@@ -1939,6 +1939,145 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertOk( $this->without_code_rights( fn() => $edit( 'rgba(1, 2, 3, 0.5)' ) ) );
 	}
 
+	private function assertRestoreIsCode( int $id, int $revision, string $shown, string $what ): void {
+		$this->assertRefused( 'code_not_allowed', $this->without_code_rights( fn() => $this->put_back( $id, $revision ) ), $id, $this->state( $id ) );
+		list( , $lines, $facts ) = $this->card( $this->put_back( $id, $revision ) );
+		$this->assertLine( '(contains code)', $lines );
+		$this->assertLine( $shown, $lines );
+		$this->assertStringContainsString( 'puts code', $facts['Contains code'] ?? '', $what );
+	}
+
+	private function assertRestoreIsOrdinary( int $id, int $revision, string $what ): void {
+		$held = $this->without_code_rights( fn() => $this->put_back( $id, $revision ) );
+		$this->assertWPError( $held );
+		$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $what . ': ' . $held->get_error_message() );
+		list( , $lines, $facts ) = $this->card( $held );
+		$this->assertStringNotContainsString( 'contains code', implode( "\n", $lines ), $what );
+		$this->assertArrayNotHasKey( 'Contains code', $facts, $what );
+	}
+
+	public function test_a_variable_is_checked_as_elementor_cleans_it(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-cleaned', 'app-password', $this->admin_id, 'cred' ) );
+		$hidden = 'red/%a%aaa*';
+		$this->assertSame( 'red/*', sanitize_text_field( $hidden ), 'control: WordPress strips it more than once' );
+		$cases = array(
+			'value'      => $this->variables( $hidden ),
+			'label'      => $this->variables( 'red', $hidden ),
+			'deleted id' => $this->variables( 'red', 'brand', $hidden, array( 'deleted_at' => '2026-01-01 00:00:00' ) ),
+		);
+		foreach ( $cases as $what => $then ) {
+			$this->site_style( $then );
+			$revision = $this->revision( $this->kit );
+			$this->site_style( $this->variables( 'blue' ) );
+			$this->assertRestoreIsCode( $this->kit, $revision, '%a%aaa*', $what );
+		}
+		foreach ( array( 'calc(100% / 3)', 'calc(2 * 1rem)', '50%' ) as $value ) {
+			$this->site_style( $this->variables( $value ) );
+			$revision = $this->revision( $this->kit );
+			$this->site_style( $this->variables( 'blue' ) );
+			$this->assertRestoreIsOrdinary( $this->kit, $revision, $value );
+		}
+	}
+
+	public function test_an_encoded_character_that_ends_a_style_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-encoded', 'app-password', $this->admin_id, 'cred' ) );
+		$button = static function ( string $color ): array {
+			return array( self::box( 'box0001', 'container', array( self::widget( 'butt001', 'button', array( 'text' => 'Go', 'button_text_color' => $color ) ) ) ) );
+		};
+		$hidden = 'red&amp;position:fixed';
+
+		list( $id, $revision ) = $this->page_and_revision( $button( 'blue' ), $button( $hidden ) );
+		$this->design( $id, $button( $hidden ) );
+		$this->assertStringContainsString( 'position:fixed', $this->stylesheet( $id ), 'control: Elementor prints it as a rule of its own' );
+		$this->design( $id, $button( 'blue' ) );
+		$this->assertRestoreIsCode( $id, $revision, $hidden, 'restore' );
+		$edit = fn( string $color ) => $this->change( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => array( 'button_text_color' => $color ) ) ) );
+		$this->assertRefused( 'unsafe_value', $this->without_code_rights( fn() => $edit( $hidden ) ), $id, $this->state( $id ) );
+
+		list( $id, $revision ) = $this->page_and_revision( $button( 'blue' ), $button( 'rgba(1, 2, 3, 0.5)' ) );
+		$this->assertRestoreIsOrdinary( $id, $revision, 'an ordinary colour' );
+		$held = $this->without_code_rights( fn() => $edit( 'rgba(1, 2, 3, 0.5)' ) );
+		$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code() );
+	}
+
+	public function test_a_link_to_the_site_style_that_is_more_than_an_id_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-links', 'app-password', $this->admin_id, 'cred' ) );
+		$button = static function ( string $link ): array {
+			return array( self::box( 'box0001', 'container', array( self::widget( 'butt001', 'button', array( 'text' => 'Go', '__globals__' => array( 'button_text_color' => $link ) ) ) ) ) );
+		};
+		$icons  = static function ( string $link ): array {
+			return array( self::box( 'box0001', 'container', array( self::widget( 'soci001', 'social-icons', array( 'social_icon_list' => array( array( '_id' => 'item001', 'item_icon_color' => 'custom', '__globals__' => array( 'item_icon_primary_color' => $link ), 'social_icon' => array( 'value' => 'fab fa-x', 'library' => 'fa-brands' ) ) ) ) ) ) ) );
+		};
+		$plain  = 'globals/colors?id=primary';
+		$hidden = $plain . '&x=);} body{display:none';
+
+		foreach ( array( 'button' => $button, 'list item' => $icons ) as $what => $make ) {
+			list( $id, $revision ) = $this->page_and_revision( $make( '' ), $make( $hidden ) );
+			$this->design( $id, $make( $hidden ) );
+			$this->assertStringContainsString( 'body{display:none', $this->stylesheet( $id ), 'control: Elementor prints the link of the ' . $what );
+			$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'box0001' ) ) ) );
+			$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+			$this->design( $id, $make( '' ) );
+			$this->assertRestoreIsCode( $id, $revision, $hidden, $what );
+
+			list( $id, $revision ) = $this->page_and_revision( $make( '' ), $make( $plain . "\n" ) );
+			$this->assertRestoreIsCode( $id, $revision, $plain, $what . ', line break' );
+
+			list( $id, $revision ) = $this->page_and_revision( $make( '' ), $make( $plain ) );
+			$this->assertRestoreIsOrdinary( $id, $revision, $what );
+		}
+	}
+
+	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-item-names', 'app-password', $this->admin_id, 'cred' ) );
+		$icons = static function ( string $first ): array {
+			$items = array();
+			foreach ( array( $first, 'same', 'same' ) as $name ) {
+				$items[] = array( '_id' => $name, 'social_icon' => array( 'value' => 'fab fa-x', 'library' => 'fa-brands' ) );
+			}
+			return array( self::box( 'box0001', 'container', array( self::widget( 'soci001', 'social-icons', array( 'social_icon_list' => $items ) ) ) ) );
+		};
+
+		list( $id, $revision ) = $this->page_and_revision( $icons( 'item001' ), $icons( 'a{color:red} body' ) );
+		$this->assertRestoreIsCode( $id, $revision, 'item 1. Its name in the stylesheet (contains code)', 'name' );
+		list( , $lines ) = $this->card( $this->put_back( $id, $revision ) );
+		$this->assertLine( 'item001', $lines );
+		$this->assertLine( 'a{color:red} body', $lines );
+
+		list( $id, $revision ) = $this->page_and_revision( $icons( 'item001' ), $icons( 'item002' ) );
+		$this->assertRestoreIsOrdinary( $id, $revision, 'an ordinary name' );
+	}
+
+	public function test_fallback_fonts_and_colours_that_share_an_id_are_checked_and_shown(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-fallback', 'app-password', $this->admin_id, 'cred' ) );
+		$fonts  = static function ( string $fonts ): array {
+			return array( '_elementor_page_settings' => array( 'default_generic_fonts' => $fonts ) );
+		};
+		$colors = static function ( string $first ): array {
+			return array( '_elementor_page_settings' => array( 'custom_colors' => array( array( '_id' => 'brand1', 'title' => 'Brand', 'color' => $first ), array( '_id' => 'brand1', 'title' => 'Other', 'color' => '#445566' ) ) ) );
+		};
+		$out    = 'serif;} body{display:none';
+		foreach ( array( 'fonts' => $fonts, 'colours' => $colors ) as $what => $make ) {
+			$this->site_style( $make( $out ) );
+			$revision = $this->revision( $this->kit );
+			$this->site_style( $make( 'fonts' === $what ? 'Sans-serif' : '#112233' ) );
+			$this->assertRestoreIsCode( $this->kit, $revision, $out, $what );
+
+			$this->site_style( $make( 'fonts' === $what ? 'Georgia, serif' : '#778899' ) );
+			$revision = $this->revision( $this->kit );
+			$this->site_style( $make( 'fonts' === $what ? 'Sans-serif' : '#112233' ) );
+			$this->assertRestoreIsOrdinary( $this->kit, $revision, $what );
+		}
+	}
+
 	/**
 	 * @return array{0:mixed,1:string,2:mixed} The error, without the id in it.
 	 */

@@ -24,12 +24,16 @@ final class ElementorSettings {
 	/** Ends a string that was shortened for reading, so it can't be saved back over the full one. */
 	public const CUT = '[cut: ask for this setting by name]';
 
+	/** Elementor adds this site setting to every font family it prints. */
+	private const FALLBACK = 'default_generic_fonts';
+
 	private const DYNAMIC    = '__dynamic__';
 	private const GLOBALS    = '__globals__';
 	private const DEVICES    = '/_(?:widescreen|laptop|tablet_extra|tablet|mobile_extra|mobile)$/';
 	private const NO_VALUE   = array( 'section', 'tab', 'tabs', 'raw_html', 'heading', 'divider', 'button', 'alert', 'notice', 'deprecated_notice' );
 	private const ONE_VALUE  = array( 'text', 'textarea', 'wysiwyg', 'code', 'number', 'color', 'select', 'choose', 'switcher', 'font', 'date_time' );
 	private const HTML       = array( 'html', 'wp-widget-custom_html' );
+	private const GLOBAL_ID  = '#^globals/(?:colors|typography)\?id=[A-Za-z0-9_-]+$#D';
 	private const TYPOGRAPHY = '/^(.*)_(?:font_family|font_size|font_weight|text_transform|font_style|text_decoration|line_height|letter_spacing|word_spacing)(?:_[a-z_]+)?$/';
 
 	/**
@@ -85,7 +89,11 @@ final class ElementorSettings {
 				Performance::set_use_style_controls( false );
 			}
 		}
-		return self::mark_printed( (array) $stack['controls'] + (array) ( $stack['style_controls'] ?? array() ) );
+		$controls = self::mark_printed( (array) $stack['controls'] + (array) ( $stack['style_controls'] ?? array() ) );
+		if ( isset( $controls[ self::FALLBACK ] ) ) {
+			$controls[ self::FALLBACK ]['printed'] = true;
+		}
+		return $controls;
 	}
 
 	/**
@@ -523,8 +531,8 @@ final class ElementorSettings {
 	 * @param array<mixed> $items
 	 * @return array<mixed>
 	 */
-	private static function by_id( array $items ): array {
-		$ids = array_column( $items, '_id' );
+	public static function by_id( array $items ): array {
+		$ids = array_filter( array_column( $items, '_id' ), 'is_scalar' );
 		return $ids && count( $ids ) === count( $items ) && count( array_unique( $ids ) ) === count( $ids ) ? array_combine( $ids, $items ) : $items;
 	}
 
@@ -610,6 +618,13 @@ final class ElementorSettings {
 	}
 
 	/**
+	 * @param mixed $value
+	 */
+	private static function is_global( $value ): bool {
+		return is_string( $value ) && 1 === preg_match( self::GLOBAL_ID, $value );
+	}
+
+	/**
 	 * @param array<string,mixed>               $settings
 	 * @param mixed                             $entries
 	 * @param array<string,array<string,mixed>> $controls
@@ -622,7 +637,7 @@ final class ElementorSettings {
 				unset( $settings[ self::GLOBALS ][ $key ] );
 				continue;
 			}
-			if ( null === self::control( $controls, $key ) || ! is_string( $value ) || 1 !== preg_match( '#^globals/(?:colors|typography)\?id=[A-Za-z0-9_-]+$#', $value ) ) {
+			if ( null === self::control( $controls, $key ) || ! self::is_global( $value ) ) {
 				/* translators: %s: setting name */
 				return Support::error( 'bad_global', sprintf( __( '"%s" can only point to a site colour or font, written as globals/colors?id=primary or globals/typography?id=primary, on a setting this element has. Nothing was changed.', 'site-switchboard' ), $key ) );
 			}
@@ -812,8 +827,11 @@ final class ElementorSettings {
 		if ( 1 === preg_match( '#<\s*/?\s*(?:script|style|iframe|object|embed|form|link|meta|base|svg|math)\b#i', $text ) || 1 === preg_match( '#<[^>]*[\s/"\']on[a-z]+\s*=#i', $text ) ) {
 			return __( 'scripts, embeds and event handlers need an administrator who may post unfiltered HTML', 'site-switchboard' );
 		}
-		if ( $style && 1 === preg_match( '#[{}<>;\\\\]|/\*|@import|expression\s*\(#i', $text ) ) {
-			return __( 'custom CSS needs an administrator who may post unfiltered HTML', 'site-switchboard' );
+		// Elementor prints a style as it is stored, so what decoding uses up counts too.
+		foreach ( $style ? array( $text, $value ) : array() as $css ) {
+			if ( 1 === preg_match( '#[{}<>;\\\\]|/\*|@import|expression\s*\(#i', $css ) ) {
+				return __( 'custom CSS needs an administrator who may post unfiltered HTML', 'site-switchboard' );
+			}
 		}
 		return null;
 	}
@@ -864,6 +882,15 @@ final class ElementorSettings {
 						continue;
 					}
 					$found = array_merge( $found, self::code_parts( $name, (string) $field, $fields[ $field ] ?? array(), $part ) );
+				}
+			}
+			return $found;
+		}
+		if ( self::GLOBALS === $key ) {
+			$found = array();
+			foreach ( array_filter( (array) $value ) as $entry => $link ) {
+				if ( ! self::is_global( $link ) ) {
+					$found[] = $key . ' ' . $entry . ':' . Write::exact( $link );
 				}
 			}
 			return $found;
@@ -942,7 +969,11 @@ final class ElementorSettings {
 					$label = self::label( $controls, $entry );
 					/* translators: %s: setting name */
 					$label   = self::GLOBALS === $key ? sprintf( __( '%s (site style)', 'site-switchboard' ), $label ) : sprintf( __( '%s (dynamic)', 'site-switchboard' ), $label );
-					$lines[] = self::line( $label, $old[ $entry ] ?? null, $new[ $entry ] ?? null, self::DYNAMIC === $key, $whole );
+					$code    = self::DYNAMIC === $key;
+					foreach ( $stored as $side ) {
+						$code = $code || self::code_parts( $name, $key, array(), array( $entry => Support::arr( $side[ $key ] ?? null )[ $entry ] ?? null ) );
+					}
+					$lines[] = self::line( $label, $old[ $entry ] ?? null, $new[ $entry ] ?? null, $code, $whole );
 				}
 				continue;
 			}
@@ -988,8 +1019,9 @@ final class ElementorSettings {
 				/* translators: %s: list item */
 				$lines[] = sprintf( __( '%s: added', 'site-switchboard' ), $item );
 			}
-			if ( ! isset( $was[ $id ] ) && ! self::is_plain_name( $new['_id'] ?? '' ) ) {
-				$lines[] = $item . '. ' . self::line( __( 'Its name in the stylesheet', 'site-switchboard' ), null, $new['_id'], true, $whole );
+			$ids = array_map( static fn( $items ) => Support::arr( $items[ $id ] ?? null )['_id'] ?? null, $stored );
+			if ( $ids[0] !== $ids[1] && ! self::is_plain_name( $ids[1] ) ) {
+				$lines[] = $item . '. ' . self::line( __( 'Its name in the stylesheet', 'site-switchboard' ), $old['_id'] ?? null, $new['_id'] ?? null, true, $whole );
 			}
 			foreach ( self::describe( $name, $fields, array_values( array_diff( self::changed_keys( $old, $new ), array( '_id' ) ) ), $old, $new, $whole, array( Support::arr( $stored[0][ $id ] ?? null ), Support::arr( $stored[1][ $id ] ?? null ) ) ) as $line ) {
 				$lines[] = $item . '. ' . $line;
