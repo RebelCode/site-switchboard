@@ -9,6 +9,7 @@ use RebelCode\SiteSwitchboard\Abilities\GlobalStyles;
 use RebelCode\SiteSwitchboard\Abilities\Menus;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
+use RebelCode\SiteSwitchboard\Abilities\Support;
 use RebelCode\SiteSwitchboard\Abilities\Templates;
 use RebelCode\SiteSwitchboard\Abilities\TermSeo;
 use RebelCode\SiteSwitchboard\Migration\Importer;
@@ -34,6 +35,13 @@ final class Diff {
 		switch ( $change['object_type'] ?? '' ) {
 			case 'post':
 				return self::post( $before, $after );
+			case 'woo_coupon':
+				if ( null === $before && is_array( $after ) ) {
+					// Redaction blanks the emails whether there are any or not.
+					$stored = json_decode( (string) $change['after'], true );
+					return self::new_coupon( empty( $stored['email_restrictions'] ) ? array_diff_key( $after, array( 'email_restrictions' => true ) ) : $after );
+				}
+				return self::field_row( __( 'Data', 'site-switchboard' ), self::pretty( $before ), self::pretty( $after ) );
 			case 'option':
 				return self::option( (string) $change['object_id'], $before, $after );
 			case Elementor::PAGE_TYPE:
@@ -149,6 +157,53 @@ final class Diff {
 		}
 
 		return '' !== $html ? $html : self::note( __( 'No visible difference.', 'site-switchboard' ) );
+	}
+
+	/**
+	 * The fields of a new coupon that hold something.
+	 *
+	 * @param array<string,mixed> $coupon
+	 */
+	private static function new_coupon( array $coupon ): string {
+		$type   = (string) ( $coupon['discount_type'] ?? '' );
+		$types  = function_exists( 'wc_get_coupon_types' ) ? wc_get_coupon_types() : array();
+		$amount = (string) ( $coupon['amount'] ?? '' );
+		if ( 'percent' === $type ) {
+			$amount .= '%';
+		} elseif ( function_exists( 'get_woocommerce_currency' ) ) {
+			$amount .= ' ' . get_woocommerce_currency();
+		}
+		$status = get_post_status_object( (string) ( $coupon['status'] ?? '' ) );
+		$fields = array(
+			__( 'Code', 'site-switchboard' )                     => (string) ( $coupon['code'] ?? '' ),
+			__( 'Status', 'site-switchboard' )                   => (string) ( $status->label ?? $coupon['status'] ?? '' ),
+			__( 'Discount type', 'site-switchboard' )            => (string) ( $types[ $type ] ?? $type ),
+			__( 'Amount', 'site-switchboard' )                   => $amount,
+			__( 'Expires', 'site-switchboard' )                  => str_replace( 'T', ' ', substr( (string) ( $coupon['expires'] ?? '' ), 0, 16 ) ),
+			__( 'Usage limit', 'site-switchboard' )              => empty( $coupon['usage_limit'] ) ? '' : (string) $coupon['usage_limit'],
+			__( 'Usage limit per customer', 'site-switchboard' ) => empty( $coupon['usage_limit_per_user'] ) ? '' : (string) $coupon['usage_limit_per_user'],
+		);
+		foreach ( array(
+			'product_ids'                 => __( 'Products', 'site-switchboard' ),
+			'excluded_product_ids'        => __( 'Excluded products', 'site-switchboard' ),
+			'product_categories'          => __( 'Categories', 'site-switchboard' ),
+			'excluded_product_categories' => __( 'Excluded categories', 'site-switchboard' ),
+		) as $key => $label ) {
+			$names = array();
+			foreach ( (array) ( $coupon[ $key ] ?? array() ) as $id ) {
+				$term    = false !== strpos( $key, 'categories' ) ? get_term( (int) $id, 'product_cat' ) : null;
+				$name    = null === $term ? get_the_title( (int) $id ) : ( $term instanceof \WP_Term ? $term->name : '' );
+				$names[] = Support::text( $name ) . ' (#' . (int) $id . ')';
+			}
+			$fields[ $label ] = implode( ', ', $names );
+		}
+		$fields[ __( 'Allowed emails', 'site-switchboard' ) ] = self::flat( $coupon['email_restrictions'] ?? '' );
+
+		$html = self::note( __( 'Created', 'site-switchboard' ) );
+		foreach ( array_filter( $fields, 'strlen' ) as $label => $value ) {
+			$html .= self::field_row( $label, '', $value );
+		}
+		return $html;
 	}
 
 	/**
