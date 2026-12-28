@@ -354,6 +354,14 @@ final class Templates {
 		if ( TemplateMarkup::allowed( (string) $now['content'], (string) $before['content'] ) !== (string) $before['content'] ) {
 			return Journal::refuse( Journal::ERROR_CODE_NOT_ALLOWED );
 		}
+		// The rest of what an update checks. With raw HTML access the earlier state goes back as it was.
+		if ( ! current_user_can( 'unfiltered_html' ) && (
+			! BlockMarkup::change_ok( (string) $now['content'], (string) $before['content'] )
+			|| ( $before['title'] !== $now['title'] && sanitize_text_field( (string) $before['title'] ) !== $before['title'] )
+			|| ( $before['description'] !== $now['description'] && sanitize_textarea_field( (string) $before['description'] ) !== $before['description'] )
+		) ) {
+			return Journal::refuse( Journal::ERROR_CODE_NOT_ALLOWED );
+		}
 		$result = RawSave::run(
 			static function () use ( $before, $now ) {
 				return wp_update_post(

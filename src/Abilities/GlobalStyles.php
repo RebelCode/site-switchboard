@@ -306,6 +306,32 @@ final class GlobalStyles {
 	}
 
 	/**
+	 * Why this user may not make a change to the saved styles. An update and an
+	 * undo are both held to it.
+	 *
+	 * @param bool                $css_changes Whether the change touches additional CSS.
+	 * @param array<string,mixed> $css         The CSS values it leaves to check.
+	 * @param array<string,mixed> $patch       The settings and styles it writes.
+	 */
+	private static function refusal( bool $css_changes, array $css, array $patch ): ?\WP_Error {
+		if ( $css_changes ) {
+			if ( ! current_user_can( 'edit_css' ) ) {
+				return Support::error( 'css_forbidden', __( 'This connection\'s role cannot edit CSS, so nothing was changed.', 'site-switchboard' ), 403 );
+			}
+			if ( self::contains( array_values( $css ), '</' ) ) {
+				return Support::error( 'bad_value', __( 'CSS cannot contain closing tags.', 'site-switchboard' ) );
+			}
+		}
+		$unsafe = current_user_can( 'unfiltered_html' ) ? array() : self::unsafe_paths( $patch );
+		return $unsafe ? Support::error(
+			'unsafe_styles',
+			/* translators: %s: setting paths */
+			sprintf( __( 'WordPress does not let this role save these values, so nothing was changed: %s', 'site-switchboard' ), implode( ', ', array_slice( $unsafe, 0, 10 ) ) ),
+			403
+		) : null;
+	}
+
+	/**
 	 * @param array<string,mixed> $input
 	 * @return array{old:array<string,mixed>,new:array<string,mixed>}|\WP_Error
 	 */
@@ -328,26 +354,10 @@ final class GlobalStyles {
 		$old = self::data();
 		$new = self::merge( $old, $patch );
 
-		$old_css = self::css_values( $old );
 		$new_css = self::css_values( $new );
-		if ( Write::exact( $old_css ) !== Write::exact( $new_css ) ) {
-			if ( ! current_user_can( 'edit_css' ) ) {
-				return Support::error( 'css_forbidden', __( 'This connection\'s role cannot edit CSS, so nothing was changed.', 'site-switchboard' ), 403 );
-			}
-			if ( self::contains( array_values( $new_css ), '</' ) ) {
-				return Support::error( 'bad_value', __( 'CSS cannot contain closing tags.', 'site-switchboard' ) );
-			}
-		}
-		if ( ! current_user_can( 'unfiltered_html' ) ) {
-			$unsafe = self::unsafe_paths( $patch );
-			if ( $unsafe ) {
-				return Support::error(
-					'unsafe_styles',
-					/* translators: %s: setting paths */
-					sprintf( __( 'WordPress does not let this role save these values, so nothing was changed: %s', 'site-switchboard' ), implode( ', ', array_slice( $unsafe, 0, 10 ) ) ),
-					403
-				);
-			}
+		$refusal = self::refusal( Write::exact( self::css_values( $old ) ) !== Write::exact( $new_css ), $new_css, $patch );
+		if ( $refusal ) {
+			return $refusal;
 		}
 		if ( Redact::adds_masked( (string) wp_json_encode( $new ), (string) wp_json_encode( $old ) ) ) {
 			return Redact::masked_write_error();
@@ -419,15 +429,18 @@ final class GlobalStyles {
 		if ( ! is_array( $before ) || null === $now ) {
 			return false;
 		}
-		if ( ! current_user_can( 'unfiltered_html' ) ) {
-			$parts = array_flip( self::PARTS );
-			$held  = self::leaves( array_intersect_key( (array) json_decode( $now['content'], true ), $parts ) );
-			foreach ( self::leaves( array_intersect_key( (array) json_decode( (string) $before['content'], true ), $parts ) ) as $key => list( $path, $value ) ) {
-				// Markup in a value or a key can end the style block it is printed in. CSS may use "<" on its own.
-				if ( Write::exact( $value ) !== Write::exact( $held[ $key ][1] ?? null ) && ( self::contains( $path, '<' ) || self::contains( $value, self::is_css( $path ) ? '</' : '<' ) ) ) {
-					return Journal::refuse( Journal::ERROR_CODE_NOT_ALLOWED );
-				}
+		// Only what the undo adds or changes is checked: taking something out is always allowed.
+		$parts = array_flip( self::PARTS );
+		$held  = self::leaves( array_intersect_key( (array) json_decode( $now['content'], true ), $parts ) );
+		$patch = array();
+		foreach ( self::leaves( array_intersect_key( (array) json_decode( (string) $before['content'], true ), $parts ) ) as $key => list( $path, $value ) ) {
+			if ( ! isset( $held[ $key ] ) || Write::exact( $value ) !== Write::exact( $held[ $key ][1] ) ) {
+				_wp_array_set( $patch, $path, $value );
 			}
+		}
+		$css = self::css_values( $patch );
+		if ( self::refusal( (bool) $css, $css, $patch ) ) {
+			return Journal::refuse( Journal::ERROR_CODE_NOT_ALLOWED );
 		}
 		return ! is_wp_error( self::save( $now['post_id'], (string) $before['content'] ) );
 	}

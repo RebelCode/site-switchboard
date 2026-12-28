@@ -320,6 +320,37 @@ class Test_Templates extends SiteBuildingTestCase {
 		$this->assertSame( Packs::STATE_ACTIVE, Packs::status( Packs::get( 'block-templates' ) )['state'] );
 	}
 
+	public function test_undo_without_raw_html_holds_to_the_checks_of_an_update(): void {
+		$make = function ( string $slug ): \WP_Post {
+			$this->assertOk( $this->approved( 'create-template', array( 'slug' => $slug, 'content' => '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->' ) ) );
+			return get_posts( array( 'post_type' => 'wp_template', 'name' => $slug ) )[0];
+		};
+		$changes = array();
+		foreach ( array(
+			'page-title'  => array( 'post_title' => '<em>Brand</em>' ),
+			'page-words'  => array( 'post_excerpt' => '<em>About</em>' ),
+			'page-broken' => array( 'post_content' => "<!-- wp:group -->\n<p>Open</p>" ),
+			'page-plain'  => array( 'post_title' => 'Before' ),
+		) as $slug => $saved ) {
+			wp_update_post( wp_slash( array( 'ID' => $make( $slug )->ID ) + $saved ) );
+			$changes[ $slug ] = $this->assertOk( $this->approved( 'update-template', array( 'id' => $this->id( $slug ), 'title' => 'Plain', 'description' => 'Plain', 'content' => '<!-- wp:paragraph --><p>y</p><!-- /wp:paragraph -->' ) ) );
+		}
+		$this->limit_to_role();
+		kses_init();
+
+		$this->undo( $changes['page-plain'] );
+		foreach ( array( 'page-title', 'page-words', 'page-broken' ) as $slug ) {
+			$this->assertFalse( Journal::undo_change( (int) $changes[ $slug ]['change_id'] ), $slug );
+			$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, Journal::last_error(), $slug );
+		}
+
+		\RebelCode\SiteSwitchboard\Auth\RoleCeiling::deactivate();
+		kses_remove_filters();
+		foreach ( array( 'page-title', 'page-words', 'page-broken' ) as $slug ) {
+			$this->undo( $changes[ $slug ] );
+		}
+	}
+
 	public function test_undo_will_not_put_back_a_script_the_person_cannot_add(): void {
 		$id     = $this->branded_template();
 		$edited = str_replace( 'Old heading', 'New heading', $this->branded() );
