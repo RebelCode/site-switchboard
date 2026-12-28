@@ -5,7 +5,9 @@ namespace RebelCode\SiteSwitchboard\Tests;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Admin\Screens\ActivityScreen;
 use RebelCode\SiteSwitchboard\Admin\Screens\Diff;
+use RebelCode\SiteSwitchboard\Safety\Guard;
 use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Safety\Shown;
 
 class Test_Screen_Words extends SiteBuildingTestCase {
 
@@ -120,9 +122,48 @@ class Test_Screen_Words extends SiteBuildingTestCase {
 	}
 
 	public function test_a_long_address_slug_is_not_a_secret(): void {
-		$text = 'See /' . $this->slug() . '/ and ' . $this->slug() . '-2025 for details.';
-		$this->assertSame( $text, Redact::mask( $text ) );
-		$this->assertFalse( Redact::holds_secret( $text ) );
+		$slug = $this->slug();
+		foreach ( array( "See /$slug/ for details.", "/$slug", "/$slug-2025?page=2", "/$slug#top", "/$slug.html", "(see /$slug), [/$slug] <a href='/$slug'> \"/$slug\" /$slug<br> /$slug\nnext" ) as $text ) {
+			$this->assertSame( $text, Redact::mask( $text ), $text );
+			$this->assertFalse( Redact::holds_secret( $text ), $text );
+		}
+	}
+
+	public function test_words_that_are_not_part_of_an_address_stay_blanked(): void {
+		$slug = $this->slug();
+		foreach ( array( $slug, "see $slug now", "$slug/", "/x?ref=$slug", "/x?ref=$slug/", "/x?key=$slug", "//name:$slug@example.com", "a:$slug", "a@$slug", "/$slug@example.com", "/$slug=", "/$slug:8080", "/$slug&more", "/-$slug", "/$slug-" ) as $text ) {
+			$this->assertStringNotContainsString( 'european', Redact::mask( $text ), $text );
+			$this->assertTrue( Redact::holds_secret( $text ), $text );
+			$truncated = false;
+			$this->assertStringNotContainsString( 'european', Journal::scrub( array( 'note' => $text ), $truncated )['note'], $text );
+		}
+	}
+
+	private function shown( \WP_Error $asked ): string {
+		$this->preview_of( $asked );
+		$row = Guard::get_approval( (int) $asked->get_error_data()['approval_id'] );
+		return (string) wp_json_encode( Shown::request( $row )['preview'], JSON_UNESCAPED_SLASHES );
+	}
+
+	public function test_a_long_address_shows_in_a_menu_card(): void {
+		$url  = 'https://example.com/' . $this->slug() . '/';
+		$menu = wp_create_nav_menu( 'Footer' );
+		wp_update_nav_menu_item( $menu, 0, array( 'menu-item-title' => 'Returns', 'menu-item-url' => $url, 'menu-item-status' => 'publish' ) );
+		register_nav_menus( array( 'footer' => 'Footer' ) );
+		$this->assertStringContainsString( $url, $this->shown( $this->run_ability( 'set-menu-location', array( 'location' => 'footer', 'menu_id' => $menu ) ) ) );
+	}
+
+	public function test_a_long_address_shows_in_a_pattern_card(): void {
+		$url = 'https://example.com/' . $this->slug() . '/';
+		$id  = self::factory()->post->create( array( 'post_type' => 'wp_block', 'post_title' => 'Offer', 'post_content' => '' ) );
+		$this->assertStringContainsString( $url, $this->shown( $this->run_ability( 'update-post', array( 'post_id' => $id, 'content' => '<!-- wp:paragraph --><p><a href="' . $url . '">Returns</a></p><!-- /wp:paragraph -->' ) ) ) );
+	}
+
+	public function test_a_long_address_shows_in_activity(): void {
+		$truncated = false;
+		$input     = Journal::scrub( array( 'url' => 'https://example.com/' . $this->slug() . '/' ), $truncated );
+		Journal::record( 'other/tool', Journal::BRIDGED, 'other', null, array( 'input' => $input ) );
+		$this->assertStringContainsString( $this->slug(), $this->activity() );
 	}
 
 	public function test_the_site_guide_saves_a_long_slug(): void {
@@ -193,6 +234,42 @@ class Test_Screen_Words extends SiteBuildingTestCase {
 		ob_start();
 		ActivityScreen::render();
 		return html_entity_decode( (string) ob_get_clean(), ENT_QUOTES );
+	}
+
+	public function test_a_variation_card_says_what_saving_leaves_and_who_sees_it(): void {
+		$parent = new \WC_Product_Variable();
+		$parent->set_name( 'Shirt' );
+		$parent->set_status( 'publish' );
+		$parent->save();
+		$variation = new \WC_Product_Variation();
+		$variation->set_parent_id( $parent->get_id() );
+		$variation->set_regular_price( '10' );
+		$variation->set_manage_stock( true );
+		$variation->set_stock_quantity( 3 );
+		$variation->save();
+		list( , $facts ) = $this->card( 'update-woo-product-variation', array( 'variation_id' => $variation->get_id(), 'stock_quantity' => 0 ) );
+		$this->assertSame( 'In stock, quantity 3 → Out of stock, quantity 0', $facts['Stock'] );
+		$this->assertSame( 'Yes', $facts['Visible to visitors now'] );
+	}
+
+	public function test_a_product_card_says_whether_visitors_see_it(): void {
+		list( , $facts ) = $this->card( 'update-woo-product', array( 'product_id' => $this->product()->get_id(), 'regular_price' => '229.00' ) );
+		$this->assertSame( 'Yes', $facts['Visible to visitors now'] );
+	}
+
+	public function test_a_missing_product_or_category_shows_only_its_number(): void {
+		wp_insert_post( array( 'import_id' => 987654, 'post_title' => 'Not a category', 'post_status' => 'publish' ) );
+		$html = Diff::render(
+			array(
+				'object_type' => 'woo_coupon',
+				'object_id'   => '1',
+				'before'      => 'null',
+				'after'       => wp_json_encode( array( 'code' => 'gone', 'product_ids' => array( 987655 ), 'product_categories' => array( 987654 ) ) ),
+			)
+		);
+		$this->assertStringNotContainsString( 'Not a category', $html );
+		$this->assertStringContainsString( '<ins>#987654</ins>', $html );
+		$this->assertStringContainsString( '<ins>#987655</ins>', $html );
 	}
 
 	public function test_activity_names_the_product_and_the_coupon(): void {
