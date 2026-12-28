@@ -816,18 +816,23 @@ final class ElementorSettings {
 		if ( ! is_string( $value ) ) {
 			return null;
 		}
-		$text   = (string) preg_replace( '/[\x00-\x1f\x7f]+/', '', html_entity_decode( html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		$once   = html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$twice  = html_entity_decode( $once, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text   = self::without_controls( $twice );
+		$html   = self::without_controls( strtr( $twice, "\t\n\f\r", '    ' ) );
+		$tags   = array_map( array( __CLASS__, 'code_in_tags' ), array_unique( array( $value, $once, $twice, $html ) ) );
 		$is_url = 1 === preg_match( '/(?:^|_)(?:url|href|src|link)$/i', $key );
 		$script = $is_url
 			? 1 === preg_match( '/^(?:javascript|vbscript|data):/i', (string) preg_replace( '/\s+/', '', $text ) )
 			: 1 === preg_match( '/^\s*(?:javascript|vbscript):\S/i', $text );
-		if ( $script || 1 === preg_match( '/<[^>]*\s(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)\s*=\s*["\']?\s*(?:javascript|vbscript|data:text)/i', $text ) ) {
+		// The pattern is for a tag that is cut off, whose attributes can't be read.
+		if ( $script || in_array( 'address', $tags, true ) || 1 === preg_match( '/<[^>]*\s(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)\s*=\s*["\']?\s*(?:javascript|vbscript|data:text)/i', $html ) ) {
 			return __( 'it holds a script address', 'site-switchboard' );
 		}
 		if ( $trusted ) {
 			return null;
 		}
-		if ( 1 === preg_match( '#<\s*/?\s*(?:script|style|iframe|object|embed|form|link|meta|base|svg|math)\b#i', $text ) || 1 === preg_match( '#<[^>]*[\s/"\']on[a-z]+\s*=#i', $text ) ) {
+		if ( array_filter( $tags ) || 1 === preg_match( '#<\s*/?\s*(?:script|style|iframe|noscript|object|embed|form|link|meta|base|svg|math)\b#i', $html ) ) {
 			return __( 'scripts, embeds and event handlers need an administrator who may post unfiltered HTML', 'site-switchboard' );
 		}
 		// Elementor prints a style as it is stored, so what decoding uses up counts too.
@@ -837,6 +842,44 @@ final class ElementorSettings {
 			}
 		}
 		return null;
+	}
+
+	private static function without_controls( string $text ): string {
+		return (string) preg_replace( '/[\x00-\x1f\x7f]+/', '', $text );
+	}
+
+	/**
+	 * What the tags in a text hold: "address" for a script address, "code"
+	 * for an event handler or a tag that is cut off, since what follows on the
+	 * page would end it. Comments and attributes are read as well, because a
+	 * script can put them on the page.
+	 */
+	private static function code_in_tags( string $html ): string {
+		if ( false === strpos( $html, '<' ) ) {
+			return '';
+		}
+		$found = '';
+		$tags  = new \WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_token() ) {
+			$inside = '#text' === $tags->get_token_type() ? array() : array( $tags->get_modifiable_text() );
+			foreach ( (array) $tags->get_attribute_names_with_prefix( '' ) as $name ) {
+				$value    = (string) $tags->get_attribute( $name );
+				$inside[] = $value;
+				if ( 1 === preg_match( '/^(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)$/D', $name ) && 1 === preg_match( '/^\s*(?:javascript|vbscript|data:text)/i', self::without_controls( $value ) ) ) {
+					return 'address';
+				}
+				if ( 1 === preg_match( '/^on[a-z]/', $name ) ) {
+					$found = 'code';
+				}
+			}
+			foreach ( array_map( array( __CLASS__, 'code_in_tags' ), $inside ) as $deeper ) {
+				if ( 'address' === $deeper ) {
+					return 'address';
+				}
+				$found = '' === $deeper ? $found : $deeper;
+			}
+		}
+		return $tags->paused_at_incomplete_token() ? 'code' : $found;
 	}
 
 	private static function needs_code_rights(): string {

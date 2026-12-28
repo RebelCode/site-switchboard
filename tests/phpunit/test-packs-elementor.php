@@ -2303,6 +2303,62 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		Plugin::$instance->widgets_manager->unregister( $added );
 	}
 
+	public function test_code_in_a_tag_is_found_however_the_tag_is_written(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		$cases = array(
+			"<img src=x\nonerror=alert(1)>",
+			"<img src=x\tonerror=alert(1)>",
+			"<img src=x\fonerror=alert(1)>",
+			'<img src=x&#10;onerror=alert(1)>',
+			'&lt;img src=x&#10;onerror=alert(1)&gt;',
+			'<b data-caption="&lt;img src=x&#13;onerror=alert(1)&gt;">Hi</b>',
+			'<img alt=">" src=x onerror=alert(1)>',
+			"<p title='a&quot; b=' onclick=alert(1) c='>'>Hi</p>",
+			'<!-- <img alt=">" src=x onerror=alert(1)> -->',
+			'<b data-caption="<img alt=\'>\' src=x onerror=alert(1)>">Hi</b>',
+			'<noscript><p title="</noscript><img src=x>">Hi</p></noscript>',
+			'<p title="Hi" onclick="alert(1)"',
+		);
+		$links = array(
+			"<a\nhref=\"javascript:alert(1)\">Go</a>",
+			'<a/href="javascript:alert(1)">Go</a>',
+			'<a title=">" href="javascript:alert(1)">Go</a>',
+			"<a href=\"java\nscript:alert(1)\">Go</a>",
+			'<a href="&#1;javascript:alert(1)">Go</a>',
+			'<a href="javascript:alert(1)"',
+		);
+		foreach ( array_merge( $cases, $links ) as $case => $title ) {
+			Context::set( new Context( 'elementor-tags', 'client-' . $case, $this->admin_id, 'cred-' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $this->heading( 'Now' ), $this->heading( $title ) );
+			$this->assertRestoreIsCode( $id, $revision, false === strpos( $title, 'alert(1)' ) ? 'noscript' : 'alert(1)', $title );
+			$edit = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'title' => $title ) ) ) );
+			$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+			if ( in_array( $title, $links, true ) ) {
+				$this->assertRefused( 'unsafe_value', $edit(), $id, $this->state( $id ) );
+			}
+			$this->design( $id, $this->heading( $title ) );
+			$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'head001' ) ) ) );
+			$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+		}
+
+		$ordinary = array(
+			"<a\nhref=\"https://example.com/?a=1&amp;b=2\"\ntitle=\"1 > 0\">Go</a>",
+			'I <3 you, 5 < 6 and 7 > 6',
+			"<p class=\"on\">One<br/>Two &amp; three</p>\n<!-- more -->",
+			'<img src="x.jpg" alt="the switch is on = lit">',
+			'<a href="https://example.com/data=javascript-guide">Go</a>',
+			'<b data-caption="&lt;em&gt;Hi&lt;/em&gt;">Hi</b>',
+		);
+		foreach ( $ordinary as $case => $title ) {
+			Context::set( new Context( 'elementor-tags', 'plain-' . $case, $this->admin_id, 'cred-p' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $this->heading( 'Now' ), $this->heading( $title ) );
+			$this->assertRestoreIsOrdinary( $id, $revision, $title );
+			$held = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'title' => $title ) ) ) ) );
+			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $title );
+		}
+	}
+
 	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {
 		$this->grant_network_power();
 		$this->require_approval();
