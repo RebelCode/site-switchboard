@@ -554,4 +554,14 @@ class Test_Site_Guide extends AbilitiesTestCase {
 		$this->expectException( \WPDieException::class );
 		$this->post_screen( array( '_wpnonce' => 'nope', 'guide' => 'x' ) );
 	}
+
+	public function test_a_text_that_cannot_be_checked_counts_as_holding_a_secret(): void {
+		$jit   = ini_set( 'pcre.jit', '0' );
+		$limit = ini_set( 'pcre.backtrack_limit', '0' );
+		$held  = Redact::holds_secret( 'basic layout' );
+		ini_set( 'pcre.backtrack_limit', (string) $limit );
+		ini_set( 'pcre.jit', (string) $jit );
+		$this->assertTrue( $held );
+		$this->assertFalse( Redact::holds_secret( 'basic layout' ) );
+	}
 }

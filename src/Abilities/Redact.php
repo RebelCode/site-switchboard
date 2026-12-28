@@ -86,8 +86,9 @@ final class Redact {
 	 * that is usually a plain word, which is let through here.
 	 */
 	public static function holds_secret( string $text ): bool {
-		$probe = (string) preg_replace( '/\b((?i:basic|token|bearer))([ \t\r\n]+)(?=[A-Za-z]{1,24}(?:[\'-][A-Za-z]{1,24})*(?![A-Za-z0-9+\/=_~\'-]|\.[A-Za-z0-9]))/', '$1,$2', $text );
-		return self::mask( $probe ) !== $probe;
+		$probe = preg_replace( '/\b((?i:basic|token|bearer))([ \t\r\n]+)(?=[A-Za-z]{1,24}(?:[\'-][A-Za-z]{1,24})*(?![A-Za-z0-9+\/=_~\'-]|\.[A-Za-z0-9]))/', '$1,$2', $text );
+		// The pattern engine gave up, so nothing is known about the text.
+		return null === $probe || self::mask( $probe ) !== $probe;
 	}
 
 	/**
