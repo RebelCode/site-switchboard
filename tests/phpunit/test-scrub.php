@@ -69,7 +69,6 @@ class Test_Scrub extends \WP_UnitTestCase {
 			'query string'         => array( '/x?key=' . $word, $word ),
 			'long hex'             => array( 'id ' . $hex, $hex ),
 			'long run'             => array( str_repeat( 'q', 41 ), str_repeat( 'q', 41 ) ),
-			'slug shaped long run' => array( 'how-to-set-up-your-wordpress-site-for-speed-in-2026', 'wordpress-site' ),
 		);
 	}
 

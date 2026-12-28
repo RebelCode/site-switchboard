@@ -1253,7 +1253,7 @@ final class Elementor {
 			$facts[] = self::code_fact();
 		}
 		if ( $tree->hides() ) {
-			$facts[] = array( __( 'Partly hidden', 'site-switchboard' ), __( 'Contact details or secrets are masked below. The request\'s own input on the Approvals screen shows what was sent; for a copied element, open the page in Elementor.', 'site-switchboard' ) );
+			$facts[] = array( __( 'Partly hidden', 'site-switchboard' ), __( 'Contact details or secrets are masked below. To see a hidden value, use "Show hidden values" below this request on the Approvals screen. For a copied element, open the page in Elementor.', 'site-switchboard' ) );
 		}
 		return self::describe( $prepared['post'], $tree->details(), $facts );
 	}

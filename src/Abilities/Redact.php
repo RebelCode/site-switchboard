@@ -70,7 +70,6 @@ final class Redact {
 			'#(?i)((?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|auth(?:orization)?|access[_-]?key|private[_-]?key|client[_-]?secret|signature|salt|license[_-]?key)["\']?\s*[:=]>?\s*["\']?)[^\s"\',;&)]+#' => '$1[redacted]',
 			'#(?i)([?&](?:key|token|password|secret|api_key|apikey|access_token|auth)=)[^&\s]+#' => '$1[redacted]',
 			'#\b[A-Fa-f0-9]{32,}\b#'                                                     => '[redacted]',
-			'#\b[A-Za-z0-9+_-]{40,}={0,2}#'                                             => '[redacted]',
 		);
 		foreach ( $rules as $pattern => $replacement ) {
 			$text = preg_replace( $pattern, $replacement, $text );
@@ -79,7 +78,30 @@ final class Redact {
 				return '[redacted]';
 			}
 		}
-		return $text;
+		// Long runs are blanked last, except those that are plainly an address slug.
+		$text = preg_replace_callback(
+			'#\b[A-Za-z0-9+_-]{40,}={0,2}#',
+			static function ( array $run ): string {
+				return self::is_slug( $run[0] ) ? $run[0] : '[redacted]';
+			},
+			$text
+		);
+		return null === $text ? '[redacted]' : $text;
+	}
+
+	/**
+	 * Lower-case words joined by single hyphens, a few of them short numbers.
+	 * Anything else that long is taken for a token.
+	 */
+	private static function is_slug( string $run ): bool {
+		// The lookahead keeps out what starts like an API key.
+		if ( 1 !== preg_match( '/\A(?!(?:sk|pk|rk)-)(?:[a-z]{1,24}|[0-9]{1,4})(?:-(?:[a-z]{1,24}|[0-9]{1,4})){3,}\z/', $run ) ) {
+			return false;
+		}
+		$parts  = explode( '-', $run );
+		$words  = preg_grep( '/[a-z]/', $parts );
+		$vowels = preg_grep( '/[aeiou]/', $words );
+		return ( count( $parts ) - count( $words ) ) * 4 <= count( $parts ) && count( $vowels ) * 2 > count( $words );
 	}
 
 	/**
