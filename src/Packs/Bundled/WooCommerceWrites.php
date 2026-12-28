@@ -455,7 +455,9 @@ final class WooCommerceWrites {
 			return '';
 		}
 		$coupon = new \WC_Coupon( $id );
-		return Write::exact( WooCommerce::plain( array_diff_key( $coupon->get_data(), array_flip( self::COUPON_MOVING ) ) ) );
+		$data   = array_diff_key( $coupon->get_data(), array_flip( self::COUPON_MOVING ) );
+		// Read from the post as well, so it doesn't depend on how WooCommerce keeps it.
+		return Write::exact( WooCommerce::plain( array( 'post_status' => get_post_status( $id ) ) + $data ) );
 	}
 
 	/**

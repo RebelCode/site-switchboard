@@ -1250,6 +1250,16 @@ class Test_Approval_Binding extends TestCase {
 		$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
 	}
 
+	public function test_a_coupon_approval_covers_the_post_status_even_if_woocommerce_leaves_it_out(): void {
+		$id     = $this->woo_coupon();
+		$input  = array( 'coupon_id' => $id, 'amount' => '20' );
+		$before = $this->state_now( 'update-woo-coupon', $input, $id );
+		$this->assertSame( $before, $this->state_now( 'update-woo-coupon', $input, $id ), 'control' );
+		add_filter( 'get_post_status', static fn( $status, $post ) => $post->ID === $id ? 'draft' : $status, 10, 2 );
+		$this->assertSame( 'publish', ( new \WC_Coupon( $id ) )->get_status( 'edit' ) );
+		$this->assertNotSame( $before, $this->state_now( 'update-woo-coupon', $input, $id ) );
+	}
+
 	public function test_the_coupon_changes_above_include_every_field_the_coupon_tools_write(): void {
 		$tested = array_column( $this->data_coupon_changes(), 0 );
 		foreach ( array( 'create-woo-coupon', 'update-woo-coupon' ) as $tool ) {
