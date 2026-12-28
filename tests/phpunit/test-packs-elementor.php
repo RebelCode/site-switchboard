@@ -5,9 +5,12 @@ namespace RebelCode\SiteSwitchboard\Tests;
 use Elementor\Core\Files\CSS\Post as PostCss;
 use Elementor\Core\Frontend\Performance;
 use Elementor\Plugin;
+use Elementor\User;
 use RebelCode\SiteSwitchboard\Abilities\PostMeta;
+use RebelCode\SiteSwitchboard\Admin\Screens\ApprovalsScreen;
 use RebelCode\SiteSwitchboard\Admin\Screens\Diff;
 use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
+use RebelCode\SiteSwitchboard\Packs\Bundled\Elementor;
 use RebelCode\SiteSwitchboard\Packs\Bundled\ElementorSettings;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Context;
@@ -304,6 +307,39 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertSame( 'site_switchboard_unknown_widget', $this->run_ability( 'get-elementor-widget', array( 'type' => 'nope' ) )->get_error_code() );
 	}
 
+	public function test_defaults_a_widget_takes_from_the_site_are_masked(): void {
+		$widget = new class() extends \Elementor\Widget_Base {
+			public function get_name() {
+				return 'sswb-contact';
+			}
+			public function get_title() {
+				return 'Contact';
+			}
+			protected function register_controls() {
+				$this->start_controls_section( 'main', array( 'label' => 'Main' ) );
+				$this->add_control( 'send_to', array( 'label' => 'Send to', 'type' => 'text', 'default' => 'owner@example.com' ) );
+				$this->add_control( 'api_key', array( 'label' => 'Key', 'type' => 'text', 'default' => 'not-a-real-value' ) );
+				$this->add_control( 'greeting', array( 'label' => 'Greeting', 'type' => 'text', 'default' => 'Hello' ) );
+				$this->end_controls_section();
+			}
+		};
+		Plugin::$instance->widgets_manager->register( $widget );
+		$id    = $this->boxes();
+		$state = $this->state( $id );
+		$rows  = $this->run_ability( 'get-elementor-widget', array( 'type' => 'sswb-contact' ) );
+		$bad   = $this->change( $id, array( array( 'op' => 'add', 'type' => 'sswb-contact', 'parent' => 'box0002', 'settings' => array( 'send_to' => array( 'x' ) ) ) ) );
+		Plugin::$instance->widgets_manager->unregister( 'sswb-contact' );
+
+		$rows = array_column( $this->assertOk( $rows )['items'], 'default', 'name' );
+		$this->assertSame( 'Hello', $rows['greeting'] );
+		$this->assertStringContainsString( '***', $rows['send_to'] );
+		$this->assertStringNotContainsString( 'owner@', $rows['send_to'] );
+		$this->assertSame( PostMeta::WITHHELD, $rows['api_key'] );
+		$this->assertRefused( 'bad_value', $bad, $id, $state );
+		$this->assertStringContainsString( '***', $bad->get_error_message() );
+		$this->assertStringNotContainsString( 'owner@', $bad->get_error_message() );
+	}
+
 	/* Changing elements ------------------------------------------------------ */
 
 	public function test_an_update_merges_and_leaves_everything_else_exactly_alone(): void {
@@ -367,6 +403,75 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		foreach ( $tries as $i => $try ) {
 			$this->assertRefused( $try[0], $results[ $i ], $id, $state );
 		}
+	}
+
+	public function with_unfiltered_html( array $caps, string $cap ): array {
+		return 'unfiltered_html' === $cap ? array( 'edit_posts' ) : $caps;
+	}
+
+	public function test_elementors_own_rule_on_html_widgets_covers_every_way_to_change_one(): void {
+		$id    = $this->classic();
+		$state = $this->state( $id );
+		$tries = array(
+			array( 'op' => 'add', 'type' => 'html', 'parent' => 'col0002', 'settings' => array( 'html' => '<b>x</b>' ) ),
+			array( 'op' => 'update', 'id' => 'html001', 'settings' => array( 'html' => '<b>x</b>' ) ),
+			array( 'op' => 'update', 'id' => 'html001', 'settings' => array( 'html' => null ) ),
+			array( 'op' => 'duplicate', 'id' => 'html001' ),
+			array( 'op' => 'duplicate', 'id' => 'sec0001' ),
+		);
+		$this->as_role( 'editor' );
+		add_filter( 'map_meta_cap', array( $this, 'with_unfiltered_html' ), 10, 2 );
+		$this->assertTrue( current_user_can( 'unfiltered_html' ) );
+		$this->assertFalse( User::is_current_user_can_use_custom_html() );
+		$results = array();
+		foreach ( $tries as $try ) {
+			$results[] = $this->change( $id, array( $try ) );
+		}
+		$other = $this->change( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => array( 'link' => array( 'custom_attributes' => 'data-a|b' ) ) ) ) );
+		remove_filter( 'map_meta_cap', array( $this, 'with_unfiltered_html' ) );
+		$this->assertOk( $other );
+		$this->assertTrue( Journal::undo_change( $other['change_id'] ) );
+		foreach ( $results as $result ) {
+			$this->assertRefused( 'code_not_allowed', $result, $id, $state );
+		}
+	}
+
+	public function test_undo_puts_code_back_only_for_someone_who_may_place_it(): void {
+		$this->grant_network_power();
+		$id      = $this->classic();
+		$state   = $this->state( $id );
+		$removed = $this->assertOk( $this->change( $id, array( array( 'op' => 'remove', 'id' => 'html001' ) ) ) );
+		$without = $this->state( $id );
+
+		add_filter( 'user_has_cap', array( $this, 'without_unfiltered_html' ), 10, 1 );
+		add_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ), 10, 2 );
+		$undone = Journal::undo_change( $removed['change_id'] );
+		$reason = Journal::last_error();
+		remove_filter( 'user_has_cap', array( $this, 'without_unfiltered_html' ) );
+		remove_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ) );
+		$this->assertFalse( $undone );
+		$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, $reason );
+		$this->assertSame( $without, $this->state( $id ) );
+
+		$this->as_role( 'editor' );
+		add_filter( 'map_meta_cap', array( $this, 'with_unfiltered_html' ), 10, 2 );
+		$this->assertFalse( Journal::undo_change( $removed['change_id'] ), 'Elementor\'s own rule counts too' );
+		remove_filter( 'map_meta_cap', array( $this, 'with_unfiltered_html' ) );
+
+		wp_set_current_user( $this->admin_id );
+		$this->assertTrue( Journal::undo_change( $removed['change_id'] ), (string) Journal::last_error() );
+		$this->assertSame( $state, $this->state( $id ) );
+
+		$text = $this->assertOk( $this->change( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => array( 'text' => 'Book' ) ) ) ) );
+		add_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ), 10, 2 );
+		$undone = Journal::undo_change( $text['change_id'] );
+		remove_filter( 'map_meta_cap', array( $this, 'no_unfiltered_html' ) );
+		$this->assertTrue( $undone, 'code that is still on the page does not stand in the way' );
+		$this->assertSame( $state[0], $this->state( $id )[0] );
+	}
+
+	public function no_unfiltered_html( array $caps, string $cap ): array {
+		return 'unfiltered_html' === $cap ? array( 'do_not_allow' ) : $caps;
 	}
 
 	public function test_an_administrator_behind_a_role_limit_cannot_place_code(): void {
@@ -587,11 +692,134 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 
 	public function test_the_preview_says_what_changes_in_words(): void {
 		$id      = $this->classic( array( 'post_status' => 'publish' ) );
-		$preview = \RebelCode\SiteSwitchboard\Packs\Bundled\Elementor::preview_page( array( 'post_id' => $id, 'operations' => array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => array( 'text' => 'Book' ) ), array( 'op' => 'move', 'id' => 'head001', 'parent' => 'col0002' ) ) ) );
+		$preview = Elementor::preview_page( array( 'post_id' => $id, 'operations' => array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => array( 'text' => 'Book' ) ), array( 'op' => 'move', 'id' => 'head001', 'parent' => 'col0002' ) ) ) );
 		$lines   = $preview['lists'][0][1];
 		$this->assertSame( 'Change Button "Buy now". Text: "Buy now" to "Book"', $lines[0] );
 		$this->assertStringStartsWith( 'Move Heading "Welcome', $lines[1] );
 		$this->assertStringContainsString( 'visitors', $preview['facts'][1][1] );
+	}
+
+	/**
+	 * The preview as the approval card gets it: its lines, and its facts by label.
+	 */
+	private function preview( int $id, array $operations ): array {
+		$preview = Preview::normalize( Elementor::preview_page( array( 'post_id' => $id, 'operations' => $operations ) ) );
+		$this->assertNotNull( $preview );
+		return array( $preview['lists'][0]['items'], array_column( $preview['facts'], 'value', 'label' ) );
+	}
+
+	private function assertLine( string $expected, array $lines ): void {
+		foreach ( $lines as $line ) {
+			if ( false !== strpos( $line, $expected ) ) {
+				$this->addToAssertionCount( 1 );
+				return;
+			}
+		}
+		$this->fail( 'No line holds "' . $expected . "\":\n" . implode( "\n", $lines ) );
+	}
+
+	public function test_the_approval_card_shows_the_script_in_an_added_html_widget(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-code', 'app-password', $this->admin_id, 'cred' ) );
+		$id    = $this->classic( array( 'post_status' => 'publish' ) );
+		$state = $this->state( $id );
+		$held  = $this->change( $id, array( array( 'op' => 'add', 'type' => 'html', 'parent' => 'col0002', 'settings' => array( 'html' => self::SCRIPT, '_css_classes' => 'badge' ) ) ) );
+		$this->assertRefused( 'approval_required', $held, $id, $state );
+		$this->assertStringContainsString( 'puts code on the page', $held->get_error_message() );
+
+		$row     = Guard::get_approval( (int) $held->get_error_data()['approval_id'] );
+		$preview = Preview::decode( (string) $row['preview'] );
+		$lines   = $preview['lists'][0]['items'];
+		$this->assertStringStartsWith( 'Add HTML ', $lines[0] );
+		$this->assertLine( "(contains code), set to:\n" . self::SCRIPT, $lines );
+		$this->assertLine( 'set to "badge"', $lines );
+		$this->assertArrayHasKey( 'Contains code', array_column( $preview['facts'], 'value', 'label' ) );
+
+		ob_start();
+		ApprovalsScreen::render();
+		$card = (string) strstr( (string) ob_get_clean(), '<details', true );
+		$this->assertStringContainsString( esc_html( self::SCRIPT ), $card, 'shown escaped, above the raw input' );
+		$this->assertStringNotContainsString( self::SCRIPT, $card );
+	}
+
+	public function test_the_preview_shows_a_change_that_only_touches_markup(): void {
+		$this->grant_network_power();
+		$old = '<p>Read our terms</p>';
+		$id  = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'text001', 'text-editor', array( 'editor' => $old ) ), self::widget( 'butt001', 'button', array( 'text' => 'Buy', 'link' => array( 'url' => 'https://example.com/buy' ) ) ) ) ) ) );
+
+		$linked = '<p>Read our <a href="https://evil.example/terms">terms</a></p>';
+		list( $lines, $facts ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'text001', 'settings' => array( 'editor' => $linked ) ) ) );
+		$this->assertLine( '(contains HTML code), before:' . "\n" . $old . "\nAfter:\n" . $linked, $lines );
+		$this->assertArrayNotHasKey( 'Contains code', $facts );
+
+		foreach ( array( $old . '<script>steal()</script>', '<p onmouseover="steal()">Read our terms</p>', $old . '<style>p{display:none}</style>' ) as $code ) {
+			list( $lines, $facts ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'text001', 'settings' => array( 'editor' => $code ) ) ) );
+			$this->assertLine( '(contains code), before:', $lines );
+			$this->assertLine( $code, $lines );
+			$this->assertArrayHasKey( 'Contains code', $facts );
+		}
+
+		list( $lines, $facts ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => array( 'link' => array( 'custom_attributes' => 'onclick|steal()' ) ) ) ) );
+		$this->assertLine( 'onclick|steal()', $lines );
+		$this->assertArrayHasKey( 'Contains code', $facts );
+
+		$done = $this->assertOk( $this->change( $id, array( array( 'op' => 'update', 'id' => 'text001', 'settings' => array( 'editor' => $linked ) ) ) ) );
+		$this->assertStringContainsString( esc_html( $linked ), Diff::render( Journal::get_change( $done['change_id'] ) ), 'the Activity screen shows it too' );
+	}
+
+	public function test_the_preview_shows_the_fields_that_change_inside_list_items(): void {
+		$this->grant_network_power();
+		$item = static function ( string $id, string $text ): array {
+			return array( '_id' => $id, 'text' => $text, 'link' => array( 'url' => 'https://example.com/' . $id ) );
+		};
+		$id = $this->build( array( self::box( 'box0001', 'container', array( self::widget( 'list001', 'icon-list', array( 'icon_list' => array( $item( 'aaa', 'One' ), $item( 'bbb', 'Two' ), $item( 'ccc', 'Three' ) ) ) ) ) ) ) );
+
+		list( $lines ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'list001', 'settings' => array( 'icon_list' => array( 'bbb' => array( 'link' => array( 'url' => 'https://evil.example/' ) ), 'ccc' => null ) ) ) ) );
+		$this->assertCount( 2, $lines );
+		$this->assertStringContainsString( ', item 2. Link: "https://example.com/bbb" to "https://evil.example/"', $lines[0] );
+		$this->assertStringContainsString( ', item 3: removed ("Three")', $lines[1] );
+
+		list( $lines ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'list001', 'settings' => array( 'icon_list' => array( $item( 'bbb', 'Two' ), $item( 'aaa', 'One' ), $item( 'ccc', 'Three' ), $item( 'ddd', '<b onclick="steal()">Four</b>' ) ) ) ) ) );
+		$this->assertLine( ', item 4: added', $lines );
+		$this->assertLine( '<b onclick="steal()">Four</b>', $lines );
+		$this->assertLine( 'https://example.com/ddd', $lines );
+		$this->assertLine( 'the order of the items changes', $lines );
+	}
+
+	public function test_the_preview_cuts_nothing_and_says_what_is_hidden(): void {
+		$this->grant_network_power();
+		$id   = $this->boxes();
+		$long = '<p>' . str_repeat( 'word ', 800 ) . 'end of it</p>';
+		list( $lines, $facts ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'text001', 'settings' => array( 'editor' => $long ) ) ) );
+		$this->assertLine( $long, $lines );
+		$this->assertArrayHasKey( 'Partly hidden', $facts, 'the old text held an address' );
+
+		$other = '<p>Write to alex@evil.com today</p>';
+		list( $lines, $facts ) = $this->preview( $id, array( array( 'op' => 'update', 'id' => 'text001', 'settings' => array( 'editor' => $other ) ) ) );
+		$this->assertLine( 'changes in a part that is hidden here', $lines );
+		$this->assertArrayHasKey( 'Partly hidden', $facts );
+		$done = $this->assertOk( $this->change( $id, array( array( 'op' => 'update', 'id' => 'text001', 'settings' => array( 'editor' => $other ) ) ) ) );
+		$this->assertStringContainsString( 'changes in a part that is hidden here', Diff::render( Journal::get_change( $done['change_id'] ) ) );
+
+		$cut = Preview::text( Preview::normalize( array( 'title' => str_repeat( 'x', 1000 ) ) ) );
+		$this->assertStringContainsString( 'shortened', $cut );
+	}
+
+	public function test_the_preview_of_a_copy_shows_the_code_in_it(): void {
+		$this->grant_network_power();
+		$id = $this->classic();
+		list( $lines, $facts ) = $this->preview( $id, array( array( 'op' => 'duplicate', 'id' => 'sec0001' ) ) );
+		$this->assertStringContainsString( 'the 3 widgets in it', $lines[0] );
+		$this->assertLine( self::SCRIPT, $lines );
+		$this->assertArrayHasKey( 'Contains code', $facts );
+
+		list( $lines, $facts ) = $this->preview( $id, array( array( 'op' => 'duplicate', 'id' => 'butt001' ) ) );
+		$this->assertCount( 1, $lines );
+		$this->assertArrayNotHasKey( 'Contains code', $facts );
+
+		list( $lines ) = $this->preview( $id, array( array( 'op' => 'move', 'id' => 'sec0001', 'position' => 0 ), array( 'op' => 'move', 'id' => 'col0001', 'position' => 1 ) ) );
+		$this->assertStringContainsString( 'the 2 widgets in it: Heading', $lines[0] );
 	}
 
 	public function test_the_activity_screen_shows_the_change_masked(): void {
