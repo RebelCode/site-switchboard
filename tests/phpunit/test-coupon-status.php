@@ -281,6 +281,104 @@ class Test_Coupon_Status extends AbilitiesTestCase {
 	}
 
 	/**
+	 * Another plugin reports an error once the coupon is saved, and may have changed its status first.
+	 */
+	private function refuse_after_save( string $hook, string $status = '' ): void {
+		add_action(
+			$hook,
+			static function ( $id ) use ( $status ) {
+				global $wpdb;
+				if ( '' !== $status ) {
+					$wpdb->update( $wpdb->posts, array( 'post_status' => $status ), array( 'ID' => $id ) );
+					clean_post_cache( $id );
+				}
+				throw new \WC_Data_Exception( 'not_this_one', 'Not this coupon.' );
+			}
+		);
+	}
+
+	/**
+	 * @return array<string,array{0:string}>
+	 */
+	public function data_live_statuses(): array {
+		return array(
+			'published' => array( 'publish' ),
+			'scheduled' => array( 'future' ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_live_statuses
+	 */
+	public function test_a_new_coupon_that_went_live_before_an_error_goes_to_the_trash( string $status ): void {
+		$this->require_approval();
+		$this->refuse_after_save( 'woocommerce_new_coupon', $status );
+		$result = $this->run_ability( 'create-woo-coupon', array( 'code' => 'cutshort', 'discount_type' => 'percent', 'amount' => '5' ) );
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_coupon_status', $result->get_error_code() );
+		$this->assertStringContainsString( 'moved to the trash', $result->get_error_message() );
+		$data = $result->get_error_data();
+		$this->assertCouponStatus( 'trash', $data['coupon_id'], 'cutshort' );
+		$this->assertContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+		$this->assertNull( $this->recorded( $data['change_id'], 'before' ) );
+		$this->assertSame( 'trash', $this->recorded( $data['change_id'], 'after' )['status'] );
+	}
+
+	public function test_a_new_coupon_saved_before_an_error_is_recorded_and_can_be_undone(): void {
+		$this->refuse_after_save( 'woocommerce_new_coupon' );
+		foreach ( array( 'draft' => 'Draft', 'publish' => 'Published' ) as $status => $label ) {
+			$result = $this->run_ability( 'create-woo-coupon', array( 'code' => 'kept-' . $status, 'discount_type' => 'percent', 'amount' => '5', 'status' => $status ) );
+			$this->assertWPError( $result );
+			$this->assertStringContainsString( 'Not this coupon.', $result->get_error_message() );
+			$this->assertStringContainsString( 'Its status is ' . $label . '.', $result->get_error_message() );
+			$data = $result->get_error_data();
+			$this->assertCouponStatus( $status, $data['coupon_id'], 'kept-' . $status );
+			$this->assertSame( $status, $this->recorded( $data['change_id'], 'after' )['status'] );
+			$this->assertTrue( Journal::undo_change( $data['change_id'] ) );
+			$this->assertCouponStatus( 'trash', $data['coupon_id'], 'kept-' . $status );
+		}
+		$this->assertNotContains( 'unapproved_coupon_unpublished', $this->audit_events(), 'an approved live coupon is left alone' );
+	}
+
+	public function test_a_new_coupon_refused_before_it_was_saved_leaves_no_record(): void {
+		$this->refuse_after_save( 'woocommerce_before_data_object_save' );
+		$result = $this->run_ability( 'create-woo-coupon', array( 'code' => 'neverwas', 'discount_type' => 'percent', 'amount' => '5' ) );
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_woo_rejected', $result->get_error_code() );
+		$this->assertSame( 0, wc_get_coupon_id_by_code( 'neverwas' ) );
+		$this->assertSame( 0, $this->count_rows( 'changes' ) );
+	}
+
+	/**
+	 * @dataProvider data_live_statuses
+	 */
+	public function test_an_edit_that_went_live_before_an_error_goes_back_to_a_draft( string $status ): void {
+		$id = $this->make( 'editcut' )['id'];
+		$this->refuse_after_save( 'woocommerce_update_coupon', $status );
+		$result = $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90' ) );
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_coupon_status', $result->get_error_code() );
+		$this->assertStringContainsString( 'Its status is Draft.', $result->get_error_message() );
+		$this->assertCouponStatus( 'draft', $id, 'editcut' );
+		$this->assertContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+		$this->assertSame( array( 'amount' => '90' ), $this->recorded( $result->get_error_data()['change_id'], 'after' ) );
+	}
+
+	public function test_an_edit_saved_before_an_error_keeps_its_status_and_is_recorded(): void {
+		foreach ( array( 'draft', 'publish' ) as $status ) {
+			$id = $this->make( 'editkept-' . $status, array( 'status' => $status ) )['id'];
+			$this->refuse_after_save( 'woocommerce_update_coupon' );
+			$result = $this->run_ability( 'update-woo-coupon', array( 'coupon_id' => $id, 'amount' => '90' ) );
+			$this->assertWPError( $result );
+			$this->assertSame( 'site_switchboard_woo_rejected', $result->get_error_code() );
+			$this->assertStringContainsString( 'Not this coupon.', $result->get_error_message() );
+			$this->assertCouponStatus( $status, $id, 'editkept-' . $status );
+			$this->assertSame( array( 'amount' => '90' ), $this->recorded( $result->get_error_data()['change_id'], 'after' ) );
+		}
+		$this->assertNotContains( 'unapproved_coupon_unpublished', $this->audit_events() );
+	}
+
+	/**
 	 * Another plugin publishes the coupon each time WooCommerce saves an edit.
 	 */
 	private function publish_on_update( string $how ): void {

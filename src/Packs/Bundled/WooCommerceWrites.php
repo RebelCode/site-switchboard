@@ -1854,11 +1854,14 @@ final class WooCommerceWrites {
 				$coupon = new \WC_Coupon( $id );
 				$was    = self::coupon_schedule( $id );
 				$wanted = $changes['status'];
+				$failed = null;
 				try {
 					$changes['apply']( $coupon );
 					$now = self::save_coupon( $coupon, $was );
 				} catch ( \WC_Data_Exception $e ) {
-					return Support::error( 'woo_rejected', $e->getMessage() );
+					// The error can come from a hook that runs once the coupon is saved.
+					$failed = Support::error( 'woo_rejected', $e->getMessage() );
+					$now    = self::coupon_status_now( $id );
 				}
 				$due = self::was_due( $was );
 				if ( self::went_live_unapproved( $was['post_status'], $wanted, $now, $due ) ) {
@@ -1866,6 +1869,9 @@ final class WooCommerceWrites {
 					$target = in_array( $wanted, self::COUPON_ON_SALE, true ) ? $was : array( 'post_status' => $wanted );
 					$after  = self::unpublish_coupon( 'update-woo-coupon', $id, $target );
 					return self::coupon_status_error( $id, $wanted, $after, self::unapproved_coupon_message( $now, $target['post_status'], $after ) );
+				}
+				if ( null !== $failed ) {
+					return $failed;
 				}
 				if ( $now !== $wanted && ! ( $due && 'future' === $wanted && 'publish' === $now ) ) {
 					return self::coupon_status_error( $id, $wanted, $now, self::coupon_status_message( $wanted, $now ) );
@@ -1917,24 +1923,31 @@ final class WooCommerceWrites {
 			return $denied;
 		}
 
+		$failed = null;
 		try {
 			$changes['apply']( $coupon );
 			$now = self::save_coupon( $coupon );
 		} catch ( \WC_Data_Exception $e ) {
-			return Support::error( 'woo_rejected', $e->getMessage() );
+			$failed = $e->getMessage();
 		}
 		$id = (int) $coupon->get_id();
 		if ( $id <= 0 ) {
-			return Support::error( 'create_failed', __( 'WooCommerce did not save the coupon.', 'site-switchboard' ), 500 );
+			return null !== $failed ? Support::error( 'woo_rejected', $failed ) : Support::error( 'create_failed', __( 'WooCommerce did not save the coupon.', 'site-switchboard' ), 500 );
 		}
-		$message = self::coupon_status_message( $status, $now );
+		if ( null === $failed ) {
+			$message = self::coupon_status_message( $status, $now );
+		} else {
+			$now = self::coupon_status_now( $id );
+			/* translators: 1: error message, 2: status the coupon has */
+			$message = sprintf( __( 'WooCommerce reported an error after it saved the coupon: %1$s Its status is %2$s.', 'site-switchboard' ), $failed, self::status_name( $now ) );
+		}
 		if ( self::went_live_unapproved( '', $status, $now, false ) ) {
 			$was     = $now;
 			$now     = self::unpublish_coupon( 'create-woo-coupon', $id, array( 'post_status' => 'trash' ) );
 			$message = self::unapproved_coupon_message( $was, 'trash', $now );
 		}
 		$change_id = Write::record( Registry::PREFIX . 'create-woo-coupon', 'woo_coupon', (string) $id, null, self::coupon_snapshot( $id ) );
-		if ( $now !== $status ) {
+		if ( null !== $failed || $now !== $status ) {
 			return self::coupon_status_error( $id, $status, $now, $message, array( 'change_id' => $change_id ) );
 		}
 		return array_merge( self::coupon_row( $id ), array( 'change_id' => $change_id ) );
