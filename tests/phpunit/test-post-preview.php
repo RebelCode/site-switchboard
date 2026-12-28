@@ -55,6 +55,27 @@ class Test_Post_Preview extends SiteBuildingTestCase {
 		$this->assertStringNotContainsString( 'plain words', $code );
 	}
 
+	public function test_a_restore_that_changes_only_a_secret_says_so(): void {
+		register_post_meta( 'page', 'service', array( 'type' => 'object', 'single' => true, 'revisions_enabled' => true ) );
+		$service = static function ( string $key ): array {
+			return array( 'name' => 'Maps', 'api_key' => $key );
+		};
+		update_post_meta( $this->post, 'service', $service( 'first words' ) );
+		wp_update_post( array( 'ID' => $this->post, 'post_title' => 'Opening hours', 'post_content' => 'New hours' ) );
+		$revision = array_values( wp_get_post_revisions( $this->post ) )[0]->ID;
+		$this->assertSame( $service( 'first words' ), get_metadata( 'post', $revision, 'service', true ), 'control: the revision holds the field' );
+		$same = $this->card( 'restore-revision', array( 'revision_id' => $revision ) );
+		$this->assertSame( '', $same['code'], 'control: nothing differs yet' );
+		$this->assertContains( 'The same as the post has now.', array_column( $same['facts'], 'value' ) );
+
+		update_post_meta( $this->post, 'service', $service( 'second words' ) );
+		$card = $this->card( 'restore-revision', array( 'revision_id' => $revision ) );
+		$this->assertStringContainsString( '=== service', $card['code'] );
+		$this->assertSame( 1, substr_count( $card['code'], 'Changes in a part that is hidden here' ) );
+		$this->assertStringNotContainsString( ' words', $card['code'] );
+		$this->assertNotContains( 'The same as the post has now.', array_column( $card['facts'], 'value' ) );
+	}
+
 	public function test_trashing_names_the_post_and_its_status(): void {
 		$card = $this->card( 'trash-post', array() );
 		$this->assertSame( 'Move a post to the Trash', $card['title'] );

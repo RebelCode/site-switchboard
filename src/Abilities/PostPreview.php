@@ -85,10 +85,10 @@ final class PostPreview {
 			}
 		}
 		foreach ( wp_post_revision_meta_keys( $post->post_type ) as $key ) {
-			$now  = self::meta_text( (array) get_post_meta( $post->ID, $key, false ), $key );
-			$then = self::meta_text( (array) get_metadata( 'post', $revision->ID, $key, false ), $key );
-			if ( $now !== $then ) {
-				$sections[] = ChangeText::section( $key, $now, $then );
+			$now  = self::one_or_all( (array) get_post_meta( $post->ID, $key, false ) );
+			$then = self::one_or_all( (array) get_metadata( 'post', $revision->ID, $key, false ) );
+			if ( Write::exact( $now ) !== Write::exact( $then ) ) {
+				$sections[] = self::field( $key, $now, $then );
 			}
 		}
 		$author = get_userdata( (int) $revision->post_author );
@@ -115,10 +115,25 @@ final class PostPreview {
 
 	/**
 	 * @param array<int,mixed> $rows
+	 * @return mixed
 	 */
-	private static function meta_text( array $rows, string $key ): ?string {
-		$value = count( $rows ) > 1 ? $rows : ( $rows[0] ?? null );
-		return GlobalStyles::whole( PostMeta::withhold_secrets( $value, $key ) );
+	private static function one_or_all( array $rows ) {
+		return count( $rows ) > 1 ? $rows : ( $rows[0] ?? null );
+	}
+
+	/**
+	 * A field before and after, saying so when only a secret in it differs.
+	 *
+	 * @param mixed $now
+	 * @param mixed $then
+	 */
+	private static function field( string $key, $now, $then ): string {
+		$seen  = array( PostMeta::withhold_secrets( $now, $key ), PostMeta::withhold_secrets( $then, $key ) );
+		$texts = array_map( array( GlobalStyles::class, 'whole' ), $seen );
+		if ( $texts[0] === $texts[1] && array( $now, $then ) !== $seen && Write::exact( $now ) !== Write::exact( $then ) ) {
+			$texts[1] .= "\n" . __( 'Changes in a part that is hidden here', 'site-switchboard' );
+		}
+		return ChangeText::section( $key, $texts[0], $texts[1] );
 	}
 
 	/**
@@ -133,9 +148,7 @@ final class PostPreview {
 		$sections = array();
 		foreach ( $plan['meta'] + array_fill_keys( $plan['delete'], null ) as $key => $value ) {
 			$key        = (string) $key;
-			$rows       = get_post_meta( $post->ID, $key, false );
-			$now        = count( $rows ) > 1 ? $rows : ( $rows[0] ?? null );
-			$sections[] = ChangeText::section( $key, GlobalStyles::whole( PostMeta::withhold_secrets( $now, $key ) ), GlobalStyles::whole( PostMeta::withhold_secrets( $value, $key ) ) );
+			$sections[] = self::field( $key, self::one_or_all( (array) get_post_meta( $post->ID, $key, false ) ), $value );
 		}
 		return $sections;
 	}
