@@ -36,6 +36,9 @@ final class ElementorSettings {
 	private const GLOBAL_ID  = '#^globals/(?:colors|typography)\?id=[A-Za-z0-9_-]+$#D';
 	private const TYPOGRAPHY = '/^(.*)_(?:font_family|font_size|font_weight|text_transform|font_style|text_decoration|line_height|letter_spacing|word_spacing)(?:_[a-z_]+)?$/';
 
+	/** A style whose quotes and brackets are all closed, as a browser reads it: url() without quotes ends at the first bracket. */
+	private const CLOSED = '~(?(DEFINE)(?<piece>(?<![\w\x80-\xff-])url\((?!\s*["\'])[^)]*+\)|[^"\'()\[\]u]++|u|"[^"\r\n\f]*+"|\'[^\'\r\n\f]*+\'|\((?&piece)*+\)|\[(?&piece)*+\]))^(?:(?&piece)|[)\]])*+$~iD';
+
 	/**
 	 * A registered element or widget type, or null.
 	 *
@@ -717,7 +720,7 @@ final class ElementorSettings {
 			return self::code_error( $key );
 		}
 		$reason = self::unsafe( $value, $key, self::is_style( $control ), $may );
-		if ( null === $reason && ! $may && ( ElementorMedia::ends_style( $control, $value ) || self::opens_comment( $control, $value ) ) ) {
+		if ( null === $reason && ! $may && ( ElementorMedia::ends_style( $control, $value ) || self::runs_on( $control, $value ) ) ) {
 			$reason = self::needs_code_rights();
 		}
 		if ( null === $reason && ! $may && self::adds_settings( $control, $value ) ) {
@@ -856,16 +859,35 @@ final class ElementorSettings {
 	}
 
 	/**
-	 * Whether a value has a part that can open a comment with the one printed
+	 * Whether a style can take the rules after it with it: a quote or bracket
+	 * in it stays open, or a part of it opens a comment with the one printed
 	 * next to it. Elementor joins a size and its unit, the sides of a padding
 	 * and the like without a space, and an edit can change one part only.
 	 *
 	 * @param array<string,mixed> $control
 	 * @param mixed               $value
 	 */
-	private static function opens_comment( array $control, $value ): bool {
-		return is_array( $value ) && self::is_style( $control ) && 'url' !== ( $control['type'] ?? '' ) && '' === ElementorMedia::kind( $control )
-			&& (bool) preg_grep( '#^\*|/$#D', array_filter( $value, 'is_string' ) );
+	private static function runs_on( array $control, $value ): bool {
+		if ( ! self::is_style( $control ) ) {
+			return false;
+		}
+		$parts = (array) $value;
+		// An address is printed in url(), with or without quotes. A font is printed in quotes, and "url" can be the part before a bracket.
+		$forms = array( '%s', '"%s"', 'url%s' );
+		if ( 'url' === ( $control['type'] ?? '' ) || '' !== ElementorMedia::kind( $control ) ) {
+			$parts = array( $parts['url'] ?? null );
+			$forms = array( 'url("%s")', 'url(%s)' );
+		} elseif ( is_array( $value ) && preg_grep( '#^\*|/$#D', array_filter( $parts, 'is_string' ) ) ) {
+			return true;
+		}
+		foreach ( array_filter( $parts, 'is_string' ) as $part ) {
+			foreach ( $forms as $form ) {
+				if ( 1 !== preg_match( self::CLOSED, str_replace( '%s', $part, $form ) ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -984,7 +1006,7 @@ final class ElementorSettings {
 			}
 			return $found;
 		}
-		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $control, $value ) || self::opens_comment( $control, $value ) || self::adds_settings( $control, $value );
+		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $control, $value ) || self::runs_on( $control, $value ) || self::adds_settings( $control, $value );
 		return $is_code ? array( $key . ':' . Write::exact( $value ) ) : array();
 	}
 

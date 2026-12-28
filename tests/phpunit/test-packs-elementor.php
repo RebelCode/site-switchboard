@@ -2526,6 +2526,85 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		}
 	}
 
+	public function test_a_quote_or_bracket_that_stays_open_in_a_style_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		$button = static fn( array $settings ) => array( self::box( 'box0001', 'container', array( self::widget( 'butt001', 'button', array( 'text' => 'Go' ) + $settings ) ) ) );
+		$size   = static fn( string $size, string $unit ) => array( 'typography_typography' => 'custom', 'typography_font_size' => array( 'size' => $size, 'unit' => $unit ) );
+		$font   = static fn( string $font ) => array( 'typography_typography' => 'custom', 'typography_font_family' => $font );
+		$image  = static fn( string $url, string $alt = '' ) => array( '_background_background' => 'classic', '_background_image' => array( 'id' => '', 'url' => $url, 'alt' => $alt ) );
+		$mask   = static fn( string $url ) => array( '_mask_switch' => 'yes', '_mask_shape' => 'custom', '_mask_image' => array( 'id' => '', 'url' => $url ) );
+		$cases  = array(
+			array( array( 'button_text_color' => 'red(' ), 'color:red(;' ),
+			array( array( 'button_text_color' => '"red' ), 'color:"red;' ),
+			array( array( 'button_text_color' => "'red" ), "color:'red;" ),
+			array( array( 'button_text_color' => 'rgb(1,2,3) (")"' ), 'color:rgb(1,2,3) (")";' ),
+			array( array( '_grid_column' => 'custom', '_grid_column_custom' => '[a' ), 'grid-column:[a;' ),
+			array( $font( '"("' ), 'font-family:""(""' ),
+			array( $font( 'x"' ), 'font-family:"x""' ),
+			array( $font( "a\nb" ), "font-family:\"a\nb\"" ),
+			array( $size( '1', 'px(' ), 'font-size:1px(;' ),
+			array( $size( 'calc(1px', ')' ), 'font-size:calc(1px);' ),
+			array( $size( 'url', "(x'y) ( ')" ), "font-size:url(x'y) ( ');" ),
+			array( $image( 'https://example.org/a.jpg"' ), 'url("https://example.org/a.jpg"")' ),
+			array( $mask( "'https://example.org/a.jpg" ), "'https://example.org/a.jpg )" ),
+		);
+		foreach ( $cases as $case => list( $settings, $printed ) ) {
+			Context::set( new Context( 'elementor-open', 'client-' . $case, $this->admin_id, 'cred-' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $button( array() ), $button( $settings ) );
+			$this->design( $id, $button( $settings ) );
+			$this->assertStringContainsString( $printed, $this->stylesheet( $id ), 'control: Elementor prints it as it is' );
+			$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'butt001' ) ) ) );
+			$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+			$this->design( $id, $button( array() ) );
+			$this->assertRestoreIsCode( $id, $revision, 'contains code', $printed );
+			$edit = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'butt001', 'settings' => $settings ) ) );
+			$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+		}
+
+		$ordinary = array(
+			array( 'button_text_color' => 'rgba(0,0,0,.5)' ),
+			array( 'button_text_color' => 'color-mix(in srgb, var(--a, rgb(1 2 3)) 50%, white)' ),
+			array( 'button_text_color' => 'linear-gradient(90deg, #fff 0%, rgba(0, 0, 0, 0.5) 100%)' ),
+			array( '_grid_column' => 'custom', '_grid_column_custom' => '[full-start] / span 2' ),
+			$font( '"Open Sans"' ),
+			$font( "'Open Sans', sans-serif" ),
+			$font( 'Open Sans' ),
+			$size( 'calc(100% - 20px)', 'custom' ),
+			$size( '(1rem + 2px) * (3 / 2)', 'custom' ),
+			$image( "https://example.org/it's (1) (2.jpg", "It's 5\" wide (new" ),
+			$mask( "https://example.org/it's (1).svg" ),
+		);
+		foreach ( $ordinary as $case => $settings ) {
+			Context::set( new Context( 'elementor-open', 'plain-' . $case, $this->admin_id, 'cred-p' . $case ) );
+			list( $id, $revision ) = $this->page_and_revision( $button( array() ), $button( $settings ) );
+			$this->assertRestoreIsOrdinary( $id, $revision, (string) wp_json_encode( $settings ) );
+		}
+	}
+
+	public function test_nothing_elementor_offers_itself_counts_as_code(): void {
+		$sets = array( ElementorSettings::controls_of( Plugin::$instance->documents->get( $this->kit, false ) ) );
+		foreach ( array_merge( array( 'container', 'section', 'column' ), array_keys( Plugin::$instance->widgets_manager->get_widget_types() ) ) as $name ) {
+			$sets[] = ElementorSettings::controls( $name );
+		}
+		$checked = 0;
+		$code    = array();
+		foreach ( $sets as $controls ) {
+			foreach ( $controls as $key => $control ) {
+				$values = array( $control['default'] ?? null );
+				if ( in_array( $control['type'] ?? '', array( 'select', 'choose', 'font' ), true ) ) {
+					$values = array_merge( $values, array_map( 'strval', array_keys( 'font' === $control['type'] ? \Elementor\Fonts::get_fonts() : (array) ( $control['options'] ?? array() ) ) ) );
+				}
+				foreach ( $values as $value ) {
+					++$checked;
+					$code += ElementorSettings::code_in( '', array( $key => $value ), array( $key => $control ) );
+				}
+			}
+		}
+		$this->assertGreaterThan( 10000, $checked );
+		$this->assertSame( array(), $code );
+	}
+
 	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {
 		$this->grant_network_power();
 		$this->require_approval();
