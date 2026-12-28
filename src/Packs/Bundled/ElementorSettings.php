@@ -99,7 +99,8 @@ final class ElementorSettings {
 	/**
 	 * Marks the controls that have no styles of their own and still end up in
 	 * the stylesheet, because another control's styles name them. The second
-	 * colour of a gradient is one.
+	 * colour of a gradient is one. The fields of a list go to the browser when
+	 * the list does.
 	 *
 	 * @param array<string,array<string,mixed>> $controls
 	 * @return array<string,array<string,mixed>>
@@ -120,6 +121,9 @@ final class ElementorSettings {
 			}
 			if ( isset( $control['fields'] ) ) {
 				$controls[ $key ]['fields'] = self::mark_printed( (array) $control['fields'] );
+				foreach ( empty( $control['frontend_available'] ) ? array() : array_keys( $controls[ $key ]['fields'] ) as $field ) {
+					$controls[ $key ]['fields'][ $field ]['frontend_available'] = true;
+				}
 			}
 		}
 		return $controls;
@@ -716,6 +720,9 @@ final class ElementorSettings {
 		if ( null === $reason && ! $may && ElementorMedia::ends_style( $control, $value ) ) {
 			$reason = self::needs_code_rights();
 		}
+		if ( null === $reason && ! $may && self::adds_settings( $control, $value ) ) {
+			$reason = __( 'an encoded quote or backslash can change other settings here, so it needs an administrator who may post unfiltered HTML', 'site-switchboard' );
+		}
 		return null === $reason ? null : self::unsafe_error( $key, $reason );
 	}
 
@@ -848,6 +855,21 @@ final class ElementorSettings {
 		return null;
 	}
 
+	/**
+	 * Whether a setting can add others next to it. Elementor hands some to the
+	 * browser as JSON in an attribute, and esc_attr() keeps a quote or a
+	 * backslash that is encoded already, so the browser reads it as part of
+	 * the JSON.
+	 *
+	 * @param array<string,mixed> $control
+	 * @param mixed               $value
+	 */
+	private static function adds_settings( array $control, $value ): bool {
+		$json = empty( $control['frontend_available'] ) ? '' : (string) wp_json_encode( $value );
+		$seen = html_entity_decode( esc_attr( $json ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		return substr_count( $seen, '"' ) !== substr_count( $json, '"' ) || substr_count( $seen, '\\' ) !== substr_count( $json, '\\' );
+	}
+
 	private static function without_controls( string $text ): string {
 		return (string) preg_replace( '/[\x00-\x1f\x7f]+/', '', $text );
 	}
@@ -935,7 +957,7 @@ final class ElementorSettings {
 						$found[] = '_id:' . Write::exact( $part );
 						continue;
 					}
-					$found = array_merge( $found, self::code_parts( $name, (string) $field, $fields[ $field ] ?? array(), $part ) );
+					$found = array_merge( $found, self::code_parts( $name, (string) $field, $fields[ $field ] ?? array_intersect_key( $control, array( 'frontend_available' => true ) ), $part ) );
 				}
 			}
 			return $found;
@@ -949,7 +971,7 @@ final class ElementorSettings {
 			}
 			return $found;
 		}
-		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $control, $value );
+		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $control, $value ) || self::adds_settings( $control, $value );
 		return $is_code ? array( $key . ':' . Write::exact( $value ) ) : array();
 	}
 

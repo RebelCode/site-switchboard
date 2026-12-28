@@ -2160,11 +2160,15 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 				$fields->add_control( 'url', array( 'type' => 'url' ) );
 				$this->start_controls_section( 'all', array( 'label' => 'All' ) );
 				$this->add_control( 'cards', array( 'type' => 'repeater', 'fields' => $fields->get_controls() ) );
+				$words = new \Elementor\Repeater();
+				$words->add_control( 'word', array( 'type' => 'text' ) );
+				$this->add_control( 'words', array( 'type' => 'repeater', 'fields' => $words->get_controls(), 'frontend_available' => true ) );
 				$this->end_controls_section();
 			}
 
 			protected function render() {
-				foreach ( $this->get_settings_for_display( 'cards' ) as $index => $card ) {
+				echo '<p>Card</p>';
+				foreach ( (array) $this->get_settings_for_display( 'cards' ) as $index => $card ) {
 					$this->add_render_attribute( 'card' . $index, 'style', 'background-image:url(' . implode( ',', (array) $card['any_name']['url'] ) . ')' );
 					echo '<div ' . $this->get_render_attribute_string( 'card' . $index ) . '></div>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 				}
@@ -2383,6 +2387,65 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			$this->assertOk( $edit( array( array( '_id' => $name ) + $icon ) ) );
 			$this->assertMatchesRegularExpression( '/^[a-z0-9]+$/D', $this->find( $id, 'soci001' )['settings']['social_icon_list'][0]['_id'], 'an item without a name gets one' );
 		}
+	}
+
+	public function test_an_encoded_quote_in_a_setting_the_browser_gets_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		$added  = $this->add_widget();
+		$places = array(
+			'text'         => static fn( string $text ) => array( self::box( 'item001', 'container', array( self::widget( 'head001', 'heading', array( 'title' => 'Hi' ) ) ), array( 'background_background' => 'video', 'background_video_link' => 'https://example.org/' . $text ) ) ),
+			'gallery'      => static fn( string $text ) => array( self::box( 'item001', 'container', array( self::widget( 'head001', 'heading', array( 'title' => 'Hi' ) ) ), array( 'background_background' => 'slideshow', 'background_slideshow_gallery' => array( array( 'id' => '', 'url' => 'https://example.org/' . $text ) ) ) ) ),
+			'list item'    => static fn( string $text ) => array( self::box( 'box0001', 'container', array( self::widget( 'item001', $added, array( 'words' => array( array( '_id' => 'word001', 'word' => $text ) ) ) ) ) ) ),
+			'unknown part' => static fn( string $text ) => array( self::box( 'box0001', 'container', array( self::widget( 'item001', $added, array( 'words' => array( array( '_id' => 'word001', 'word' => 'Hi', 'other' => $text ) ) ) ) ) ) ),
+		);
+		$data   = function ( int $id ): array {
+			Plugin::$instance->documents->get( $id, false );
+			$tags = new \WP_HTML_Tag_Processor( (string) Plugin::$instance->frontend->get_builder_content( $id ) );
+			while ( $tags->next_tag() ) {
+				if ( 'item001' === $tags->get_attribute( 'data-id' ) ) {
+					return (array) json_decode( (string) $tags->get_attribute( 'data-settings' ), true );
+				}
+			}
+			return array();
+		};
+		foreach ( $places as $place => $make ) {
+			foreach ( array( '&quot;', '&#34;', '&#x22;', '&#0034;' ) as $case => $quote ) {
+				Context::set( new Context( 'elementor-front', 'client-' . $place . $case, $this->admin_id, 'cred-' . $place . $case ) );
+				$text = 'x' . $quote . ',' . $quote . 'added' . $quote . ':' . $quote . 'y';
+				list( $id, $revision ) = $this->page_and_revision( $make( 'plain' ), $make( $text ) );
+				$this->design( $id, $make( $text ) );
+				$this->assertStringContainsString( '"added":"y"', (string) wp_json_encode( $data( $id ) ), 'control: the browser reads one setting more, ' . $place );
+				$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'item001' ) ) ) );
+				$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+				$this->design( $id, $make( 'plain' ) );
+				$this->assertRefused( 'code_not_allowed', $this->without_code_rights( fn() => $this->put_back( $id, $revision ) ), $id, $this->state( $id ) );
+				list( , , $facts ) = $this->card( $this->put_back( $id, $revision ) );
+				$this->assertStringContainsString( 'puts code', $facts['Contains code'] ?? '', $place );
+				if ( 'unknown part' !== $place ) {
+					$item  = $make( $text )[0];
+					$item  = 'item001' === $item['id'] ? $item : $item['elements'][0];
+					$patch = array_intersect_key( $item['settings'], array_flip( array( 'background_video_link', 'background_slideshow_gallery', 'words' ) ) );
+					$edit  = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'item001', 'settings' => $patch ) ) );
+					$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+					list( , $lines ) = $this->card( $edit() );
+					$this->assertLine( '(contains code)', $lines );
+				}
+			}
+			foreach ( array( '&#92;', '&#x5c;' ) as $slash ) {
+				list( $id, $revision ) = $this->page_and_revision( $make( 'plain' ), $make( 'x' . $slash ) );
+				$this->assertRefused( 'code_not_allowed', $this->without_code_rights( fn() => $this->put_back( $id, $revision ) ), $id, $this->state( $id ) );
+			}
+			foreach ( array( 'a.jpg?a=1&amp;b=2', 'a "b" \\ c', "it's &eacute; &lt; &amp;quot;" ) as $case => $text ) {
+				Context::set( new Context( 'elementor-front', 'plain-' . $place . $case, $this->admin_id, 'cred-p' . $place . $case ) );
+				list( $id, $revision ) = $this->page_and_revision( $make( 'plain' ), $make( $text ) );
+				$this->assertRestoreIsOrdinary( $id, $revision, $place . ': ' . $text );
+			}
+		}
+		Context::set( new Context( 'elementor-front', 'title', $this->admin_id, 'cred-title' ) );
+		list( $id, $revision ) = $this->page_and_revision( $this->heading( 'Now' ), $this->heading( 'Say &quot;hi&quot;' ) );
+		$this->assertRestoreIsOrdinary( $id, $revision, 'a title stays on the server' );
+		Plugin::$instance->widgets_manager->unregister( $added );
 	}
 
 	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {
