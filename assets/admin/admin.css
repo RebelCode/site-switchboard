@@ -44,8 +44,8 @@
 .site-switchboard-diff table.diff td, .site-switchboard-diff table.diff th { word-break: break-word; white-space: pre-wrap; }
 
 .site-switchboard-tabs { margin-bottom: 12px; }
-.site-switchboard-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); align-items: start; margin-top: 12px; }
-.site-switchboard-card { min-width: 0; background: #fff; border: 1px solid #c3c4c7; padding: 12px 16px; }
+.site-switchboard-cards { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
+.site-switchboard-card { container-type: inline-size; background: #fff; border: 1px solid #c3c4c7; padding: 12px 16px; }
 .site-switchboard-card.is-highlighted { border-color: #2271b1; box-shadow: 0 0 0 1px #2271b1; }
 .site-switchboard-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; overflow-wrap: anywhere; }
 .site-switchboard-summary { overflow-wrap: anywhere; }
@@ -54,6 +54,13 @@
 .site-switchboard-preview-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0 0 6px; }
 .site-switchboard-preview-facts dt { font-weight: 600; }
 .site-switchboard-preview-facts dd { margin: 0; overflow-wrap: anywhere; }
+@container (width < 480px) {
+	.site-switchboard-preview-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+	.site-switchboard-preview-facts dd { margin-block-end: 6px; }
+}
+@container (width >= 660px) {
+	.site-switchboard-preview-facts { grid-template-columns: repeat(2, max-content minmax(0, 1fr)); column-gap: 16px; }
+}
 .site-switchboard-preview-list-label { font-weight: 600; margin: 6px 0 2px; }
 .site-switchboard-preview-list { margin: 0 0 0 18px; list-style: disc; white-space: pre-wrap; overflow-wrap: anywhere; }
 .site-switchboard-preview-code { white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; padding: 8px; max-height: 240px; overflow: auto; margin: 6px 0 0; }
@@ -116,6 +123,10 @@
 	.site-switchboard-kill .button, .site-switchboard-panel .button, .site-switchboard-migrate-form .button, .site-switchboard-migrate-reconnect .button { width: 100%; text-align: center; box-sizing: border-box; }
 	.site-switchboard-migrate-source { padding: 4px 12px 16px; }
 }
+@media (max-width: 500px) {
+	.site-switchboard-stack td { padding-inline: 12px !important; }
+	.site-switchboard-stack td::before { display: block; float: none; inline-size: auto; margin: 0; }
+}
 .site-switchboard-run-banner form { margin: 0 0 8px; }
 .site-switchboard-run-panel { max-width: 640px; margin: 12px 0 16px; }
 .site-switchboard-run-abilities { display: grid; gap: 4px; max-height: 220px; overflow: auto; padding: 8px 0; }
@@ -146,7 +157,6 @@
 .site-switchboard-guide-field h2 { font-size: 1.1em; margin: 20px 0 8px; padding: 0; }
 .site-switchboard-guide-field textarea { display: block; width: 100%; margin: 0; resize: vertical; }
 .site-switchboard-preview.is-site-guide .site-switchboard-preview-code { max-height: 70vh; }
-.site-switchboard-card.is-wide { grid-column: 1 / -1; }
 .site-switchboard-text-change { max-height: 70vh; overflow: auto; margin: 2px 0 8px; }
 .site-switchboard-diff table.site-switchboard-lines td { height: 1.4em; overflow-wrap: anywhere; word-break: normal; }
 .site-switchboard-diff table.site-switchboard-lines .site-switchboard-hunk td { padding: 8px 8px 2px; color: #50575e; font-weight: 600; }
