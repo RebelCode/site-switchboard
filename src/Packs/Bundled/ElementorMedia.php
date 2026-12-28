@@ -96,7 +96,7 @@ final class ElementorMedia {
 		foreach ( array( $url, (string) wp_json_encode( $url ) ) as $form => $printed ) {
 			$seen = html_entity_decode( esc_attr( $printed ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 			$seen = 1 === $form ? json_decode( $seen ) : $seen;
-			if ( ! is_string( $seen ) || 1 === preg_match( '/\)[^;]*;/', $seen ) ) {
+			if ( ! is_string( $seen ) || false !== strpos( (string) strstr( $seen, ')' ), ';' ) ) {
 				return true;
 			}
 		}

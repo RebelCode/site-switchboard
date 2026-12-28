@@ -12,6 +12,7 @@ use RebelCode\SiteSwitchboard\Admin\Screens\Diff;
 use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
 use RebelCode\SiteSwitchboard\Packs\Bundled\Elementor;
 use RebelCode\SiteSwitchboard\Packs\Bundled\ElementorMedia;
+use RebelCode\SiteSwitchboard\Packs\Bundled\ElementorParts;
 use RebelCode\SiteSwitchboard\Packs\Bundled\ElementorSettings;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Context;
@@ -2486,6 +2487,46 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $title );
 		}
 		array_map( 'remove_shortcode', array( 'x', 'keep', 'say' ) );
+	}
+
+	public function test_a_text_the_pattern_engine_gives_up_on_counts_as_code(): void {
+		ElementorSettings::controls( 'heading' );
+		$code  = static fn( string $title ) => ElementorSettings::code_in( 'heading', array( 'title' => $title ) )['title'] ?? array();
+		$cases = array(
+			'<script>alert(1)</script>',
+			'<img src=x onerror=alert(1)>',
+			'<a href="javascript:alert(1)">Go</a>',
+			'<a title="Hi" href="javascript:alert(1)',
+			'javascript:alert(1)',
+			'<[x]script>alert(1)</script>',
+			'<a [say text="onclick=alert(1)"]>Go</a>',
+			'<i[x]mg src=x on[x]zz[/x]error=alert(1)>',
+			'<a title=">[x]">Go</a>[/x]" on[keep]click[/keep]=alert(1) c="\'>Hi</b> "Hi">',
+		);
+		$style = $this->variables( 'red(' );
+		$limit = ini_get( 'pcre.backtrack_limit' );
+		$gave  = 0;
+		$past  = array();
+		try {
+			foreach ( array( 0, 1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 50, 100, 1000 ) as $low ) {
+				ini_set( 'pcre.backtrack_limit', (string) $low ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+				$gave += false === preg_match( '/^(?:a|b)*c/', str_repeat( 'ab', 20 ) . 'dc' ) ? 1 : 0;
+				foreach ( $cases as $title ) {
+					$past[] = $code( $title ) ? '' : $low . ': ' . $title;
+				}
+				$past[] = ElementorParts::code_in_fields( $style ) ? '' : $low . ': a site variable';
+			}
+		} finally {
+			ini_set( 'pcre.backtrack_limit', $limit ); // phpcs:ignore WordPress.PHP.IniSet.Risky
+		}
+		$this->assertGreaterThan( 2, $gave, 'control: the engine does give up' );
+		$this->assertCount( 140, $past );
+		$this->assertSame( array(), array_values( array_filter( $past ) ) );
+
+		$this->assertNotSame( array(), $code( '<' . str_repeat( ' ', 1900000 ) . $cases[0] ), 'with the limits of PHP itself' );
+		foreach ( array( '<p>Hi</p>', '<p>' . str_repeat( 'Some words [note] ', 100000 ) . '</p>', str_repeat( '5 < 6, ', 100000 ) ) as $title ) {
+			$this->assertSame( array(), $code( $title ), 'ordinary: ' . substr( $title, 0, 40 ) );
+		}
 	}
 
 	public function test_a_list_item_takes_only_a_plain_name_as_its_id(): void {

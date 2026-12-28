@@ -266,7 +266,7 @@ final class ElementorParts {
 	 * @return mixed
 	 */
 	private static function unpack( $value ) {
-		$decoded = is_string( $value ) && 1 === preg_match( '/^\s*[\[{]/', $value ) ? json_decode( $value, true ) : null;
+		$decoded = is_string( $value ) && 0 !== preg_match( '/^\s*[\[{]/', $value ) ? json_decode( $value, true ) : null;
 		return is_array( $decoded ) ? $decoded : $value;
 	}
 }

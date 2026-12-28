@@ -43,6 +43,9 @@ final class ElementorSettings {
 	/** A shortcode that prints the name of a tag or, outside quotes, something in it. */
 	private const SHORTCODE_IN_TAG = '~</?(?:\[|[a-z](?:[^>"\'\[]++|"[^"]*+"|\'[^\']*+\')*+(?:\z(*COMMIT)(*F)|\[))~i';
 
+	/** In place of a text PHP gave up on: a tag that is cut off, so it counts as code. */
+	private const UNREADABLE = '<a';
+
 	/** A style whose quotes and brackets are all closed, as a browser reads it: url() without quotes ends at the first bracket. */
 	private const CLOSED = '~(?(DEFINE)(?<piece>(?<![\w\x80-\xff-])url\((?!\s*["\'])[^)]*+\)|[^"\'()\[\]u]++|u|"[^"\r\n\f]*+"|\'[^\'\r\n\f]*+\'|\((?&piece)*+\)|\[(?&piece)*+\]))^(?:(?&piece)|[)\]])*+$~iD';
 
@@ -843,18 +846,22 @@ final class ElementorSettings {
 		$is_url = 1 === preg_match( '/(?:^|_)(?:url|href|src|link)$/i', $key );
 		$code   = self::is_cut_by_shortcode( $value );
 		foreach ( self::printed_forms( $value ) as $form ) {
-			$text   = self::without_controls( $form );
-			$html   = self::without_controls( strtr( $form, "\t\n\f\r", '    ' ) );
-			$tags   = array( self::code_in_tags( $form ), self::code_in_tags( $html ) );
-			$script = $is_url
-				? 1 === preg_match( '/^(?:javascript|vbscript|data):/i', (string) preg_replace( '/\s+/', '', $text ) )
-				: 1 === preg_match( '/^\s*(?:javascript|vbscript):\S/i', $text );
-			// The pattern is for a tag that is cut off, whose attributes can't be read.
-			if ( $script || in_array( 'address', $tags, true ) || 1 === preg_match( '/<[^>]*\s(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)\s*=\s*["\']?\s*(?:javascript|vbscript|data:text)/i', $html ) ) {
+			$text  = self::without_controls( $form );
+			$html  = self::without_controls( strtr( $form, "\t\n\f\r", '    ' ) );
+			$tags  = array( self::code_in_tags( $form ), self::code_in_tags( $html ) );
+			$found = array(
+				$is_url
+					? preg_match( '/^(?:javascript|vbscript|data):/i', str_replace( ' ', '', $text ) )
+					: preg_match( '/^\s*(?:javascript|vbscript):\S/i', $text ),
+				// For a tag that is cut off, whose attributes can't be read.
+				preg_match( '/<[^>]*\s(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)\s*=\s*["\']?\s*(?:javascript|vbscript|data:text)/i', $html ),
+			);
+			if ( in_array( 1, $found, true ) || in_array( 'address', $tags, true ) ) {
 				return __( 'it holds a script address', 'site-switchboard' );
 			}
-			$code = $code || array_filter( $tags ) || 1 === preg_match( self::SHORTCODE_IN_TAG, $form )
-				|| 1 === preg_match( '#<\s*/?\s*(?:script|style|iframe|noscript|object|embed|form|link|meta|base|svg|math)\b#i', $html );
+			// A pattern PHP gives up on gives false, and that counts as code.
+			$code = $code || array_filter( $tags ) || in_array( false, $found, true ) || 0 !== preg_match( self::SHORTCODE_IN_TAG, $form )
+				|| 0 !== preg_match( '#<\s*+/?+\s*+(?:script|style|iframe|noscript|object|embed|form|link|meta|base|svg|math)\b#i', $html );
 		}
 		if ( $trusted ) {
 			return null;
@@ -864,7 +871,7 @@ final class ElementorSettings {
 		}
 		// Elementor prints a style as it is stored, so what decoding uses up counts too.
 		foreach ( $style ? array( self::without_controls( self::decoded( self::decoded( $value ) ) ), $value ) : array() as $css ) {
-			if ( 1 === preg_match( '#[{}<>;\\\\]|/\*|@import|expression\s*\(#i', $css ) ) {
+			if ( 0 !== preg_match( '#[{}<>;\\\\]|/\*|@import|expression\s*\(#i', $css ) ) {
 				return self::needs_code_rights();
 			}
 		}
@@ -944,8 +951,8 @@ final class ElementorSettings {
 					$forms[] = self::decoded( $form );
 				}
 				if ( false !== strpos( $form, '[' ) ) {
-					$forms[] = (string) preg_replace( self::SHORTCODE, '', $form );
-					$forms[] = (string) preg_replace( self::SHORTCODE, '', self::without_enclosed( $form ) );
+					$forms[] = preg_replace( self::SHORTCODE, '', $form ) ?? self::UNREADABLE;
+					$forms[] = preg_replace( self::SHORTCODE, '', self::without_enclosed( $form ) ) ?? self::UNREADABLE;
 				}
 			}
 			$forms = array_unique( $forms );
@@ -973,7 +980,7 @@ final class ElementorSettings {
 			$from  = $close + strlen( "[/$name]" );
 			$at    = $from;
 		}
-		return $kept . substr( $text, $from );
+		return PREG_NO_ERROR === preg_last_error() ? $kept . substr( $text, $from ) : self::UNREADABLE;
 	}
 
 	/**
@@ -985,9 +992,14 @@ final class ElementorSettings {
 		if ( false === strpos( $value, '[' ) ) {
 			return false;
 		}
-		foreach ( (array) preg_grep( '#^(?!<[!?]).*?</?[a-z]#is', wp_html_split( $value ) ) as $tag ) {
+		$pieces = wp_html_split( $value );
+		if ( PREG_NO_ERROR !== preg_last_error() ) {
+			return true;
+		}
+		foreach ( $pieces as $piece ) {
 			// As a "b", because some tags are also open until their closing tag.
-			if ( '' !== self::code_in_tags( (string) preg_replace( '#^.*?(</?)[a-z][^\s/>]*#is', '$1b', $tag ) ) ) {
+			$tag = preg_replace( '#^<(?![!?])(?:.*?<)??(/?)[a-z][^\s/>]*#is', '<$1b', $piece, 1, $count );
+			if ( null === $tag || ( $count && '' !== self::code_in_tags( $tag ) ) ) {
 				return true;
 			}
 		}
@@ -999,7 +1011,7 @@ final class ElementorSettings {
 	}
 
 	private static function without_controls( string $text ): string {
-		return (string) preg_replace( '/[\x00-\x1f\x7f]+/', '', $text );
+		return str_replace( array_map( 'chr', array_merge( range( 0, 31 ), array( 127 ) ) ), '', $text );
 	}
 
 	/**
@@ -1019,10 +1031,12 @@ final class ElementorSettings {
 			foreach ( array_map( 'strval', (array) $tags->get_attribute_names_with_prefix( '' ) ) as $name ) {
 				$value    = (string) $tags->get_attribute( $name );
 				$inside[] = $value;
-				if ( 1 === preg_match( '/^(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)$/D', $name ) && 1 === preg_match( '/^\s*(?:javascript|vbscript|data:text)/i', self::without_controls( $value ) ) ) {
+				$is_link  = preg_match( '/^(?:[a-z-]+:)?(?:href|src|action|formaction|data|poster)$/D', $name );
+				$script   = 0 === $is_link ? 0 : preg_match( '/^\s*(?:javascript|vbscript|data:text)/i', self::without_controls( $value ) );
+				if ( 1 === $is_link && 1 === $script ) {
 					return 'address';
 				}
-				if ( 1 === preg_match( '/^on[a-z]/', $name ) ) {
+				if ( false === $is_link || false === $script || 0 !== preg_match( '/^on[a-z]/', $name ) ) {
 					$found = 'code';
 				}
 			}
