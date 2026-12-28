@@ -7,8 +7,8 @@ namespace RebelCode\SiteSwitchboard\Abilities;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Synced patterns are wp_block posts, so the post tools read and edit them. A
- * change to one shows everywhere it is inserted.
+ * Patterns are wp_block posts, so the post tools read and edit them. A change
+ * shows everywhere a synced one is inserted, and wherever any is referenced.
  */
 final class Patterns {
 
@@ -59,12 +59,23 @@ final class Patterns {
 	}
 
 	/**
-	 * Whether a change to this post can show on other pages right away. The
-	 * references found do not decide it: a widget or a theme file can insert a
-	 * pattern too.
+	 * Whether a change to this post can show on other pages right away. A synced
+	 * pattern counts even with no reference found: a theme file can insert it.
+	 * One marked unsynced still renders wherever it is referenced.
 	 */
 	public static function is_live( \WP_Post $post ): bool {
-		return 'publish' === $post->post_status && self::is_synced( $post );
+		if ( 'wp_block' !== $post->post_type || 'publish' !== $post->post_status ) {
+			return false;
+		}
+		if ( self::is_synced( $post ) || self::uses( $post->ID ) ) {
+			return true;
+		}
+		foreach ( (array) get_option( 'widget_block', array() ) as $widget ) {
+			if ( is_array( $widget ) && self::holds( parse_blocks( (string) ( $widget['content'] ?? '' ) ), $post->ID ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -77,10 +88,11 @@ final class Patterns {
 			return null;
 		}
 		$post = Posts::allowed_post( (int) ( $input['post_id'] ?? 0 ) );
-		if ( null === $post || ! self::is_synced( $post ) ) {
+		if ( null === $post || ! ( self::is_synced( $post ) || self::is_live( $post ) ) ) {
 			return null;
 		}
-		$uses  = self::uses( $post->ID );
+		$synced = self::is_synced( $post );
+		$uses   = self::uses( $post->ID );
 		$trash = 'trash-post' === $tool;
 		$facts = array(
 			array(
@@ -95,8 +107,10 @@ final class Patterns {
 			$where = __( 'The pattern is not published, so visitors do not see it now.', 'site-switchboard' );
 		} elseif ( $trash ) {
 			$where = __( 'Every place that inserts the pattern shows nothing in its place, as soon as it is trashed. Restoring the pattern brings it back.', 'site-switchboard' );
-		} else {
+		} elseif ( $synced ) {
 			$where = __( 'Everywhere the pattern is inserted, as soon as the change is made.', 'site-switchboard' );
+		} else {
+			$where = __( 'Every place that references it, as soon as the change is made.', 'site-switchboard' );
 		}
 		$facts[] = array( __( 'Where visitors see it', 'site-switchboard' ), $where );
 
@@ -113,6 +127,10 @@ final class Patterns {
 		}
 		/* translators: %s: pattern name */
 		$title = $trash ? __( 'Move the synced pattern "%s" to the Trash', 'site-switchboard' ) : __( 'Change the synced pattern "%s"', 'site-switchboard' );
+		if ( ! $synced ) {
+			/* translators: %s: pattern name */
+			$title = $trash ? __( 'Move the pattern "%s" to the Trash', 'site-switchboard' ) : __( 'Change the pattern "%s"', 'site-switchboard' );
+		}
 		return array(
 			'kind'  => 'pattern',
 			'title' => sprintf( $title, $post->post_title ),
