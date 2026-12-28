@@ -713,6 +713,9 @@ final class ElementorSettings {
 			return self::code_error( $key );
 		}
 		$reason = self::unsafe( $value, $key, self::is_style( $control ), $may );
+		if ( null === $reason && ! $may && ElementorMedia::ends_style( $name, $key, $value ) ) {
+			$reason = self::needs_code_rights();
+		}
 		return null === $reason ? null : self::unsafe_error( $key, $reason );
 	}
 
@@ -830,10 +833,14 @@ final class ElementorSettings {
 		// Elementor prints a style as it is stored, so what decoding uses up counts too.
 		foreach ( $style ? array( $text, $value ) : array() as $css ) {
 			if ( 1 === preg_match( '#[{}<>;\\\\]|/\*|@import|expression\s*\(#i', $css ) ) {
-				return __( 'custom CSS needs an administrator who may post unfiltered HTML', 'site-switchboard' );
+				return self::needs_code_rights();
 			}
 		}
 		return null;
+	}
+
+	private static function needs_code_rights(): string {
+		return __( 'custom CSS needs an administrator who may post unfiltered HTML', 'site-switchboard' );
 	}
 
 	/**
@@ -895,7 +902,7 @@ final class ElementorSettings {
 			}
 			return $found;
 		}
-		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false );
+		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false ) || ElementorMedia::ends_style( $name, $key, $value );
 		return $is_code ? array( $key . ':' . Write::exact( $value ) ) : array();
 	}
 

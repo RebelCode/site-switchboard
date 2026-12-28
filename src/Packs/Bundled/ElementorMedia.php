@@ -53,6 +53,56 @@ final class ElementorMedia {
 	}
 
 	/**
+	 * Whether an address in a setting ends the background image it is printed
+	 * as in a style attribute, so what follows becomes a style of its own.
+	 * Elementor prints one there for a video's overlay, a background slideshow
+	 * and the poster of its newer video, where the image can also come from a
+	 * component that holds the video.
+	 *
+	 * @param string $name  Element or widget type.
+	 * @param mixed  $value
+	 */
+	public static function ends_style( string $name, string $key, $value ): bool {
+		$slides = 'background_slideshow_gallery' === $key;
+		return self::has_ending( $value, $slides || ( 'video' === $name && 'image_overlay' === $key ), $slides );
+	}
+
+	/**
+	 * @param mixed $value
+	 * @param bool  $inline Whether the addresses in it are printed in a style attribute.
+	 * @param bool  $quoted Whether they are in quotes there.
+	 */
+	private static function has_ending( $value, bool $inline, bool $quoted, bool $is_url = false ): bool {
+		if ( is_string( $value ) ) {
+			return $inline && $is_url && self::ends_url( $value, $quoted );
+		}
+		if ( ! is_array( $value ) ) {
+			return false;
+		}
+		$inline = $inline || 'image-src' === ( $value['$$type'] ?? null );
+		foreach ( $value as $key => $item ) {
+			if ( self::has_ending( $item, $inline, $quoted, 'url' === $key || ( $is_url && 'value' === $key ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether an address ends the url() around it and another style can follow,
+	 * read the way a browser reads what Elementor prints. A slideshow gets its
+	 * addresses from JSON in an attribute.
+	 */
+	private static function ends_url( string $url, bool $quoted ): bool {
+		$seen = html_entity_decode( esc_attr( $quoted ? (string) wp_json_encode( $url ) : $url ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		if ( ! $quoted ) {
+			return 1 === preg_match( '/\)[^;]*;/', $seen );
+		}
+		$seen = json_decode( $seen );
+		return ! is_string( $seen ) || 1 === preg_match( '/["\r\n\f][^)]*\)[^;]*;/', $seen );
+	}
+
+	/**
 	 * Calls back for each file in a value and puts what it returns in its place.
 	 *
 	 * @param mixed                                               $value

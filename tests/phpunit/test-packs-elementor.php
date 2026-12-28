@@ -11,6 +11,7 @@ use RebelCode\SiteSwitchboard\Admin\Screens\ApprovalsScreen;
 use RebelCode\SiteSwitchboard\Admin\Screens\Diff;
 use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
 use RebelCode\SiteSwitchboard\Packs\Bundled\Elementor;
+use RebelCode\SiteSwitchboard\Packs\Bundled\ElementorMedia;
 use RebelCode\SiteSwitchboard\Packs\Bundled\ElementorSettings;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Context;
@@ -2140,6 +2141,79 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			list( $id, $revision ) = $this->page_and_revision( $make( '' ), $make( $plain ) );
 			$this->assertRestoreIsOrdinary( $id, $revision, $what );
 		}
+	}
+
+	/** What a browser reads from the markup Elementor prints for a page. */
+	private function markup( int $id ): string {
+		Plugin::$instance->documents->get( $id, false );
+		return html_entity_decode( (string) Plugin::$instance->frontend->get_builder_content( $id ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+	}
+
+	public function test_an_address_that_breaks_out_of_a_style_attribute_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-inline', 'app-password', $this->admin_id, 'cred' ) );
+		$root   = 'https://example.org/';
+		$src    = static fn( string $url ) => array( '$$type' => 'image-src', 'value' => array( 'id' => null, 'url' => array( '$$type' => 'url', 'value' => $url ), 'alt' => array( '$$type' => 'string', 'value' => 'A (b); c' ) ) );
+		$poster = static fn( string $url ) => array( 'poster_enabled' => array( '$$type' => 'boolean', 'value' => true ), 'poster' => array( '$$type' => 'image', 'value' => array( 'src' => $src( $url ), 'size' => array( '$$type' => 'string', 'value' => 'full' ) ) ) );
+		$in_box = static fn( array $widget ) => array( self::box( 'box0001', 'container', array( $widget ) ) );
+		$places = array(
+			'video overlay' => static fn( string $url ) => $in_box( self::widget( 'item001', 'video', array( 'youtube_url' => 'https://www.youtube.com/watch?v=XHOmBV4js_E', 'show_image_overlay' => 'yes', 'image_overlay' => array( 'id' => '', 'url' => $url ) ) ) ),
+			'slideshow'     => static fn( string $url ) => array( array_merge( self::box( 'item001', 'container', array( self::widget( 'head001', 'heading', array( 'title' => 'Hi' ) ) ) ), array( 'settings' => array( 'background_background' => 'slideshow', 'background_slideshow_gallery' => array( array( 'id' => '', 'url' => $url ) ) ) ) ) ),
+			'video poster'  => static fn( string $url ) => $in_box( self::widget( 'item001', 'e-self-hosted-video', $poster( $url ) ) ),
+		);
+		$coded  = 'a.jpg&#92;u0022&#92;u0029&#92;u003bposition:fixed';
+		$cases  = array(
+			array( 'video overlay', 'a.jpg);position:fixed;inset:0', 'url(' . $root . 'a.jpg);position:fixed' ),
+			array( 'video overlay', 'a.jpg&#41;&#59;position:fixed', 'url(' . $root . 'a.jpg);position:fixed' ),
+			array( 'video overlay', 'a.jpg)&rpar;position:fixed', 'url(' . $root . 'a.jpg)&rpar;position:fixed' ),
+			array( 'video overlay', "a.jpg)\n;position:fixed", "a.jpg)\n;position:fixed" ),
+			array( 'slideshow', 'a.jpg");position:fixed;inset:0', 'a.jpg\");position:fixed' ),
+			array( 'slideshow', "a.jpg\n);position:fixed", 'a.jpg\n);position:fixed' ),
+			array( 'slideshow', $coded, html_entity_decode( $coded ) ),
+			array( 'video poster', 'a.jpg);position:fixed;inset:0', 'url(' . $root . 'a.jpg);position:fixed' ),
+		);
+		foreach ( $cases as list( $place, $file, $printed ) ) {
+			$make = $places[ $place ];
+			$what = $place . ': ' . $file;
+			list( $id, $revision ) = $this->page_and_revision( $make( $root . 'plain.jpg' ), $make( $root . $file ) );
+			$this->design( $id, $make( $root . $file ) );
+			$this->assertStringContainsString( $printed, str_replace( '\/', '/', $this->markup( $id ) ), 'control: Elementor prints it, ' . $what );
+			$item = $make( $root . $file )[0];
+			$item = 'item001' === $item['id'] ? $item : $item['elements'][0];
+			if ( 'video poster' !== $place ) {
+				$copy = $this->without_code_rights( fn() => $this->change( $id, array( array( 'op' => 'duplicate', 'id' => 'item001' ) ) ) );
+				$this->assertRefused( 'code_not_allowed', $copy, $id, $this->state( $id ) );
+			}
+			$this->design( $id, $make( $root . 'plain.jpg' ) );
+			$this->assertRestoreIsCode( $id, $revision, 'position:fixed', $what );
+			if ( 'video poster' !== $place ) {
+				$patch = array_intersect_key( $item['settings'], array( 'image_overlay' => 1, 'background_slideshow_gallery' => 1 ) );
+				$edit  = fn() => $this->change( $id, array( array( 'op' => 'update', 'id' => 'item001', 'settings' => $patch ) ) );
+				$this->assertRefused( 'unsafe_value', $this->without_code_rights( $edit ), $id, $this->state( $id ) );
+				list( , $lines ) = $this->card( $edit() );
+				$this->assertLine( '(contains code)', $lines );
+			}
+		}
+
+		$long = str_repeat( 'a', 2 * MB_IN_BYTES );
+		$this->assertTrue( ElementorMedia::ends_style( 'video', 'image_overlay', array( 'url' => $root . 'a.jpg);position:fixed;--b:' . $long ) ), 'a long address' );
+		$this->assertTrue( ElementorMedia::ends_style( 'container', 'background_slideshow_gallery', array( array( 'url' => $root . 'a.jpg");position:fixed;--b:' . $long ) ) ), 'a long address in a slideshow' );
+		$held = static fn( string $url ) => array( '$$type' => 'component-instance', 'value' => array( 'overrides' => array( array( 'override_value' => $poster( $url )['poster'] ) ) ) );
+		$this->assertTrue( ElementorMedia::ends_style( 'e-component', 'component_instance', $held( $root . 'a.jpg);position:fixed' ) ), 'an image handed to a component' );
+		$this->assertFalse( ElementorMedia::ends_style( 'e-component', 'component_instance', $held( $root . 'photo(1).jpg' ) ) );
+
+		foreach ( $places as $place => $make ) {
+			foreach ( array( 'photo(1).jpg', 'photo (1) (2).jpg?a=1&b=2', 'photo(1).jpg?a=1&amp;b=2', 'a;b.jpg' ) as $file ) {
+				list( $id, $revision ) = $this->page_and_revision( $make( $root . 'plain.jpg' ), $make( $root . $file ) );
+				$this->assertRestoreIsOrdinary( $id, $revision, $place . ': ' . $file );
+			}
+		}
+		list( $id, $revision ) = $this->page_and_revision( $places['slideshow']( $root . 'plain.jpg' ), $places['slideshow']( $root . 'photo(1).jpg;v=2' ) );
+		$this->assertRestoreIsOrdinary( $id, $revision, 'in quotes, a bracket ends nothing' );
+		$image = static fn( string $url ) => $in_box( self::widget( 'item001', 'image', array( 'image' => array( 'id' => '', 'url' => $url ) ) ) );
+		list( $id, $revision ) = $this->page_and_revision( $image( $root . 'plain.jpg' ), $image( $root . 'photo(1).jpg;v=2' ) );
+		$this->assertRestoreIsOrdinary( $id, $revision, 'an image in the page is in no style' );
 	}
 
 	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {
