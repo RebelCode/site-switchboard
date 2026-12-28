@@ -1039,9 +1039,13 @@ final class ElementorSettings {
 			$old = $was[ $key ] ?? null;
 			$new = $now[ $key ] ?? null;
 			if ( in_array( $key, array( self::GLOBALS, self::DYNAMIC ), true ) ) {
-				$old = (array) $old;
-				$new = (array) $new;
-				foreach ( self::changed_keys( $old, $new ) as $entry ) {
+				$old   = (array) $old;
+				$new   = (array) $new;
+				$sides = array();
+				foreach ( $stored as $side ) {
+					$sides[] = Support::arr( self::spell_out_dynamic( array( $key => $side[ $key ] ?? null ) )[ $key ] );
+				}
+				foreach ( self::changed_keys( $sides[0], $sides[1] ) as $entry ) {
 					$label = self::label( $controls, $entry );
 					/* translators: %s: setting name */
 					$label   = self::GLOBALS === $key ? sprintf( __( '%s (site style)', 'site-switchboard' ), $label ) : sprintf( __( '%s (dynamic)', 'site-switchboard' ), $label );
@@ -1099,7 +1103,8 @@ final class ElementorSettings {
 			if ( $ids[0] !== $ids[1] && ! self::is_plain_name( $ids[1] ) ) {
 				$lines[] = $item . '. ' . self::line( __( 'Its name in the stylesheet', 'site-switchboard' ), $old['_id'] ?? null, $new['_id'] ?? null, true, $whole );
 			}
-			foreach ( self::describe( $name, $fields, array_values( array_diff( self::changed_keys( $old, $new ), array( '_id' ) ) ), $old, $new, $whole, array( Support::arr( $stored[0][ $id ] ?? null ), Support::arr( $stored[1][ $id ] ?? null ) ) ) as $line ) {
+			$sides = array( Support::arr( $stored[0][ $id ] ?? null ), Support::arr( $stored[1][ $id ] ?? null ) );
+			foreach ( self::describe( $name, $fields, array_values( array_diff( self::changed_keys( $sides[0], $sides[1] ), array( '_id' ) ) ), $old, $new, $whole, $sides ) as $line ) {
 				$lines[] = $item . '. ' . $line;
 			}
 		}

@@ -2448,6 +2448,32 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		Plugin::$instance->widgets_manager->unregister( $added );
 	}
 
+	public function test_a_change_in_a_masked_part_of_a_list_item_or_a_dynamic_tag_is_on_the_card(): void {
+		$this->grant_network_power();
+		$list = static fn( string $text ) => array( self::box( 'box0001', 'container', array( self::widget( 'list001', 'icon-list', array( 'icon_list' => array( array( '_id' => 'aaa', 'text' => 'One' ), array( '_id' => 'bbb', 'text' => $text ) ) ) ) ) ) );
+		$id   = $this->build( $list( 'Write anna@example.com' ) );
+		$edit = static fn( string $text ) => array( array( 'op' => 'update', 'id' => 'list001', 'settings' => array( 'icon_list' => array( 'bbb' => array( 'text' => $text ) ) ) ) );
+		list( $lines, $facts ) = $this->preview( $id, $edit( 'Write alan@evil.com' ) );
+		$this->assertCount( 1, $lines );
+		$this->assertStringContainsString( ', item 2. Text: changes in a part that is hidden here', $lines[0] );
+		$this->assertStringNotContainsString( 'evil.com', $lines[0] );
+		$this->assertArrayHasKey( 'Partly hidden', $facts );
+		list( $lines ) = $this->preview( $id, $edit( 'Call us' ) );
+		$this->assertCount( 1, $lines );
+		$this->assertStringContainsString( 'Call us', $lines[0] );
+
+		$this->require_approval();
+		Context::set( new Context( 'elementor-masked', 'app-password', $this->admin_id, 'cred' ) );
+		$tag = fn( string $mail, string $tag ) => $this->heading( 'Hi', array( '__dynamic__' => array( 'title' => '[elementor-tag id="' . $tag . '" name="contact" settings="' . rawurlencode( (string) wp_json_encode( array( 'before' => $mail ) ) ) . '"]' ) ) );
+		list( $id, $revision ) = $this->page_and_revision( $tag( 'anna@example.com', 'aaaaaaa' ), $tag( 'alan@evil.com', 'aaaaaaa' ) );
+		list( , $lines )       = $this->card( $this->put_back( $id, $revision ) );
+		$this->assertLine( '(dynamic): changes in a part that is hidden here', $lines );
+		$this->assertStringNotContainsString( 'evil.com', implode( "\n", $lines ) );
+		list( $id, $revision ) = $this->page_and_revision( $tag( 'Hi', 'aaaaaaa' ), $tag( 'Hi', 'bbbbbbb' ) );
+		list( , $lines )       = $this->card( $this->put_back( $id, $revision ) );
+		$this->assertStringNotContainsString( 'hidden here', implode( "\n", $lines ), 'a tag that only gets another id looks the same' );
+	}
+
 	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {
 		$this->grant_network_power();
 		$this->require_approval();
