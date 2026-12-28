@@ -30,6 +30,9 @@ final class ApprovalsScreen {
 	private const START = 1000;
 	private const FIRST = 10;
 
+	/** Characters of unchanged text a cut comparison shows before the first difference. */
+	private const LEAD = 100;
+
 	public static function pending_count(): int {
 		global $wpdb;
 		$table = Schema::table( 'approvals' );
@@ -197,18 +200,88 @@ final class ApprovalsScreen {
 					'site_switchboard_highlight' => $approval_id,
 				)
 			);
-			echo esc_html__( 'You see only the start of each text.', 'site-switchboard' ) . '</p><p><a href="' . esc_url( $url . '#site-switchboard-approval-' . $approval_id ) . '">' . esc_html__( 'Show the full text', 'site-switchboard' ) . '</a>';
+			echo esc_html__( 'You see only part of each text.', 'site-switchboard' ) . '</p><p><a href="' . esc_url( $url . '#site-switchboard-approval-' . $approval_id ) . '">' . esc_html__( 'Show the full text', 'site-switchboard' ) . '</a>';
 		} else {
 			echo esc_html__( 'The full text is below.', 'site-switchboard' );
 		}
 		echo '</p></div>';
 	}
 
+	/**
+	 * A text as a cut card shows it: its start, or both sides of "was → now".
+	 */
 	private static function start( string $text, bool $cut ): string {
-		return $cut && mb_strlen( $text ) > self::START
-			/* translators: 1: the start of a text, 2: size of the whole text, such as "3 MB" */
-			? sprintf( __( '%1$s… [cut here, %2$s in all]', 'site-switchboard' ), mb_substr( $text, 0, self::START ), size_format( strlen( $text ) ) )
-			: $text;
+		if ( ! $cut || mb_strlen( $text ) <= self::START ) {
+			return $text;
+		}
+		$sides = explode( ' → ', $text );
+		if ( 2 !== count( $sides ) ) {
+			return self::excerpt( $text, 0 );
+		}
+		list( $from, $notes ) = self::cut_at( $sides[0], $sides[1] );
+		return self::excerpt( $sides[0], $from ) . ' → ' . self::excerpt( $sides[1], $from ) . ( $notes ? ' (' . implode( ' ', $notes ) . ')' : '' );
+	}
+
+	private static function excerpt( string $text, int $from ): string {
+		$part = ( $from > 0 ? '…' : '' ) . mb_substr( $text, $from, self::START );
+		return mb_strlen( $text ) > $from + self::START
+			/* translators: 1: part of a text, 2: size of the whole text, such as "3 MB" */
+			? sprintf( __( '%1$s… [cut here, %2$s in all]', 'site-switchboard' ), $part, size_format( strlen( $text ) ) )
+			: $part;
+	}
+
+	/**
+	 * Where the excerpts of two texts begin so that both show their first
+	 * difference, and what has to be said about that.
+	 *
+	 * @return array{0:int,1:array<int,string>} Characters skipped, and notes.
+	 */
+	private static function cut_at( string $before, string $after ): array {
+		if ( $before === $after || max( mb_strlen( $before ), mb_strlen( $after ) ) <= self::START ) {
+			return array( 0, array() );
+		}
+		$same = strspn( $before ^ $after, "\0" );
+		// Back to where a character begins, so none is cut in half.
+		while ( $same > 0 && 0x80 === ( ord( $before[ $same ] ?? $after[ $same ] ?? '' ) & 0xC0 ) ) {
+			--$same;
+		}
+		$from  = max( 0, mb_strlen( substr( $before, 0, $same ) ) - self::LEAD );
+		$tail  = min( min( strlen( $before ), strlen( $after ) ) - $same, strspn( strrev( $before ) ^ strrev( $after ), "\0" ) );
+		$end   = max( mb_strlen( substr( $before, 0, strlen( $before ) - $tail ) ), mb_strlen( substr( $after, 0, strlen( $after ) - $tail ) ) );
+		$notes = array();
+		if ( $from > 0 ) {
+			/* translators: %s: a number of characters */
+			$notes[] = sprintf( __( 'Starts %s characters in, just before the first difference.', 'site-switchboard' ), number_format_i18n( $from ) );
+		}
+		if ( $end > $from + self::START ) {
+			$notes[] = __( 'The two also differ further on, past what is shown.', 'site-switchboard' );
+		}
+		return array( $from, $notes );
+	}
+
+	/**
+	 * Both sides of one change on a card too large for line diffs.
+	 */
+	private static function compared( ?string $before, ?string $after, bool $cut ): void {
+		$sides = array();
+		foreach ( array( $before, $after ) as $side ) {
+			$sides[] = null === $side ? null : Diff::visible( $side );
+		}
+		$from = 0;
+		if ( $cut && null !== $sides[0] && null !== $sides[1] ) {
+			list( $from, $notes ) = self::cut_at( $sides[0], $sides[1] );
+			if ( $notes ) {
+				echo '<p class="site-switchboard-muted">' . esc_html( implode( ' ', $notes ) ) . '</p>';
+			}
+		}
+		foreach ( $sides as $i => $side ) {
+			if ( null === $side ) {
+				$sides[ $i ] = __( '(not set)', 'site-switchboard' );
+			} elseif ( $cut && mb_strlen( $side ) > self::START ) {
+				$sides[ $i ] = self::excerpt( $side, $from );
+			}
+		}
+		self::both_texts( $sides[0], $sides[1] );
 	}
 
 	/**
@@ -274,17 +347,20 @@ final class ApprovalsScreen {
 			echo '</ul>';
 			self::more( $cut ? count( $list['items'] ) : 0 );
 		}
-		$texts = $large ? null : SiteGuide::preview_texts( $preview );
+		$texts = SiteGuide::preview_texts( $preview );
 		if ( $large && $sections ) {
 			foreach ( $cut ? array_slice( $sections, 0, self::FIRST ) : $sections as $section ) {
 				echo '<p class="site-switchboard-preview-list-label"><strong>' . esc_html( self::start( Diff::part_label( $section['name'] ), $cut ) ) . '</strong></p>';
-				$sides = array();
-				foreach ( array( $section['before'], $section['after'] ) as $side ) {
-					$sides[] = null === $side ? __( '(not set)', 'site-switchboard' ) : Diff::visible( self::start( $side, $cut ) );
+				if ( ! empty( $section['kept'] ) && ! $section['hidden'] ) {
+					$text = Diff::visible( (string) $section['after'] );
+					self::one_text( __( 'As it is now', 'site-switchboard' ), $cut && mb_strlen( $text ) > self::START ? self::excerpt( $text, 0 ) : $text );
+					continue;
 				}
-				self::both_texts( $sides[0], $sides[1] );
+				self::compared( $section['before'], $section['after'], $cut );
 			}
 			self::more( $cut ? count( $sections ) : 0 );
+		} elseif ( $large && null !== $texts ) {
+			self::compared( $texts[0], $texts[1], $cut );
 		} elseif ( null !== $texts ) {
 			$append = 'append' === ( $input['mode'] ?? '' );
 			self::text_change( $texts[0], $texts[1], $append );

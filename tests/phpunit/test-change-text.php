@@ -165,7 +165,7 @@ class Test_Change_Text extends SiteBuildingTestCase {
 		$page     = $this->screen();
 		$this->assertLessThan( 50000, strlen( $page ) );
 		$this->assertStringContainsString( 'This change is too large to compare here: the request holds 3 MB.', $page );
-		$this->assertStringContainsString( 'You see only the start of each text.', $page );
+		$this->assertStringContainsString( 'You see only part of each text.', $page );
 		$this->assertStringContainsString( 'FIRST OLD', $page );
 		$this->assertStringContainsString( 'FIRST NEW', $page );
 		$this->assertSame( 3, substr_count( $page, '[cut here, ' ), 'both sides and the input' );
@@ -191,6 +191,50 @@ class Test_Change_Text extends SiteBuildingTestCase {
 		$this->assertStringNotContainsString( 'LAST SECOND', $page );
 		$this->assertStringNotContainsString( 'site_switchboard_whole=' . $first . '&', $page );
 		$this->assertStringContainsString( 'site_switchboard_whole=' . $second, $page );
+	}
+
+	/**
+	 * A large card whose stored preview is replaced by the given one.
+	 */
+	private function large_card( array $preview ): string {
+		global $wpdb;
+		$approval = $this->large_request( 'x' );
+		$preview += array( 'kind' => 'post', 'title' => 'Card', 'facts' => array() );
+		$wpdb->update( Schema::table( 'approvals' ), array( 'preview' => wp_json_encode( $preview ) ), array( 'id' => $approval ) );
+		return $this->screen();
+	}
+
+	public function test_a_cut_comparison_starts_just_before_the_first_difference(): void {
+		$lead = str_repeat( 'é', 3000 );
+		$fill = str_repeat( 'word ', 90000 );
+		$page = $this->large_card( array( 'code' => ChangeText::section( 'content', $lead . 'OLD PRICE ' . $fill, $lead . 'NEW PRICE ' . $fill ) ) );
+		$this->assertStringContainsString( '…' . str_repeat( 'é', 100 ) . 'OLD PRICE ', $page );
+		$this->assertStringContainsString( '…' . str_repeat( 'é', 100 ) . 'NEW PRICE ', $page );
+		$this->assertStringContainsString( 'Starts 2,900 characters in, just before the first difference.', $page );
+		$this->assertStringNotContainsString( 'differ further on', $page );
+		$this->assertStringContainsString( 'You see only part of each text.', $page );
+		$this->assertStringContainsString( 'Show the full text', $page );
+	}
+
+	public function test_a_cut_comparison_says_when_there_is_more_further_on(): void {
+		$fill = str_repeat( 'word ', 90000 );
+		$page = $this->large_card( array( 'code' => ChangeText::section( 'content', 'one ' . $fill . 'old end', 'two ' . $fill . 'new end' ) ) );
+		$this->assertStringContainsString( 'The two also differ further on, past what is shown.', $page );
+		$this->assertStringNotContainsString( 'characters in', $page );
+	}
+
+	public function test_a_cut_change_of_site_guide_text_shows_the_difference_on_both_sides(): void {
+		$guide = new \ReflectionClass( \RebelCode\SiteSwitchboard\Abilities\SiteGuide::class );
+		$fill  = str_repeat( 'word ', 90000 );
+		$page  = $this->large_card( array( 'kind' => $guide->getConstant( 'KIND' ), 'code' => $fill . 'OLD RULE' . $guide->getConstant( 'SPLIT' ) . $fill . 'NEW RULE' ) );
+		$this->assertStringContainsString( 'OLD RULE', $page );
+		$this->assertStringContainsString( 'NEW RULE', $page );
+	}
+
+	public function test_a_long_fact_with_both_values_shows_where_they_differ(): void {
+		$same = str_repeat( 'word ', 90000 );
+		$page = $this->large_card( array( 'facts' => array( array( 'Allowed addresses', $same . 'ann → ' . $same . 'bob' ) ) ) );
+		$this->assertMatchesRegularExpression( '/word ann → …[^<]*word bob \(Starts/u', $page );
 	}
 
 	public function test_long_lists_and_facts_on_a_large_card_are_cut_and_counted(): void {
