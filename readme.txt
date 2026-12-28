@@ -127,6 +127,14 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 * REST reads show the same internal custom fields that field reads do.
 * Version numbers are tied to the site. Read an item again before saving a change you prepared before the update; a waiting approval may be asked for again.
 * Tools from add-ons can show a preview and set their own permission for listing.
+* Coupons are saved with the status that was asked for, on older WooCommerce versions too. After updating, check the status of coupons agents made there.
+* A coupon that goes on sale without approval is taken off sale again, and the audit log says so.
+* Approved price and status changes still go through when a sale changes the stock in the meantime.
+* An approved price or stock change is asked for again when the product is renamed or a variation gets other options first.
+* An approval to publish or hide a product covers its variations, stock settings and page content. An approval for a coupon covers everything shoppers get from it.
+* A change whose text doesn't fit in the approval email is approved on the Approvals screen.
+* Tools list correctly when another plugin loads its own copy of the MCP Adapter first, as Elementor and WooCommerce can.
+* Long tool names and addresses wrap on the Approvals, Audit log and Migrate screens.
 
 = 0.4.6 =
 * Ships MCP Adapter 0.7.4, the version WooCommerce 11.4 needs for its abilities.

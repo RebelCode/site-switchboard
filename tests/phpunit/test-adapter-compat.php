@@ -270,6 +270,7 @@ class Test_Adapter_Compat extends TestCase {
 	}
 
 	public function test_a_batch_counts_every_call_against_the_limit(): void {
+		$this->hold_clock();
 		Settings::update( array( 'calls_per_minute' => 2 ) );
 		list( $server, $session ) = $this->connect();
 		$ids                      = self::factory()->post->create_many( 4, array( 'post_status' => 'draft' ) );
