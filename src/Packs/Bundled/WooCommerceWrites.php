@@ -31,6 +31,7 @@ final class WooCommerceWrites {
 	 */
 	private const PRODUCT_MONEY = array( 'regular_price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to', 'manage_stock', 'stock_quantity', 'stock_status', 'backorders' );
 	private const COUPON_MONEY  = array( 'code', 'discount_type', 'amount', 'date_expires', 'usage_limit', 'usage_limit_per_user', 'free_shipping', 'product_ids', 'excluded_product_ids', 'product_categories', 'excluded_product_categories', 'email_restrictions' );
+	private const COUPON_MOVING = array( 'date_modified', 'usage_count', 'used_by', 'meta_data' );
 	private const PRICE_FIELDS  = array( 'regular_price', 'sale_price', 'sale_from', 'sale_to' );
 	private const STOCK_FIELDS  = array( 'manage_stock', 'stock_quantity', 'stock_status', 'backorders' );
 	private const PRODUCT_STATE = array(
@@ -444,7 +445,8 @@ final class WooCommerceWrites {
 	}
 
 	/**
-	 * What an approval of a coupon write is bound to: code, discount and status.
+	 * What an approval of a coupon write is bound to: everything WooCommerce
+	 * keeps about the coupon, except what an order that uses it moves.
 	 *
 	 * @param mixed $input
 	 */
@@ -455,7 +457,7 @@ final class WooCommerceWrites {
 			return '';
 		}
 		$coupon = new \WC_Coupon( $id );
-		return implode( '|', array( (string) get_post_status( $id ), $coupon->get_code( 'edit' ), $coupon->get_discount_type( 'edit' ), (string) $coupon->get_amount( 'edit' ) ) );
+		return Write::exact( WooCommerce::plain( array_diff_key( $coupon->get_data(), array_flip( self::COUPON_MOVING ) ) ) );
 	}
 
 	/**
