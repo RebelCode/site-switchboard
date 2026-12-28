@@ -50,12 +50,6 @@ final class WooCommerceWrites {
 		'backorders'        => 'backorders',
 	);
 
-	/**
-	 * Product data that sales, reviews, scheduled sales and other plugins move
-	 * by themselves. Stock counts only when the call changes it.
-	 */
-	private const PRODUCT_MOVING = array( 'date_modified', 'price', 'total_sales', 'manage_stock', 'stock_quantity', 'stock_status', 'backorders', 'low_stock_amount', 'rating_counts', 'average_rating', 'review_count', 'meta_data' );
-
 	public static function skill(): string {
 		return __( 'Changing products: update-woo-product edits name, descriptions, SKU, prices, sale dates, categories, tags and images (attachment IDs; categories, tags and gallery take add, remove or set, and a set that drops items needs confirm_replace). create-woo-product makes a simple draft; publishing it, or changing the price, sale dates or stock of a live product or variation, always waits for approval, and other edits to a live product wait when the connection asks for approval of published edits. update-woo-product-variation changes one variation. Orders and money: update-woo-order-status and create-woo-refund always wait for the site owner, whatever the session; a refund only records the refund in WooCommerce unless api_refund and confirm_api_refund are both true, and it cannot be undone. Coupons: create-woo-coupon starts as a draft; a published coupon is live to shoppers, so publishing it, or changing its code, discount, expiry, usage limits or restrictions while it is published, waits for approval. Many products at once: bulk-update-prices and bulk-update-stock first return a preview of every old and new value and a token; repeat the call with confirm true and that token to apply it, and show the user the preview before you do. find-stuck-orders lists orders that have sat in processing, on-hold or pending for days. Pass expected (the version from the read tool) on every single-product change. Nothing here deletes.', 'site-switchboard' );
 	}
@@ -156,7 +150,7 @@ final class WooCommerceWrites {
 		return array(
 			'update-woo-product'           => array(
 				'label'       => __( 'Update a WooCommerce product', 'site-switchboard' ),
-				'description' => __( 'Change a product\'s name, description, short_description, sku, regular_price, sale_price, sale_from, sale_to, categories, tags (term IDs), image_id (attachment ID, 0 removes the image), gallery (attachment IDs) and status. categories, tags and gallery take {add, remove, set}; a set that drops items needs confirm_replace. Pass only what changes. Changing the price or sale dates of a live product, publishing or unpublishing it, and a set that drops items wait for the site owner\'s approval; other edits to a live product wait when the connection asks for approval of published edits. Pass expected (the version from get-woo-product) to refuse the change if the product changed since you read it. The change is recorded and the site owner can undo it, field by field.', 'site-switchboard' ),
+				'description' => __( 'Change a product\'s name, description, short_description, sku, regular_price, sale_price, sale_from, sale_to, categories, tags (term IDs), image_id (attachment ID, 0 removes the image), gallery (attachment IDs) and status. categories, tags and gallery take {add, remove, set}; a set that drops items needs confirm_replace. Pass only what changes. Changing the price or sale dates of a live product, publishing or unpublishing it, and a set that drops items wait for the site owner\'s approval; other edits to a live product wait when the connection asks for approval of published edits. Pass expected (the version from get-woo-product) to refuse the change if the product changed since you read it; stock sold in between counts only when you change the status. The change is recorded and the site owner can undo it, field by field.', 'site-switchboard' ),
 				'input'       => array(
 					'product_id'        => $id,
 					'name'              => $create_product['name'],
@@ -200,7 +194,7 @@ final class WooCommerceWrites {
 			),
 			'update-woo-product-variation' => array(
 				'label'       => __( 'Update a WooCommerce product variation', 'site-switchboard' ),
-				'description' => __( 'Change one variation: regular_price, sale_price, manage_stock, stock_quantity, stock_status, backorders, sku and status (private disables it). Prices are decimal strings; an empty sale_price ends the sale. Changing the price, stock or status of a variation of a live product waits for the site owner\'s approval; its SKU waits when the connection asks for approval of published edits. Pass expected (the version from get-woo-product-variation). The change is recorded and the site owner can undo it.', 'site-switchboard' ),
+				'description' => __( 'Change one variation: regular_price, sale_price, manage_stock, stock_quantity, stock_status, backorders, sku and status (private disables it). Prices are decimal strings; an empty sale_price ends the sale. Changing the price, stock or status of a variation of a live product waits for the site owner\'s approval; its SKU waits when the connection asks for approval of published edits. Pass expected (the version from get-woo-product, which takes variation IDs too) to refuse the change if the variation changed since you read it; stock sold in between counts only when you change stock or the status. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
 				'input'       => array_merge(
 					array(
 						'variation_id'  => $id,
@@ -386,26 +380,12 @@ final class WooCommerceWrites {
 			}
 		}
 		foreach ( array_unique( $keys ) as $key ) {
-			$state[ $key ] = self::plain( $product->{'get_' . self::PRODUCT_STATE[ $key ]}( 'edit' ) );
+			$state[ $key ] = WooCommerce::plain( $product->{'get_' . self::PRODUCT_STATE[ $key ]}( 'edit' ) );
 		}
 		if ( array_key_exists( 'status', $input ) ) {
-			$state['details'] = self::plain( array_diff_key( $product->get_data(), array_flip( self::PRODUCT_MOVING ) ) );
+			$state['details'] = array_diff_key( WooCommerce::product_details( $product ), array( 'price' => true ) );
 		}
 		return Write::exact( $state );
-	}
-
-	/**
-	 * @param mixed $value
-	 * @return mixed
-	 */
-	private static function plain( $value ) {
-		if ( $value instanceof \WC_DateTime ) {
-			return (string) $value->getTimestamp();
-		}
-		if ( is_object( $value ) && is_callable( array( $value, 'get_data' ) ) ) {
-			$value = $value->get_data();
-		}
-		return is_array( $value ) ? array_map( array( __CLASS__, 'plain' ), $value ) : $value;
 	}
 
 	/**

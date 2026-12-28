@@ -594,6 +594,288 @@ class Test_Approval_Binding extends TestCase {
 		}
 	}
 
+	/**
+	 * Asks with a call that waits, and approves it.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	private function approved_call( string $tool, array $input ): int {
+		$held = $this->ability( $tool, $input );
+		$this->assertWPError( $held );
+		$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $held->get_error_message() );
+		$approval = (int) $held->get_error_data()['approval_id'];
+		$this->assertTrue( Guard::decide( $approval, Guard::STATUS_APPROVED, $this->admin_id ) );
+		return $approval;
+	}
+
+	private function read_version( int $id ): string {
+		return (string) $this->ability( 'get-woo-product', array( 'product_id' => $id ) )['version'];
+	}
+
+	private function assertConflict( $result, string $message = '' ): void {
+		$this->assertWPError( $result, $message );
+		$this->assertSame( 'site_switchboard_conflict', $result->get_error_code(), $message );
+	}
+
+	private function reprice( int $id, string $price ): void {
+		$product = wc_get_product( $id );
+		$product->set_regular_price( $price );
+		$product->save();
+	}
+
+	private function approver( string $session ): void {
+		$this->profile( 'ask' );
+		Context::set( new Context( $session, 'app-password', $this->admin_id, 'cred' ) );
+	}
+
+	/**
+	 * @dataProvider data_price_calls
+	 */
+	public function test_a_sale_between_approval_and_repeat_keeps_the_expected_version( string $tool, string $key, array $props ): void {
+		$id = $this->woo_product( $props );
+		$this->approver( 'expected-sale' );
+		$this->backdate( $id );
+		$input    = array( $key => $id, 'regular_price' => '25.00', 'expected' => $this->read_version( $id ) );
+		$approval = $this->approved_call( $tool, $input );
+
+		$this->sell( $id );
+		$this->assertNotSame( self::BACKDATED, get_post( $id )->post_modified_gmt, 'the sale moved the modified time' );
+
+		$this->assertIsArray( $this->ability( $tool, $input ), 'the same call runs with no new approval' );
+		$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
+		$this->assertSame( '25.00', wc_get_product( $id )->get_regular_price( 'edit' ) );
+		$this->assertSame( 8, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ) );
+	}
+
+	/**
+	 * @dataProvider data_price_calls
+	 */
+	public function test_a_price_someone_else_edited_still_conflicts_with_the_expected_version( string $tool, string $key, array $props ): void {
+		$id = $this->woo_product( $props );
+		$this->approver( 'expected-price' );
+		$this->backdate( $id );
+		$input = array( $key => $id, 'regular_price' => '25.00', 'expected' => $this->read_version( $id ) );
+		$this->approved_call( $tool, $input );
+
+		$this->reprice( $id, '21.00' );
+		$this->backdate( $id );
+		$result = $this->ability( $tool, $input );
+		$this->assertConflict( $result );
+		$this->assertSame( '21.00', $result->get_error_data()['current']['regular_price'] );
+		$this->assertSame( '21.00', wc_get_product( $id )->get_regular_price( 'edit' ) );
+	}
+
+	public function test_stock_and_status_calls_conflict_with_a_version_from_before_a_sale(): void {
+		$id        = $this->woo_product();
+		$variation = $this->woo_product( array( 'variation' => true ) );
+		$this->approver( 'expected-stock' );
+		$versions = array( $id => $this->read_version( $id ), $variation => $this->read_version( $variation ) );
+		$this->sell( $id );
+		$this->sell( $variation );
+		$this->backdate( $id, $variation );
+		$calls = array(
+			array( 'update-woo-product-stock', array( 'product_id' => $id, 'stock_quantity' => 50 ) ),
+			array( 'update-woo-product-variation', array( 'variation_id' => $variation, 'stock_quantity' => 50 ) ),
+			array( 'update-woo-product-status', array( 'product_id' => $id, 'status' => 'draft' ) ),
+			array( 'update-woo-product', array( 'product_id' => $id, 'regular_price' => '25.00', 'status' => 'draft' ) ),
+		);
+		foreach ( $calls as list( $tool, $input ) ) {
+			$target = $input['product_id'] ?? $input['variation_id'];
+			$this->assertConflict( $this->ability( $tool, $input + array( 'expected' => $versions[ $target ] ) ), $tool );
+			$fresh = $this->ability( $tool, $input + array( 'expected' => $this->read_version( $target ) ) );
+			$this->assertSame( 'site_switchboard_approval_required', $fresh->get_error_code(), $tool . ' control: the current version is accepted' );
+		}
+	}
+
+	public function test_an_old_or_malformed_version_is_a_conflict(): void {
+		$id = $this->woo_product();
+		$this->approver( 'expected-format' );
+		$now = $this->read_version( $id );
+		$this->assertMatchesRegularExpression( '/^[a-f0-9]{16}\.[a-f0-9]{16}$/D', $now );
+		list( $details, $stock ) = explode( '.', $now );
+		$old = \RebelCode\SiteSwitchboard\Abilities\Write::hash( array( wc_get_product( $id )->get_date_modified( 'edit' )->getTimestamp(), \RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerce::product_snapshot( $id ) ) );
+		foreach ( array( $old, $details, $details . '.', $details . '.' . substr( $stock, 1 ), $details . '.' . strtoupper( 'z' . substr( $stock, 1 ) ), $now . "\n", $now . '.' . $stock, $details . $stock, '.' . $stock, '' ) as $bad ) {
+			foreach ( array( 'regular_price' => '25.00', 'name' => 'Other' ) as $field => $value ) {
+				$this->assertConflict( $this->ability( 'update-woo-product', array( 'product_id' => $id, $field => $value, 'expected' => $bad ) ), $field . ' ' . wp_json_encode( $bad ) );
+			}
+		}
+		$this->assertSame( 'site_switchboard_approval_required', $this->ability( 'update-woo-product-price', array( 'product_id' => $id, 'regular_price' => '25.00', 'expected' => $now ) )->get_error_code(), 'control' );
+	}
+
+	/**
+	 * Without the modified time, the version itself has to notice every field
+	 * the product tools write or show.
+	 */
+	public function test_the_version_notices_every_product_field_without_the_modified_time(): void {
+		$id    = $this->woo_product();
+		$image = self::factory()->attachment->create();
+		$other = self::factory()->term->create( array( 'taxonomy' => 'product_cat' ) );
+		$tag   = self::factory()->term->create( array( 'taxonomy' => 'product_tag' ) );
+		$sets  = array(
+			'details' => array( 'name' => 'Desk lamp', 'description' => 'Long', 'short_description' => 'Short', 'sku' => 'L-' . wp_rand(), 'regular_price' => '21.00', 'sale_price' => '15.00', 'date_on_sale_from' => '2026-03-01', 'date_on_sale_to' => '2027-03-09', 'category_ids' => array( $other ), 'tag_ids' => array( $tag ), 'image_id' => $image, 'gallery_image_ids' => array( $image ), 'status' => 'private', 'slug' => 'desk-lamp-' . wp_rand(), 'weight' => '4', 'length' => '1', 'width' => '2', 'height' => '3', 'virtual' => true, 'downloadable' => true, 'attributes' => array( $this->colour( 'Red' ) ), 'tax_status' => 'none', 'tax_class' => 'reduced-rate', 'catalog_visibility' => 'hidden' ),
+			'stock'   => array( 'stock_quantity' => 4, 'backorders' => 'notify', 'low_stock_amount' => 2, 'manage_stock' => false, 'stock_status' => 'onbackorder' ),
+		);
+		$parts = explode( '.', $this->read_version( $id ) );
+		foreach ( $sets as $part => $props ) {
+			foreach ( $props as $prop => $value ) {
+				$product = wc_get_product( $id );
+				$product->{'set_' . $prop}( $value );
+				$product->save();
+				$this->backdate( $id );
+				$now   = explode( '.', $this->read_version( $id ) );
+				$moved = 'details' === $part ? 0 : 1;
+				$this->assertNotSame( $parts[ $moved ], $now[ $moved ], $prop . ' is noticed' );
+				$this->assertSame( $parts[ 1 - $moved ], $now[ 1 - $moved ], $prop . ' stays in its part' );
+				$parts = $now;
+			}
+		}
+		wp_set_object_terms( $id, 'external', 'product_type' );
+		$this->backdate( $id );
+		$this->assertNotSame( $parts[0], explode( '.', $this->read_version( $id ) )[0], 'type is noticed' );
+
+		$variation = $this->woo_product( array( 'variation' => true ) );
+		$parent    = wc_get_product( $variation )->get_parent_id();
+		$before    = $this->read_version( $parent );
+		$this->sell( $variation );
+		$this->assertSame( explode( '.', $before )[0], explode( '.', $this->read_version( $parent ) )[0], 'a variation sale leaves the parent' );
+		$sibling = new \WC_Product_Variation();
+		$sibling->set_parent_id( $parent );
+		$sibling->save();
+		$this->backdate( $parent );
+		$this->assertNotSame( explode( '.', $before )[0], explode( '.', $this->read_version( $parent ) )[0], 'a new variation is noticed' );
+	}
+
+	public function test_an_approved_bulk_price_change_survives_a_sale(): void {
+		$ids = array( $this->woo_product(), $this->woo_product( array( 'variation' => true ) ) );
+		$this->approver( 'bulk-sale' );
+		$this->backdate( ...$ids );
+		$input          = array( 'product_ids' => $ids, 'mode' => 'increase_percent', 'value' => 10 );
+		$input['token'] = $this->ability( 'bulk-update-prices', $input )['token'];
+		$input['confirm'] = true;
+		$approval       = $this->approved_call( 'bulk-update-prices', $input );
+		foreach ( $ids as $id ) {
+			$this->sell( $id );
+			wc_update_product_stock( wc_get_product( $id ), 0 );
+			$this->assertNotSame( self::BACKDATED, get_post( $id )->post_modified_gmt );
+		}
+
+		$done = $this->ability( 'bulk-update-prices', $input );
+		$this->assertIsArray( $done );
+		$this->assertSame( 2, $done['count'] );
+		$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
+		foreach ( $ids as $id ) {
+			$this->assertSame( '22.00', wc_get_product( $id )->get_regular_price( 'edit' ) );
+			$this->assertSame( 0, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ) );
+		}
+
+		$this->sell_out_and_undo( $ids, (int) $done['batch_id'] );
+	}
+
+	/**
+	 * @param array<int,int> $ids
+	 */
+	private function sell_out_and_undo( array $ids, int $batch ): void {
+		foreach ( $ids as $id ) {
+			wc_update_product_stock( wc_get_product( $id ), 7 );
+		}
+		$this->assertTrue( Journal::undo_change( $batch ), Journal::last_error() );
+		foreach ( $ids as $id ) {
+			$this->assertSame( '20.00', wc_get_product( $id )->get_regular_price( 'edit' ) );
+			$this->assertSame( 7, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ), 'undo leaves the stock' );
+		}
+	}
+
+	/**
+	 * @return array<string,array{0:callable}>
+	 */
+	public function data_changes_that_void_a_bulk_price_token(): array {
+		$set = static function ( string $prop, $value ): callable {
+			return static function ( int $id ) use ( $prop, $value ): void {
+				$product = wc_get_product( $id );
+				$product->{'set_' . $prop}( $value );
+				$product->save();
+			};
+		};
+		return array(
+			'regular price' => array( $set( 'regular_price', '21.00' ) ),
+			'sale price'    => array( $set( 'sale_price', '15.00' ) ),
+			'sale start'    => array( $set( 'date_on_sale_from', '2027-03-01' ) ),
+			'sale end'      => array( $set( 'date_on_sale_to', '2027-03-09' ) ),
+			'status'        => array( $set( 'status', 'draft' ) ),
+			'left the set'  => array( $set( 'category_ids', array() ) ),
+			'joined set'    => array(
+				static function ( int $id ): void {
+					$late = new \WC_Product_Simple();
+					$late->set_name( 'Late' );
+					$late->set_regular_price( '5.00' );
+					$late->set_category_ids( wc_get_product( $id )->get_category_ids() );
+					$late->save();
+				},
+			),
+		);
+	}
+
+	/**
+	 * @dataProvider data_changes_that_void_a_bulk_price_token
+	 */
+	public function test_a_bulk_price_token_is_void_once_a_price_or_the_selection_changes( callable $change ): void {
+		$term  = self::factory()->term->create( array( 'taxonomy' => 'product_cat' ) );
+		$ids   = array( $this->woo_product( array( 'category_ids' => array( $term ) ) ), $this->woo_product( array( 'category_ids' => array( $term ) ) ) );
+		$input = array( 'categories' => array( get_term( $term )->slug ), 'mode' => 'increase_percent', 'value' => 10 );
+		$this->approver( 'bulk-void' );
+		$this->backdate( ...$ids );
+		$input['token']   = $this->ability( 'bulk-update-prices', $input )['token'];
+		$input['confirm'] = true;
+		$this->approved_call( 'bulk-update-prices', $input );
+
+		$change( $ids[0] );
+		$this->backdate( ...$ids );
+		$result = $this->ability( 'bulk-update-prices', $input );
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_preview_changed', $result->get_error_code() );
+		$this->assertSame( '20.00', wc_get_product( $ids[1] )->get_regular_price( 'edit' ) );
+	}
+
+	public function test_a_sale_that_changes_which_products_match_voids_a_bulk_price_token(): void {
+		$term  = self::factory()->term->create( array( 'taxonomy' => 'product_cat' ) );
+		$ids   = array( $this->woo_product( array( 'category_ids' => array( $term ) ) ), $this->woo_product( array( 'category_ids' => array( $term ) ) ) );
+		$input = array( 'categories' => array( get_term( $term )->slug ), 'mode' => 'increase_percent', 'value' => 10 );
+		$this->approver( 'bulk-match' );
+		add_filter(
+			'woocommerce_product_object_query_args',
+			static function ( $args ) {
+				$args['stock_status'] = 'instock';
+				return $args;
+			}
+		);
+		$preview = $this->ability( 'bulk-update-prices', $input );
+		$this->assertSame( 2, $preview['count'] );
+		$input += array( 'token' => $preview['token'], 'confirm' => true );
+		$this->approved_call( 'bulk-update-prices', $input );
+		wc_update_product_stock( wc_get_product( $ids[0] ), 0 );
+		$this->assertSame( 'site_switchboard_preview_changed', $this->ability( 'bulk-update-prices', $input )->get_error_code() );
+	}
+
+	public function test_undoing_a_price_change_leaves_the_stock_sold_since(): void {
+		foreach ( $this->data_price_calls() as $label => list( $tool, $key, $props ) ) {
+			$id = $this->woo_product( $props );
+			$this->approver( 'undo-' . $key . wp_rand() );
+			$input = array( $key => $id, 'regular_price' => '25.00' );
+			$this->approved_call( $tool, $input );
+			$change = (int) $this->ability( $tool, $input )['change_id'];
+			$this->sell( $id );
+
+			$this->reprice( $id, '26.00' );
+			$this->assertFalse( Journal::undo_change( $change ), $label );
+			$this->assertSame( Journal::ERROR_CHANGED_SINCE, Journal::last_error(), $label );
+			$this->reprice( $id, '25.00' );
+
+			$this->assertTrue( Journal::undo_change( $change ), $label . ' ' . Journal::last_error() );
+			$this->assertSame( '20.00', wc_get_product( $id )->get_regular_price( 'edit' ), $label );
+			$this->assertSame( 8, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ), $label );
+		}
+	}
+
 	public function test_other_plugins_can_bind_their_approvals_to_state(): void {
 		$this->profile();
 		Context::set( new Context( 'filter', 'app-password', $this->admin_id, 'cred' ) );
