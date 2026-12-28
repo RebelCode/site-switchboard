@@ -561,37 +561,201 @@ class Test_Approval_Binding extends TestCase {
 		return $colour;
 	}
 
-	public function test_a_publish_approval_covers_the_product_as_it_was_shown_but_not_its_stock(): void {
+	public function test_a_status_approval_covers_the_product_as_it_was_shown(): void {
 		$changes = array(
-			'name'        => 'Another lamp',
-			'price'       => '90.00',
-			'description' => 'Rewritten.',
-			'weight'      => '4',
-			'attributes'  => array( $this->colour( 'Blue' ) ),
+			'name'             => 'Another lamp',
+			'regular_price'    => '90.00',
+			'description'      => 'Rewritten.',
+			'weight'           => '4',
+			'attributes'       => array( $this->colour( 'Blue' ) ),
+			'backorders'       => 'yes',
+			'low_stock_amount' => 3,
 		);
-		foreach ( array( 'update-woo-product', 'update-woo-product-status' ) as $tool ) {
-			$id    = $this->woo_product( array( 'status' => 'draft', 'attributes' => array( $this->colour( 'Red' ) ) ) );
-			$input = array( 'product_id' => $id, 'status' => 'publish' );
-			$this->backdate( $id );
-			$before = StateVersion::of( 'site-switchboard/' . $tool, $input );
-			$this->assertNotSame( '', $before );
-
-			$this->sell( $id );
-			update_post_meta( $id, 'site_switchboard_bind_views', wp_rand() );
-			wp_cache_flush();
-			$this->assertNotSame( self::BACKDATED, get_post( $id )->post_modified_gmt );
-			$this->assertSame( $before, StateVersion::of( 'site-switchboard/' . $tool, $input ), $tool . ': an order leaves it' );
-
-			foreach ( $changes as $prop => $value ) {
-				$product = wc_get_product( $id );
-				$product->{'set_' . ( 'price' === $prop ? 'regular_price' : $prop )}( $value );
-				$product->save();
-				$this->backdate( $id );
-				$after = StateVersion::of( 'site-switchboard/' . $tool, $input );
-				$this->assertNotSame( $before, $after, $tool . ': ' . $prop . ' expires it' );
-				$before = $after;
+		foreach ( array( 'draft' => 'publish', 'publish' => 'draft' ) as $from => $to ) {
+			foreach ( array( 'update-woo-product', 'update-woo-product-status' ) as $tool ) {
+				$id     = $this->woo_product( array( 'status' => $from, 'attributes' => array( $this->colour( 'Red' ) ) ) );
+				$input  = array( 'product_id' => $id, 'status' => $to );
+				$before = $this->state_now( $tool, $input, $id );
+				foreach ( $changes as $prop => $value ) {
+					$this->change( $id, $prop, $value );
+					$after = $this->state_now( $tool, $input, $id );
+					$this->assertNotSame( $before, $after, "{$tool} {$from}: {$prop} expires it" );
+					$before = $after;
+				}
 			}
 		}
+	}
+
+	/**
+	 * The state with the modified time put back, so it can't be what differs.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	private function state_now( string $tool, array $input, int ...$ids ): string {
+		$this->backdate( ...$ids );
+		$state = StateVersion::of( 'site-switchboard/' . $tool, $input );
+		$this->assertNotSame( '', $state );
+		return $state;
+	}
+
+	private function change( int $id, string $prop, $value ): void {
+		$product = wc_get_product( $id );
+		$product->{'set_' . $prop}( $value );
+		$product->save();
+	}
+
+	/**
+	 * @return array{0:int,1:int,2:int} A variable product, its published variation and its draft one.
+	 */
+	private function woo_variable( string $status ): array {
+		$variation = $this->woo_product( array( 'variation' => true ) );
+		$parent    = wc_get_product( $variation )->get_parent_id();
+		$this->change( $parent, 'manage_stock', true );
+		$this->change( $parent, 'status', $status );
+		$hidden = new \WC_Product_Variation();
+		$hidden->set_parent_id( $parent );
+		$hidden->set_attributes( array( 'size' => 'M' ) );
+		$hidden->set_regular_price( '30.00' );
+		$hidden->set_status( 'draft' );
+		$hidden->save();
+		$this->assertNotContains( $hidden->get_id(), wc_get_product( $parent )->get_children(), 'WooCommerce does not list a draft variation' );
+		return array( $parent, $variation, $hidden->get_id() );
+	}
+
+	/**
+	 * @return array<string,array{0:callable}> Each gets the parent, the published variation and the draft one.
+	 */
+	public function data_changes_below_a_draft_variable_product(): array {
+		$set = static function ( int $which, string $prop, $value ): callable {
+			return static function ( int ...$ids ) use ( $which, $prop, $value ): void {
+				$product = wc_get_product( $ids[ $which ] );
+				$product->{'set_' . $prop}( $value );
+				$product->save();
+			};
+		};
+		return array(
+			'variation price'       => array( $set( 1, 'regular_price', '5.00' ) ),
+			'variation status'      => array( $set( 1, 'status', 'private' ) ),
+			'variation attributes'  => array( $set( 1, 'attributes', array( 'size' => 'M' ) ) ),
+			'new variation'         => array(
+				static function ( int $parent ): void {
+					$new = new \WC_Product_Variation();
+					$new->set_parent_id( $parent );
+					$new->set_regular_price( '1.00' );
+					$new->save();
+				},
+			),
+			'variation deleted'     => array(
+				static function ( int $parent, int $variation ): void {
+					wc_get_product( $variation )->delete( true );
+				},
+			),
+			'variation backorders'  => array( $set( 1, 'backorders', 'yes' ) ),
+			'variation quantity'    => array( $set( 1, 'stock_quantity', 900 ) ),
+			'product backorders'    => array( $set( 0, 'backorders', 'yes' ) ),
+			'draft variation price' => array( $set( 2, 'regular_price', '5.00' ) ),
+			'draft variation shown' => array( $set( 2, 'status', 'publish' ) ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_changes_below_a_draft_variable_product
+	 */
+	public function test_a_publish_approval_of_a_variable_product_covers_its_variations( callable $change ): void {
+		$ids = $this->woo_variable( 'draft' );
+		foreach ( array( 'update-woo-product', 'update-woo-product-status' ) as $tool ) {
+			$input  = array( 'product_id' => $ids[0], 'status' => 'publish' );
+			$before = $this->state_now( $tool, $input, ...$ids );
+			$this->assertSame( $before, $this->state_now( $tool, $input, ...$ids ), 'control: stable while nothing changes' );
+			if ( 'update-woo-product' === $tool ) {
+				$first = $before;
+				continue;
+			}
+			$change( ...$ids );
+			$this->assertNotSame( $before, $this->state_now( $tool, $input, ...$ids ) );
+			$this->assertNotSame( $first, $this->state_now( 'update-woo-product', $input, ...$ids ) );
+		}
+	}
+
+	public function test_publishing_a_product_with_the_post_tool_covers_its_variations_too(): void {
+		$ids    = $this->woo_variable( 'draft' );
+		$input  = array( 'post_id' => $ids[0], 'status' => 'publish' );
+		$before = $this->state_now( 'update-post', $input, ...$ids );
+		$this->change( $ids[1], 'regular_price', '5.00' );
+		$this->assertNotSame( $before, $this->state_now( 'update-post', $input, ...$ids ) );
+	}
+
+	public function test_a_draft_products_stock_is_part_of_its_publish_approval(): void {
+		$id     = $this->woo_product( array( 'status' => 'draft' ) );
+		$input  = array( 'product_id' => $id, 'status' => 'publish' );
+		$before = $this->state_now( 'update-woo-product-status', $input, $id );
+		$this->change( $id, 'stock_quantity', 900 );
+		$this->assertNotSame( $before, $this->state_now( 'update-woo-product-status', $input, $id ) );
+	}
+
+	public function test_a_sale_on_a_live_product_leaves_a_status_approval_in_force(): void {
+		$simple                    = $this->woo_product();
+		list( $parent, $variation ) = $this->woo_variable( 'publish' );
+		$member                    = $this->woo_product();
+		$group                     = new \WC_Product_Grouped();
+		$group->set_name( 'Set' );
+		$group->set_status( 'publish' );
+		$group->set_children( array( $member ) );
+		$group->save();
+		$this->approver( 'live-status' );
+		foreach ( array( array( $simple, $simple ), array( $parent, $variation ), array( $group->get_id(), $member ), array( $variation, $variation ) ) as $case => list( $target, $sold ) ) {
+			if ( 3 === $case ) {
+				$this->change( $parent, 'status', 'publish' );
+				$this->change( $sold, 'stock_quantity', 10 );
+			}
+			$tool  = 3 === $case ? 'update-woo-product-variation' : 'update-woo-product-status';
+			$input = 3 === $case ? array( 'variation_id' => $target, 'status' => 'private' ) : array( 'product_id' => $target, 'status' => 'draft' );
+			$this->backdate( $target, $sold );
+			$approval = $this->approved_call( $tool, $input );
+			$this->sell( $sold );
+			wc_update_product_stock( wc_get_product( $sold ), 0 );
+			update_post_meta( $target, 'site_switchboard_bind_views', wp_rand() );
+			wp_cache_flush();
+			$this->assertNotSame( self::BACKDATED, get_post( $sold )->post_modified_gmt );
+			$this->assertIsArray( $this->ability( $tool, $input ), 'case ' . $case );
+			$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
+		}
+	}
+
+	public function test_a_publish_approval_of_a_group_covers_the_products_in_it(): void {
+		list( $parent, $variation ) = $this->woo_variable( 'publish' );
+		$member                    = $this->woo_product();
+		$group                     = new \WC_Product_Grouped();
+		$group->set_name( 'Set' );
+		$group->set_status( 'draft' );
+		$group->save();
+		$group->set_children( array( $member, $parent, $group->get_id() ) );
+		$group->save();
+		$input  = array( 'product_id' => $group->get_id(), 'status' => 'publish' );
+		$ids    = array( $group->get_id(), $member, $parent, $variation );
+		$before = $this->state_now( 'update-woo-product-status', $input, ...$ids );
+		foreach ( array( $member, $variation ) as $id ) {
+			$this->change( $id, 'regular_price', '3.00' );
+			$after = $this->state_now( 'update-woo-product-status', $input, ...$ids );
+			$this->assertNotSame( $before, $after );
+			$before = $after;
+		}
+	}
+
+	public function test_a_publish_approval_covers_the_page_content_kept_in_custom_fields(): void {
+		$this->assertTrue( \RebelCode\SiteSwitchboard\Abilities\Seo::active(), 'an SEO plugin is loaded' );
+		$id     = $this->woo_product( array( 'status' => 'draft' ) );
+		$input  = array( 'product_id' => $id, 'status' => 'publish' );
+		$before = $this->state_now( 'update-woo-product-status', $input, $id );
+		foreach ( array( '_yoast_wpseo_title', '_yoast_wpseo_metadesc', '_yoast_wpseo_meta-robots-noindex', 'care_instructions', '_elementor_data', '_wp_page_template' ) as $key ) {
+			update_post_meta( $id, $key, '1' );
+			$after = $this->state_now( 'update-woo-product-status', $input, $id );
+			$this->assertNotSame( $before, $after, $key );
+			$before = $after;
+		}
+		update_post_meta( $id, '_edit_lock', time() . ':1' );
+		update_post_meta( $id, 'total_sales', 5 );
+		$this->assertSame( $before, $this->state_now( 'update-woo-product-status', $input, $id ), 'internal fields leave it' );
 	}
 
 	/**
