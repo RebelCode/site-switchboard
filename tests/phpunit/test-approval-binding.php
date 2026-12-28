@@ -840,14 +840,64 @@ class Test_Approval_Binding extends TestCase {
 		$calls = array(
 			array( 'update-woo-product-stock', array( 'product_id' => $id, 'stock_quantity' => 50 ) ),
 			array( 'update-woo-product-variation', array( 'variation_id' => $variation, 'stock_quantity' => 50 ) ),
-			array( 'update-woo-product-status', array( 'product_id' => $id, 'status' => 'draft' ) ),
-			array( 'update-woo-product', array( 'product_id' => $id, 'regular_price' => '25.00', 'status' => 'draft' ) ),
+			array( 'update-woo-product-variation', array( 'variation_id' => $variation, 'stock_quantity' => 50, 'status' => 'private' ) ),
 		);
 		foreach ( $calls as list( $tool, $input ) ) {
 			$target = $input['product_id'] ?? $input['variation_id'];
 			$this->assertConflict( $this->ability( $tool, $input + array( 'expected' => $versions[ $target ] ) ), $tool );
 			$fresh = $this->ability( $tool, $input + array( 'expected' => $this->read_version( $target ) ) );
 			$this->assertSame( 'site_switchboard_approval_required', $fresh->get_error_code(), $tool . ' control: the current version is accepted' );
+		}
+	}
+
+	/**
+	 * @return array<string,array{0:string,1:string,2:array<string,mixed>,3:array<string,mixed>}>
+	 */
+	public function data_status_calls(): array {
+		return array(
+			'status tool'    => array( 'update-woo-product-status', 'product_id', array(), array( 'status' => 'draft' ) ),
+			'product tool'   => array( 'update-woo-product', 'product_id', array(), array( 'status' => 'draft', 'regular_price' => '25.00' ) ),
+			'variation tool' => array( 'update-woo-product-variation', 'variation_id', array( 'variation' => true ), array( 'status' => 'private' ) ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_status_calls
+	 */
+	public function test_a_live_product_can_be_hidden_after_a_sale_with_the_expected_version( string $tool, string $key, array $props, array $change ): void {
+		$id = $this->woo_product( $props );
+		$this->approver( 'expected-hide' );
+		$this->backdate( $id );
+		$input    = array( $key => $id, 'expected' => $this->read_version( $id ) ) + $change;
+		$approval = $this->approved_call( $tool, $input );
+		$this->sell( $id );
+		$this->assertNotSame( self::BACKDATED, get_post( $id )->post_modified_gmt );
+
+		$this->assertIsArray( $this->ability( $tool, $input ) );
+		$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
+		$this->assertSame( $change['status'], wc_get_product( $id )->get_status( 'edit' ) );
+		$this->assertSame( 8, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ) );
+	}
+
+	/**
+	 * @dataProvider data_status_calls
+	 */
+	public function test_a_status_call_with_a_stale_version_conflicts( string $tool, string $key, array $props, array $change ): void {
+		$id = $this->woo_product( $props );
+		$this->approver( 'expected-stale' );
+		$input = array( $key => $id, 'expected' => $this->read_version( $id ) ) + $change;
+		$this->reprice( $id, '21.00' );
+		$this->backdate( $id );
+		$this->assertConflict( $this->ability( $tool, $input ), 'a live product whose price changed' );
+
+		$parent = (int) wc_get_product( $id )->get_parent_id();
+		foreach ( array_filter( array( $id, $parent ) ) as $hidden ) {
+			$this->change( $id, 'status', 'publish' );
+			$this->change( $hidden, 'status', $hidden === $parent ? 'draft' : 'private' );
+			$input = array( $key => $id, 'expected' => $this->read_version( $id ), 'status' => 'publish' );
+			$this->change( $id, 'stock_quantity', wp_rand( 100, 9999 ) );
+			$this->backdate( $id );
+			$this->assertConflict( $this->ability( $tool, $input ), 'one that cannot be bought, whose stock changed' );
 		}
 	}
 

@@ -205,7 +205,7 @@ final class WooCommerce {
 					),
 					'update-woo-product-status' => array(
 						'label'       => __( 'Update a WooCommerce product status', 'site-switchboard' ),
-						'description' => __( 'Publish a product, move it back to draft or pending, or make it private. Publishing or unpublishing changes what shoppers see, so it can wait for the site owner\'s approval. Pass expected (the version from get-woo-product) to refuse the change if the product changed since you read it. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
+						'description' => __( 'Publish a product, move it back to draft or pending, or make it private. Publishing or unpublishing changes what shoppers see, so it can wait for the site owner\'s approval. Pass expected (the version from get-woo-product) to refuse the change if the product changed since you read it; stock sold in between counts only if shoppers can\'t buy the product now. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
 						'input'       => array(
 							'product_id' => $product_id,
 							'status'     => array(
@@ -465,8 +465,18 @@ final class WooCommerce {
 	}
 
 	/**
-	 * Whether the version an agent read still holds for its call. Only a call
-	 * that changes stock or the status depends on stock.
+	 * Whether shoppers can buy it now, so its stock moves by itself. A
+	 * variation also needs its product to be published.
+	 */
+	public static function can_be_bought_now( \WC_Product $product ): bool {
+		$parent = $product->is_type( 'variation' ) ? self::product( (int) $product->get_parent_id( 'edit' ) ) : $product;
+		return null !== $parent && 'publish' === $product->get_status( 'edit' ) && 'publish' === $parent->get_status( 'edit' );
+	}
+
+	/**
+	 * Whether the version an agent read still holds for its call. Stock counts
+	 * for a call that changes it, and for a status change of a product that
+	 * can't be bought now.
 	 *
 	 * @param array<string,mixed> $input
 	 */
@@ -476,7 +486,9 @@ final class WooCommerce {
 			return false;
 		}
 		$now = self::product_version( $id );
-		if ( array_intersect_key( $input, array_flip( array_merge( self::STOCK_DATA, array( 'status' ) ) ) ) ) {
+		$product = self::product( $id );
+		$stock   = array_intersect_key( $input, array_flip( self::STOCK_DATA ) ) || ( array_key_exists( 'status', $input ) && ! ( $product && self::can_be_bought_now( $product ) ) );
+		if ( $stock ) {
 			return hash_equals( $now, $expected );
 		}
 		return hash_equals( substr( $now, 0, 16 ), substr( $expected, 0, 16 ) );
