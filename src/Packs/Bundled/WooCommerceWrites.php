@@ -1394,8 +1394,37 @@ final class WooCommerceWrites {
 	}
 
 	private static function coupon_status_now( int $id ): string {
+		return self::coupon_schedule( $id )['post_status'];
+	}
+
+	/**
+	 * @return array{post_status:string,post_date:string,post_date_gmt:string} Empty strings when the post is gone.
+	 */
+	private static function coupon_schedule( int $id ): array {
 		clean_post_cache( $id );
-		return (string) get_post_field( 'post_status', $id, 'raw' );
+		return array(
+			'post_status'   => (string) get_post_field( 'post_status', $id, 'raw' ),
+			'post_date'     => (string) get_post_field( 'post_date', $id, 'raw' ),
+			'post_date_gmt' => (string) get_post_field( 'post_date_gmt', $id, 'raw' ),
+		);
+	}
+
+	/**
+	 * @param array<string,string> $schedule From coupon_schedule().
+	 * @return int When WordPress publishes it, 0 for a zero or unreadable date.
+	 */
+	private static function publish_time( array $schedule ): int {
+		return max( 0, (int) strtotime( $schedule['post_date_gmt'] . ' GMT' ) );
+	}
+
+	/**
+	 * Had a scheduled coupon's time come? WordPress publishes up to a minute early.
+	 *
+	 * @param array<string,string> $schedule From coupon_schedule(), read before the save, which can move the date.
+	 */
+	private static function was_due( array $schedule ): bool {
+		$time = self::publish_time( $schedule );
+		return 'future' === $schedule['post_status'] && $time > 0 && $time <= time() + MINUTE_IN_SECONDS;
 	}
 
 	/**
@@ -1403,10 +1432,11 @@ final class WooCommerceWrites {
 	 * WooCommerce versions publish every new coupon and never save a changed
 	 * status, and another plugin can change it during the save.
 	 *
+	 * @param array<string,string> $was From coupon_schedule(), to keep the date of a scheduled coupon.
 	 * @return string The status the post really has now, empty when nothing was saved.
 	 * @throws \WC_Data_Exception When WooCommerce refuses a value.
 	 */
-	private static function save_coupon( \WC_Coupon $coupon ): string {
+	private static function save_coupon( \WC_Coupon $coupon, array $was = array() ): string {
 		$status = (string) $coupon->get_status( 'edit' );
 		$next   = false;
 		$ours   = array();
@@ -1447,7 +1477,7 @@ final class WooCommerceWrites {
 				array(
 					'ID'          => $id,
 					'post_status' => $status,
-				)
+				) + ( 'future' === $status ? $was : array() )
 			);
 			$now = self::coupon_status_now( $id );
 		}
@@ -1465,51 +1495,43 @@ final class WooCommerceWrites {
 
 	/**
 	 * Shoppers can use a published coupon, and WordPress publishes a scheduled
-	 * one by itself. A private one is neither.
+	 * one when its time comes. A private one is neither.
 	 *
 	 * @param string $before Its status before the call, empty for a new coupon.
+	 * @param bool   $due    Whether it was scheduled and its time had come.
 	 */
-	private static function went_live_unapproved( string $before, string $wanted, string $now ): bool {
-		return in_array( $now, self::COUPON_ON_SALE, true )
-			&& ! in_array( $wanted, self::COUPON_ON_SALE, true )
-			&& ! in_array( $before, self::COUPON_ON_SALE, true );
-	}
-
-	/**
-	 * Did a scheduled coupon become published because its time came? WordPress
-	 * publishes up to a minute early.
-	 */
-	private static function came_due( int $id, string $wanted, string $now ): bool {
-		return 'future' === $wanted && 'publish' === $now
-			&& strtotime( get_post_field( 'post_date_gmt', $id, 'raw' ) . ' GMT' ) < time() + MINUTE_IN_SECONDS;
+	private static function went_live_unapproved( string $before, string $wanted, string $now, bool $due ): bool {
+		if ( 'publish' === $now ) {
+			return ! $due && 'publish' !== $before && 'publish' !== $wanted;
+		}
+		return 'future' === $now && ! array_intersect( array( $before, $wanted ), self::COUPON_ON_SALE );
 	}
 
 	/**
 	 * Takes a coupon that went live without approval off sale.
 	 *
-	 * @param string $status Where it goes: trash, or the status it had before.
+	 * @param array<string,string> $target Where it goes: only a post_status, or all of coupon_schedule() for a scheduled coupon.
 	 * @return string Its status now, empty when the site deletes instead of using the trash.
 	 */
-	private static function unpublish_coupon( string $ability, int $id, string $status ): string {
+	private static function unpublish_coupon( string $ability, int $id, array $target ): string {
 		global $wpdb;
-		if ( 'trash' === $status ) {
+		$scheduled = 'future' === $target['post_status'];
+		if ( 'trash' === $target['post_status'] ) {
 			wp_trash_post( $id );
 		} else {
-			wp_update_post(
-				array(
-					'ID'          => $id,
-					'post_status' => $status,
-				)
-			);
+			wp_update_post( array( 'ID' => $id ) + $target );
 		}
 		$now = self::coupon_status_now( $id );
-		if ( in_array( $now, self::COUPON_ON_SALE, true ) ) {
+		if ( $scheduled ? self::coupon_schedule( $id ) !== $target : in_array( $now, self::COUPON_ON_SALE, true ) ) {
 			// Whatever published it can block this the same way, and nobody approved a live coupon.
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$wpdb->update( $wpdb->posts, array( 'post_status' => $status ), array( 'ID' => $id ), array( '%s' ), array( '%d' ) );
+			$wpdb->update( $wpdb->posts, $target, array( 'ID' => $id ), '%s', array( '%d' ) );
 			$now = self::coupon_status_now( $id );
 		}
 		wp_clear_scheduled_hook( 'publish_future_post', array( $id ) );
+		if ( $scheduled && self::publish_time( $target ) > 0 ) {
+			wp_schedule_single_event( self::publish_time( $target ), 'publish_future_post', array( $id ) );
+		}
 		self::forget_coupon_codes();
 		Audit::log(
 			'unapproved_coupon_unpublished',
@@ -1524,14 +1546,15 @@ final class WooCommerceWrites {
 	}
 
 	/**
-	 * @param string $was The status nobody approved: publish or future.
-	 * @param string $now The status after unpublish_coupon().
+	 * @param string $was    The status nobody approved: publish or future.
+	 * @param string $target The status unpublish_coupon() was asked for.
+	 * @param string $now    The status after unpublish_coupon().
 	 */
-	private static function unapproved_coupon_message( string $was, string $now ): string {
+	private static function unapproved_coupon_message( string $was, string $target, string $now ): string {
 		$what = 'future' === $was
 			? __( 'The coupon was scheduled to go live, probably by another plugin, and nobody approved that.', 'site-switchboard' )
 			: __( 'The coupon was published, probably by another plugin, and nobody approved that.', 'site-switchboard' );
-		if ( in_array( $now, self::COUPON_ON_SALE, true ) ) {
+		if ( $now !== $target && in_array( $now, self::COUPON_ON_SALE, true ) ) {
 			/* translators: %s: status the coupon has */
 			$then = sprintf( __( 'It could not be changed back. Its status is %s. Ask the site owner to unpublish it now.', 'site-switchboard' ), self::status_name( $now ) );
 		} elseif ( '' === $now ) {
@@ -1816,20 +1839,23 @@ final class WooCommerceWrites {
 			},
 			'mutate'      => static function () use ( $id, $changes ) {
 				$coupon = new \WC_Coupon( $id );
-				$before = (string) $coupon->get_status( 'edit' );
+				$was    = self::coupon_schedule( $id );
+				$wanted = $changes['status'];
 				try {
 					$changes['apply']( $coupon );
-					$now = self::save_coupon( $coupon );
+					$now = self::save_coupon( $coupon, $was );
 				} catch ( \WC_Data_Exception $e ) {
 					return Support::error( 'woo_rejected', $e->getMessage() );
 				}
-				if ( self::went_live_unapproved( $before, $changes['status'], $now ) ) {
-					$was = $now;
-					$now = self::unpublish_coupon( 'update-woo-coupon', $id, $before );
-					return self::coupon_status_error( $id, $changes['status'], $now, self::unapproved_coupon_message( $was, $now ) );
+				$due = self::was_due( $was );
+				if ( self::went_live_unapproved( $was['post_status'], $wanted, $now, $due ) ) {
+					// A person approved hiding it, or set its schedule.
+					$target = in_array( $wanted, self::COUPON_ON_SALE, true ) ? $was : array( 'post_status' => $wanted );
+					$after  = self::unpublish_coupon( 'update-woo-coupon', $id, $target );
+					return self::coupon_status_error( $id, $wanted, $after, self::unapproved_coupon_message( $now, $target['post_status'], $after ) );
 				}
-				if ( $now !== $changes['status'] && ! self::came_due( $id, $changes['status'], $now ) ) {
-					return self::coupon_status_error( $id, $changes['status'], $now, self::coupon_status_message( $changes['status'], $now ) );
+				if ( $now !== $wanted && ! ( $due && 'future' === $wanted && 'publish' === $now ) ) {
+					return self::coupon_status_error( $id, $wanted, $now, self::coupon_status_message( $wanted, $now ) );
 				}
 				return self::coupon_row( $id );
 			},
@@ -1889,10 +1915,10 @@ final class WooCommerceWrites {
 			return Support::error( 'create_failed', __( 'WooCommerce did not save the coupon.', 'site-switchboard' ), 500 );
 		}
 		$message = self::coupon_status_message( $status, $now );
-		if ( self::went_live_unapproved( '', $status, $now ) ) {
+		if ( self::went_live_unapproved( '', $status, $now, false ) ) {
 			$was     = $now;
-			$now     = self::unpublish_coupon( 'create-woo-coupon', $id, 'trash' );
-			$message = self::unapproved_coupon_message( $was, $now );
+			$now     = self::unpublish_coupon( 'create-woo-coupon', $id, array( 'post_status' => 'trash' ) );
+			$message = self::unapproved_coupon_message( $was, 'trash', $now );
 		}
 		$change_id = Write::record( Registry::PREFIX . 'create-woo-coupon', 'woo_coupon', (string) $id, null, self::coupon_snapshot( $id ) );
 		if ( $now !== $status ) {
