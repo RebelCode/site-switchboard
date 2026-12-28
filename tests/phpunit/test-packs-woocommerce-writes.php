@@ -35,6 +35,27 @@ class Test_Packs_WooCommerce_Writes extends AbilitiesTestCase {
 		);
 	}
 
+	public function test_a_product_from_the_trash_does_not_go_on_sale_unasked(): void {
+		$parent = new \WC_Product_Variable();
+		$parent->set_name( 'Shirt' );
+		$parent->set_status( 'publish' );
+		$parent->save();
+		$variation = new \WC_Product_Variation();
+		$variation->set_parent_id( $parent->get_id() );
+		$variation->set_status( 'publish' );
+		$variation->save();
+		$this->require_approval();
+		foreach ( array( $this->product( array( 'status' => 'publish' ) )->get_id(), $parent->get_id() ) as $id ) {
+			wp_trash_post( $id );
+			$this->assertOk( $this->run_ability( 'restore-post', array( 'post_id' => $id ) ) );
+			$this->assertSame( 'draft', get_post_status( $id ) );
+			$held = $this->run_ability( 'update-post', array( 'post_id' => $id, 'status' => 'publish' ) );
+			$this->assertWPError( $held );
+			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code() );
+		}
+		$this->assertSame( 'publish', get_post_status( $variation->get_id() ), 'a variation keeps the status it had' );
+	}
+
 	private function product( array $args = array() ): \WC_Product_Simple {
 		$product = new \WC_Product_Simple();
 		$product->set_name( $args['name'] ?? 'Mug' );

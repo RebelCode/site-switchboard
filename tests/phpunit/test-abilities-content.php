@@ -116,6 +116,17 @@ class Test_Abilities_Content extends AbilitiesTestCase {
 		$this->assertWPError( $this->run_ability( 'update-post', array( 'post_id' => $id, 'meta' => array( '_edit_lock' => 'x' ) ) ) );
 	}
 
+	public function test_a_restored_post_is_a_draft_even_where_others_bring_its_status_back(): void {
+		add_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10, 3 );
+		$ids = self::factory()->post->create_many( 2, array( 'post_status' => 'publish', 'post_type' => 'page' ) );
+		array_map( 'wp_trash_post', $ids );
+		$result = $this->assertOk( $this->run_ability( 'restore-post', array( 'post_id' => $ids[0] ) ) );
+		$this->assertSame( 'draft', get_post_status( $ids[0] ) );
+		$this->assertSame( 'draft', $result['status'] ?? $result['post']['status'] ?? null );
+		wp_untrash_post( $ids[1] );
+		$this->assertSame( 'publish', get_post_status( $ids[1] ), 'a person restoring one is not affected' );
+	}
+
 	public function test_trash_and_restore_post_with_undo(): void {
 		$id = self::factory()->post->create( array( 'post_status' => 'publish', 'post_title' => 'Live' ) );
 

@@ -130,6 +130,7 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 * Tools from add-ons can show a preview and set their own permission for listing.
 * Coupons are saved with the status that was asked for, on older WooCommerce versions too. After updating, check the status of coupons agents made there.
 * A coupon that goes on sale without approval is taken off sale again, and the audit log says so.
+* A post or product that an agent restores from the trash always comes back as a draft, so publishing it asks for approval.
 * Approved price and status changes still go through when a sale changes the stock in the meantime.
 * An approved price or stock change is asked for again when the product is renamed or a variation gets other options first.
 * An approval to publish or hide a product covers its variations, stock settings and page content. An approval for a coupon covers everything shoppers get from it.
