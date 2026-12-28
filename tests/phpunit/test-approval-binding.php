@@ -1398,6 +1398,7 @@ class Test_Approval_Binding extends TestCase {
 	}
 
 	public function test_the_per_minute_limit_is_counted_in_one_guarded_row(): void {
+		$this->hold_clock();
 		Settings::update( array( 'calls_per_minute' => 2 ) );
 		Guard::count_call( 'site-switchboard/get-site-info' );
 		Guard::end_call();
