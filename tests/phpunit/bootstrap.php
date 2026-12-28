@@ -45,12 +45,19 @@ tests_add_filter(
 		if ( getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) && class_exists( 'WooCommerce', false ) ) {
 			class_exists( '\\WP\\MCP\\Core\\McpAdapter' );
 		}
+		// Elementor loads and starts its own, older adapter copy before ours, as it does on a site.
+		if ( getenv( 'SITE_SWITCHBOARD_ELEMENTOR_FIRST' ) ) {
+			require_once WP_PLUGIN_DIR . '/elementor/elementor.php';
+		}
 	}
 );
 
 require $site_switchboard_tests_dir . '/includes/bootstrap.php';
 
 \RebelCode\SiteSwitchboard\Schema::install();
+
+// Only Elementor uses this deprecated hook, and only when it is active for a whole network.
+remove_all_actions( 'wpmu_new_blog' );
 
 if ( class_exists( 'WC_Install' ) ) {
 	WC_Install::install();

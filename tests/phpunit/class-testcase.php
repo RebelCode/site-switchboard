@@ -10,6 +10,18 @@ abstract class TestCase extends \WP_UnitTestCase {
 
 	protected int $admin_id = 0;
 
+	/**
+	 * WordPress deletes all posts after each class, Elementor's site style
+	 * among them, and without one its hook on the site title throws.
+	 */
+	public static function set_up_before_class(): void {
+		parent::set_up_before_class();
+		if ( class_exists( '\\Elementor\\Core\\Kits\\Manager' ) ) {
+			delete_option( \Elementor\Core\Kits\Manager::OPTION_ACTIVE );
+			\Elementor\Core\Kits\Manager::create_default_kit();
+		}
+	}
+
 	public function set_up(): void {
 		parent::set_up();
 		global $wpdb;
@@ -71,6 +83,16 @@ abstract class TestCase extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The plugin whose adapter copy this run loads, as the bootstrap arranged.
+	 */
+	protected function expected_adapter(): string {
+		if ( getenv( 'SITE_SWITCHBOARD_ELEMENTOR_FIRST' ) ) {
+			return 'elementor';
+		}
+		return getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) && class_exists( 'WooCommerce' ) ? 'woocommerce' : 'site-switchboard';
+	}
+
+	/**
 	 * The adapter initialises once per process behind a static flag, while the
 	 * test framework removes hooks added during each test. A later test would
 	 * see the flag set and no route hooks, so reset both and build a new REST
@@ -108,6 +130,30 @@ abstract class TestCase extends \WP_UnitTestCase {
 		// The first start in a process notes that the adapter is bundled, not installed as a plugin.
 		unset( $this->caught_deprecated[ $class ] );
 		return $server;
+	}
+
+	protected function with_default_abilities_registered( bool $registered ): void {
+		global $wp_current_filter;
+		$names = array( 'mcp-adapter/discover-abilities', 'mcp-adapter/get-ability-info', 'mcp-adapter/execute-ability' );
+		foreach ( $names as $name ) {
+			if ( ! $registered && wp_has_ability( $name ) ) {
+				wp_unregister_ability( $name );
+			}
+		}
+		if ( $registered && ! wp_has_ability( $names[0] ) ) {
+			$wp_current_filter[] = 'wp_abilities_api_init';
+			$wp_current_filter[] = 'wp_abilities_api_categories_init';
+			try {
+				$adapter = \WP\MCP\Core\McpAdapter::instance();
+				if ( ! wp_has_ability_category( 'mcp-adapter' ) ) {
+					$adapter->register_default_category();
+				}
+				$adapter->register_default_abilities();
+			} finally {
+				array_pop( $wp_current_filter );
+				array_pop( $wp_current_filter );
+			}
+		}
 	}
 
 	/**

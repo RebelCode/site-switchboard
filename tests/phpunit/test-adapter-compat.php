@@ -26,6 +26,7 @@ class Test_Adapter_Compat extends TestCase {
 	}
 
 	public function tear_down(): void {
+		unset( $_COOKIE[ LOGGED_IN_COOKIE ] );
 		Profiles::deactivate();
 		foreach ( $this->registered as $name ) {
 			if ( wp_has_ability( $name ) ) {
@@ -76,6 +77,8 @@ class Test_Adapter_Compat extends TestCase {
 	private function connect(): array {
 		Server::tools();
 		Gate::reset();
+		// A real request starts without a context, and the older copies' tool list is filtered after it has ended.
+		Context::set( null );
 		$server  = $this->fresh_rest_server();
 		$session = $this->mcp_session( $server );
 		$this->assertNotSame( '', $session );
@@ -110,7 +113,12 @@ class Test_Adapter_Compat extends TestCase {
 		$info = Compat::info();
 		$file = wp_normalize_path( $info['file'] );
 
-		if ( getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) && class_exists( 'WooCommerce' ) ) {
+		if ( 'elementor' === $this->expected_adapter() ) {
+			$this->assertStringContainsString( '/plugins/elementor/vendor/wordpress/mcp-adapter/', $file );
+			$this->assertSame( 'elementor', $info['source'] );
+			$this->assertTrue( $info['modern'] );
+			$this->assertTrue( version_compare( $info['version'], '0.7.0', '<' ), 'this run is about a copy older than ours: ' . $info['version'] );
+		} elseif ( 'woocommerce' === $this->expected_adapter() ) {
 			$this->assertStringContainsString( '/plugins/woocommerce/vendor/wordpress/mcp-adapter/', $file, 'WooCommerce\'s bundled adapter was loaded first, as the bootstrap arranged' );
 			$this->assertSame( 'woocommerce', $info['source'] );
 			$this->assertFalse( $info['modern'] );
@@ -146,6 +154,210 @@ class Test_Adapter_Compat extends TestCase {
 		$response                 = $this->call( $server, $session, 'site-switchboard-get-site-info' );
 		$this->assertFalse( $this->refused( $response ), wp_json_encode( $response ) );
 		$this->assertStringContainsString( 'Compat Site', (string) wp_json_encode( $response['result'] ) );
+	}
+
+	/**
+	 * @param mixed $node
+	 * @return array<int,string> Paths of every empty `required` list and every empty map encoded as a list.
+	 */
+	private function untidy( $node, string $path = '' ): array {
+		$found = array();
+		foreach ( is_object( $node ) || is_array( $node ) ? (array) $node : array() as $key => $value ) {
+			if ( in_array( $key, array( 'required', 'properties' ), true ) && array() === $value ) {
+				$found[] = $path . '/' . $key;
+			}
+			$found = array_merge( $found, $this->untidy( $value, $path . '/' . $key ) );
+		}
+		return $found;
+	}
+
+	public function test_listed_schemas_are_normalised_whichever_copy_is_loaded(): void {
+		$this->register_third_party(
+			'site-switchboard/compat-old-schema',
+			array(
+				'type'       => 'object',
+				'properties' => array(
+					'title' => array( 'type' => 'string', 'required' => true ),
+					'pair'  => array( 'type' => 'array', 'items' => array( array( 'type' => 'string' ), array( 'type' => 'integer' ) ) ),
+					'extra' => array( 'type' => 'object', 'properties' => array() ),
+				),
+			),
+			true
+		);
+		$this->register_third_party( 'site-switchboard/compat-no-input', array( 'type' => 'object', 'properties' => array(), 'required' => array() ), true );
+		foreach ( $this->registered as $name ) {
+			\RebelCode\SiteSwitchboard\Abilities\Support::claim( wp_get_ability( $name ) );
+		}
+		list( $server, $session ) = $this->connect();
+
+		$request = new \WP_REST_Request( 'POST', '/site-switchboard/mcp' );
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_header( 'MCP-Protocol-Version', '2025-06-18' );
+		$request->set_header( 'Mcp-Session-Id', $session );
+		$request->set_body( '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' );
+		$response = apply_filters( 'rest_post_dispatch', $server->dispatch( $request ), $server, $request );
+		$tools    = array_column( json_decode( (string) wp_json_encode( $response->get_data() ) )->result->tools, null, 'name' );
+
+		$this->assertGreaterThan( 50, count( $tools ) );
+		$this->assertSame( array(), $this->untidy( $tools ) );
+		$input = $tools['site-switchboard-compat-old-schema']->inputSchema;
+		$this->assertSame( array( 'title' ), $input->required );
+		$this->assertObjectNotHasProperty( 'required', $input->properties->title );
+		$this->assertSame( 'integer', $input->properties->pair->prefixItems[1]->type );
+		$this->assertObjectNotHasProperty( 'items', $input->properties->pair );
+		$this->assertEquals( new \stdClass(), $input->properties->extra->properties );
+		$this->assertObjectNotHasProperty( 'required', $tools['site-switchboard-compat-no-input']->inputSchema );
+		$this->assertStringContainsString( 'List posts', $tools['site-switchboard-list-posts']->description );
+		$this->assertTrue( $tools['site-switchboard-list-posts']->annotations->readOnlyHint );
+	}
+
+	public function test_a_destructive_call_waits_for_approval_and_then_runs_once(): void {
+		// An approval belongs to the credential that asked for it, here a login session.
+		$expires                     = time() + HOUR_IN_SECONDS;
+		$token                       = \WP_Session_Tokens::get_instance( $this->admin_id )->create( $expires );
+		$_COOKIE[ LOGGED_IN_COOKIE ] = wp_generate_auth_cookie( $this->admin_id, $expires, 'logged_in', $token );
+		list( $server, $session ) = $this->connect();
+		$post_id                  = self::factory()->post->create( array( 'post_title' => 'Keep me' ) );
+
+		$first = $this->call( $server, $session, 'site-switchboard-trash-post', array( 'post_id' => $post_id ) );
+		$this->assertTrue( $this->refused( $first ), (string) wp_json_encode( $first ) );
+		$this->assertStringContainsString( 'approval', $this->refusal_text( $first ) );
+		$this->assertSame( 'publish', get_post_status( $post_id ) );
+
+		global $wpdb;
+		$approval = (int) $wpdb->get_var( 'SELECT MAX(id) FROM `' . \RebelCode\SiteSwitchboard\Schema::table( 'approvals' ) . '`' );
+		$this->assertTrue( \RebelCode\SiteSwitchboard\Safety\Guard::decide( $approval, 'approved', $this->admin_id ) );
+		$again = $this->call( $server, $session, 'site-switchboard-trash-post', array( 'post_id' => $post_id ) );
+		$this->assertFalse( $this->refused( $again ), (string) wp_json_encode( $again ) );
+		$this->assertSame( 'trash', get_post_status( $post_id ) );
+		$this->assertSame( 1, $this->count_rows( 'changes', $wpdb->prepare( 'session_id = %s', $session ) ) );
+		$this->assertGreaterThan( 1, $this->count_rows( 'audit', $wpdb->prepare( 'session_id = %s', $session ) ), 'the held call and the one that ran are both logged' );
+	}
+
+	/**
+	 * @param array<int,array<string,mixed>> $calls Tool name and arguments of each call.
+	 * @return array{status:int,data:mixed}
+	 */
+	private function batch( \WP_REST_Server $server, string $session, array $calls ): array {
+		$body = array();
+		foreach ( $calls as $i => $params ) {
+			$body[] = array(
+				'jsonrpc' => '2.0',
+				'id'      => $i + 1,
+				'method'  => 'tools/call',
+				'params'  => $params,
+			);
+		}
+		return $this->raw_post( $server, $session, $body );
+	}
+
+	/**
+	 * @param array<int,int> $ids
+	 * @return array<int,array<string,mixed>>
+	 */
+	private function renames( array $ids ): array {
+		return array_map(
+			static fn( $id ) => array(
+				'name'      => 'site-switchboard-update-post',
+				'arguments' => array( 'post_id' => $id, 'title' => 'Renamed' ),
+			),
+			$ids
+		);
+	}
+
+	private function renamed( array $ids ): int {
+		return count( array_filter( $ids, static fn( $id ) => 'Renamed' === get_post( $id )->post_title ) );
+	}
+
+	public function test_a_batch_counts_every_call_against_the_limit(): void {
+		$this->hold_clock();
+		Settings::update( array( 'calls_per_minute' => 2 ) );
+		list( $server, $session ) = $this->connect();
+		$ids                      = self::factory()->post->create_many( 4, array( 'post_status' => 'draft' ) );
+
+		$response = $this->batch( $server, $session, $this->renames( $ids ) );
+		// Only Elementor's copy runs batches; the others refuse them whole.
+		$this->assertSame( 'elementor' === $this->expected_adapter() ? 2 : 0, $this->renamed( $ids ), (string) wp_json_encode( $response ) );
+	}
+
+	public function test_a_batch_cannot_get_round_the_profile(): void {
+		list( $server, $session ) = $this->connect();
+		$ids                      = self::factory()->post->create_many( 2, array( 'post_status' => 'draft' ) );
+		Profiles::activate( Profiles::from_preset( 'read-only', wp_get_current_user(), 'author' ) );
+
+		$response = $this->batch( $server, $session, $this->renames( $ids ) );
+		$this->assertSame( 0, $this->renamed( $ids ) );
+		if ( 'elementor' === $this->expected_adapter() ) {
+			$this->assertCount( 2, $response['data'] );
+			foreach ( $response['data'] as $answer ) {
+				$this->assertTrue( $this->refused( $answer ), (string) wp_json_encode( $answer ) );
+			}
+		}
+	}
+
+	public function test_a_batch_cannot_get_round_approvals(): void {
+		list( $server, $session ) = $this->connect();
+		$ids                      = self::factory()->post->create_many( 2 );
+
+		$response = $this->batch( $server, $session, array_map( static fn( $id ) => array( 'name' => 'site-switchboard-trash-post', 'arguments' => array( 'post_id' => $id ) ), $ids ) );
+		foreach ( $ids as $id ) {
+			$this->assertSame( 'publish', get_post_status( $id ), (string) wp_json_encode( $response ) );
+		}
+		$this->assertSame( 'elementor' === $this->expected_adapter() ? 2 : 0, $this->count_rows( 'approvals' ), (string) wp_json_encode( $response ) );
+	}
+
+	public function test_the_adapters_own_server_cannot_run_our_tools(): void {
+		$this->with_default_abilities_registered( true );
+		$this->register_core_variant( 'compat-meta/open', array( 'mcp' => array( 'public' => true, 'type' => 'tool' ) ) );
+		remove_filter( 'mcp_adapter_create_default_server', '__return_false' );
+		if ( 'elementor' !== $this->expected_adapter() ) {
+			// Building the test server starts the adapter before the plugin can, so say who did.
+			$booted = new \ReflectionProperty( Server::class, 'we_booted_adapter' );
+			$booted->setAccessible( true );
+			$booted->setValue( null, true );
+		}
+		$server = $this->fresh_rest_server();
+		$route  = '/mcp/mcp-adapter-default-server';
+		$routes = $server->get_routes();
+		$this->assertArrayHasKey( '/site-switchboard/mcp', $routes );
+		if ( 'elementor' !== $this->expected_adapter() ) {
+			$this->assertArrayNotHasKey( $route, $routes, 'we started the adapter, so it adds no server of its own' );
+			return;
+		}
+		$this->assertArrayHasKey( $route, $routes );
+
+		// The server is not ours, so nothing sets an agent context for it.
+		Context::set( null );
+		$post_id = self::factory()->post->create( array( 'post_title' => 'Original' ) );
+		$send    = static function ( string $method, array $params, string $session = '' ) use ( $server, $route ) {
+			$request = new \WP_REST_Request( 'POST', $route );
+			$request->set_header( 'Content-Type', 'application/json' );
+			$request->set_header( 'Mcp-Session-Id', $session );
+			$request->set_body( (string) wp_json_encode( array( 'jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $params ) ) );
+			return apply_filters( 'rest_post_dispatch', $server->dispatch( $request ), $server, $request );
+		};
+		$run     = function ( string $tool, array $arguments ) use ( $send, &$session ): array {
+			return json_decode( (string) wp_json_encode( $send( 'tools/call', array( 'name' => $tool, 'arguments' => $arguments ), $session )->get_data() ), true );
+		};
+		$session = (string) ( $send( 'initialize', array( 'protocolVersion' => '2025-06-18', 'capabilities' => new \stdClass(), 'clientInfo' => array( 'name' => 't', 'version' => '1' ) ) )->get_headers()['Mcp-Session-Id'] ?? '' );
+		$this->assertNotSame( '', $session );
+
+		$open = $run( 'mcp-adapter-execute-ability', array( 'ability_name' => 'compat-meta/open', 'parameters' => array() ) );
+		$this->assertFalse( $this->refused( $open ), 'control: an ability made public there does run: ' . wp_json_encode( $open ) );
+
+		$found = (string) wp_json_encode( $run( 'mcp-adapter-discover-abilities', array() ) );
+		$this->assertStringContainsString( 'compat-meta', $found );
+		$this->assertStringNotContainsString( 'site-switchboard', $found );
+
+		foreach ( array( 'update-post' => array( 'post_id' => $post_id, 'title' => 'Changed' ), 'trash-post' => array( 'post_id' => $post_id ), 'get-site-info' => array() ) as $name => $parameters ) {
+			$answer = $run( 'mcp-adapter-execute-ability', array( 'ability_name' => 'site-switchboard/' . $name, 'parameters' => $parameters ) );
+			$this->assertTrue( $this->refused( $answer ), $name . ' ' . wp_json_encode( $answer ) );
+			$this->assertStringContainsString( 'not exposed', $this->refusal_text( $answer ) );
+			$direct = $run( 'site-switchboard-' . $name, $parameters );
+			$this->assertTrue( $this->refused( $direct ), $name . ' ' . wp_json_encode( $direct ) );
+		}
+		$this->assertSame( 'Original', get_post( $post_id )->post_title );
+		$this->assertSame( 'publish', get_post_status( $post_id ) );
 	}
 
 	private function first_run(): void {
