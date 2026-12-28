@@ -96,6 +96,9 @@ final class Actions {
 		if ( ! $ok && Journal::ERROR_CODE_NOT_ALLOWED === Journal::last_error() ) {
 			self::finish( 'activity', array( 'site_switchboard_notice' => 'undo_code_not_allowed' ) );
 		}
+		if ( ! $ok && Journal::ERROR_TRASH_OFF === Journal::last_error() ) {
+			self::finish( 'activity', array( 'site_switchboard_notice' => 'undo_trash_off' ) );
+		}
 		self::finish( 'activity', array( 'site_switchboard_notice' => $ok ? 'undone' : 'undo_failed' ) );
 	}
 

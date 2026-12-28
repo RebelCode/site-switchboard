@@ -8,6 +8,12 @@ define( 'WP_TESTS_PHPUNIT_POLYFILLS_PATH', dirname( __DIR__, 2 ) . '/vendor/yoas
 require_once $site_switchboard_tests_dir . '/includes/functions.php';
 require_once __DIR__ . '/stubs/clock.php';
 
+if ( getenv( 'SITE_SWITCHBOARD_TRASH_OFF' ) ) {
+	define( 'EMPTY_TRASH_DAYS', 0 );
+	// A test in its own process fails on anything logged, notices from other plugins loading included.
+	ini_set( 'log_errors', '0' );
+}
+
 tests_add_filter(
 	'muplugins_loaded',
 	static function () {

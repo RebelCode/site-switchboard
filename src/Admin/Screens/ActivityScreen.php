@@ -201,6 +201,7 @@ final class ActivityScreen {
 			Journal::ERROR_CODE_NOT_ALLOWED => __( 'would put back code, such as a script, that your account may not place.', 'site-switchboard' ),
 			Journal::ERROR_NOT_REVERSIBLE   => __( 'was made by another plugin\'s tool, which this plugin can record but not reverse. Undo it in that plugin if needed.', 'site-switchboard' ),
 		);
+		$reasons[ Journal::ERROR_TRASH_OFF ]          = __( 'was left in place. The Trash is turned off on this site, so undoing it would delete it for good.', 'site-switchboard' );
 		$reasons[ Journal::ERROR_COUPON_PUBLISHED ]   = __( 'could not be fully put back. The coupon is still published, so shoppers can use it.', 'site-switchboard' );
 		$reasons[ Journal::ERROR_COUPON_SCHEDULED ]   = __( 'could not be fully put back. The coupon is scheduled and goes live on its date.', 'site-switchboard' );
 		$reasons[ Journal::ERROR_COUPON_UNPUBLISHED ] = __( 'could not be fully put back. The coupon is not published, so shoppers cannot use it.', 'site-switchboard' );
