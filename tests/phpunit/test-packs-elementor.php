@@ -1429,7 +1429,7 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertStringContainsString( 'puts code on the page', $facts['Contains code'] );
 		$this->assertArrayHasKey( 'Partly hidden', $facts );
 		$this->assertLine( 'Title: "Renamed" to "Landing"', $lines );
-		$this->assertLine( 'Page layout: "default" to "elementor_canvas"', $lines );
+		$this->assertLine( 'Page layout: "Default" to "Elementor Canvas"', $lines );
 		$this->assertLine( 'Added Button "Buy now"', $lines );
 		$this->assertLine( 'window.tracker', $lines );
 		$this->assertLine( 'contains code', $lines );

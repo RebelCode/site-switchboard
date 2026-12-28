@@ -1224,7 +1224,11 @@ final class Elementor {
 		$controls = array( 'template' => array( 'label' => __( 'Page layout', 'site-switchboard' ) ) ) + ( $document instanceof Document ? (array) $document->get_controls() : array() );
 		$lists    = array_flip( array_merge( ...array_values( ElementorKit::LISTS ) ) );
 		$seen     = array_map( array( __CLASS__, 'seen' ), $sides );
-		$masked   = false;
+		$layouts  = $document instanceof Document ? self::templates( $document ) : array();
+		foreach ( $seen as $side => $parts ) {
+			$seen[ $side ]['settings']['template'] = $layouts[ $parts['settings']['template'] ] ?? $parts['settings']['template'];
+		}
+		$masked = false;
 		$lines    = array_merge(
 			self::page_lines( $sides[0], $sides[1], $masked ),
 			ElementorTree::compare( $seen[0]['elements'], $seen[1]['elements'], $masked ),
