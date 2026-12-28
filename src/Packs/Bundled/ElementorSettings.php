@@ -734,8 +734,12 @@ final class ElementorSettings {
 				return Support::error( 'bad_value', sprintf( __( '"%s" takes a list of objects, or an object of item _id to the fields to change. Nothing was changed.', 'site-switchboard' ), $key ) );
 			}
 			foreach ( $item as $field => $field_value ) {
-				if ( '_id' === $field && is_scalar( $field_value ) && 1 === preg_match( '/^[A-Za-z0-9_-]{1,40}$/', (string) $field_value ) ) {
-					continue;
+				if ( '_id' === $field ) {
+					if ( self::is_plain_name( $field_value ) ) {
+						continue;
+					}
+					/* translators: %s: setting name */
+					return Support::error( 'bad_value', sprintf( __( 'The _id of an item in "%s" can only hold letters, numbers, hyphens and underscores. Nothing was changed.', 'site-switchboard' ), $key ) );
 				}
 				$control = self::control( $controls, (string) $field );
 				if ( null === $control ) {

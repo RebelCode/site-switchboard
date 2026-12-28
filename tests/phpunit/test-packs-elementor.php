@@ -2359,6 +2359,32 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		}
 	}
 
+	public function test_a_list_item_takes_only_a_plain_name_as_its_id(): void {
+		$this->grant_network_power();
+		$icon  = array( 'social_icon' => array( 'value' => 'fab fa-facebook', 'library' => 'fa-brands' ), 'item_icon_color' => 'custom', 'item_icon_primary_color' => 'red' );
+		$page  = static fn( string $name ) => array( self::box( 'box0001', 'container', array( self::widget( 'soci001', 'social-icons', array( 'social_icon_list' => array( array( '_id' => $name ) + $icon ) ) ) ) ) );
+		$out   = 'x{} body{display:none} .y';
+		$id    = $this->build( $page( $out ) );
+		$this->assertStringContainsString( 'body{display:none}', $this->stylesheet( $id ), 'control: Elementor prints it' );
+		$this->design( $id, $page( 'item001' ) );
+		$state = $this->state( $id );
+		$edit  = fn( array $items ) => $this->change( $id, array( array( 'op' => 'update', 'id' => 'soci001', 'settings' => array( 'social_icon_list' => $items ) ) ) );
+		foreach ( array( $out, "item001\n", 'a b', '.y', array( 'item001' ) ) as $name ) {
+			foreach ( array( array( array( '_id' => $name ) + $icon ), array( 'item001' => array( '_id' => $name ) ) ) as $items ) {
+				$this->assertRefused( 'bad_value', $this->without_code_rights( fn() => $edit( $items ) ), $id, $state );
+				$this->assertRefused( 'bad_value', $edit( $items ), $id, $state );
+			}
+		}
+		foreach ( array( 'item-2_B', 'größe', 7, str_repeat( 'a', 60 ) ) as $name ) {
+			$this->assertOk( $this->without_code_rights( fn() => $edit( array( array( '_id' => $name ) + $icon ) ) ) );
+			$this->assertSame( $name, $this->find( $id, 'soci001' )['settings']['social_icon_list'][0]['_id'] );
+		}
+		foreach ( array( '', null ) as $name ) {
+			$this->assertOk( $edit( array( array( '_id' => $name ) + $icon ) ) );
+			$this->assertMatchesRegularExpression( '/^[a-z0-9]+$/D', $this->find( $id, 'soci001' )['settings']['social_icon_list'][0]['_id'], 'an item without a name gets one' );
+		}
+	}
+
 	public function test_a_list_item_that_only_changes_its_name_in_the_stylesheet_is_on_the_card(): void {
 		$this->grant_network_power();
 		$this->require_approval();
