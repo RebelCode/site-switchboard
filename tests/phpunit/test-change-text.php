@@ -149,6 +149,78 @@ class Test_Change_Text extends SiteBuildingTestCase {
 		$this->assertSame( array( '<p>Big offer</p>' ), $this->lines( $html, 'added' ) );
 	}
 
+	/**
+	 * A change to one large pattern, waiting for approval.
+	 */
+	private function large_request( string $content ): int {
+		$this->require_approval();
+		$id    = self::factory()->post->create( array( 'post_type' => 'wp_block', 'post_title' => 'Offer', 'post_content' => "FIRST OLD\n" . str_repeat( "<p>old line</p>\n", 60000 ) . 'LAST OLD' ) );
+		$asked = $this->run_ability( 'update-post', array( 'post_id' => $id, 'content' => $content ) );
+		$this->preview_of( $asked );
+		return (int) $asked->get_error_data()['approval_id'];
+	}
+
+	public function test_a_change_too_large_to_compare_shows_the_start_and_says_so(): void {
+		$approval = $this->large_request( "FIRST NEW\n" . str_repeat( "<p>new line</p>\n", 60000 ) . 'LAST NEW' );
+		$page     = $this->screen();
+		$this->assertLessThan( 50000, strlen( $page ) );
+		$this->assertStringContainsString( 'This change is too large to compare here: the request holds 3 MB.', $page );
+		$this->assertStringContainsString( 'You see only the start of each text.', $page );
+		$this->assertStringContainsString( 'FIRST OLD', $page );
+		$this->assertStringContainsString( 'FIRST NEW', $page );
+		$this->assertSame( 3, substr_count( $page, '[cut here, ' ), 'both sides and the input' );
+		$this->assertStringContainsString( 'Start of the input', $page );
+		foreach ( array( 'LAST OLD', 'LAST NEW', 'Full input', 'Complete text', 'diff-addedline' ) as $complete ) {
+			$this->assertStringNotContainsString( $complete, $page );
+		}
+		$this->assertStringContainsString( 'value="approve"', $page );
+		$this->assertStringContainsString( 'value="reject"', $page );
+		$this->assertStringContainsString( 'site_switchboard_whole=' . $approval, $page );
+	}
+
+	public function test_the_full_text_of_a_large_change_opens_for_that_card_only(): void {
+		$first  = $this->large_request( "FIRST NEW\n" . str_repeat( "<p>new line</p>\n", 60000 ) . 'LAST NEW' );
+		$second = $this->large_request( "SECOND NEW\n" . str_repeat( "<p>new line</p>\n", 60000 ) . 'LAST SECOND' );
+
+		$_GET['site_switchboard_whole'] = (string) $first;
+		$page                           = $this->screen();
+		unset( $_GET['site_switchboard_whole'] );
+		$this->assertSame( 2, substr_count( $page, 'LAST NEW' ), 'the text after and the input' );
+		$this->assertStringContainsString( 'LAST OLD', $page );
+		$this->assertStringContainsString( 'too large to compare here', $page );
+		$this->assertStringNotContainsString( 'LAST SECOND', $page );
+		$this->assertStringNotContainsString( 'site_switchboard_whole=' . $first . '&', $page );
+		$this->assertStringContainsString( 'site_switchboard_whole=' . $second, $page );
+	}
+
+	public function test_long_lists_and_facts_on_a_large_card_are_cut_and_counted(): void {
+		global $wpdb;
+		$approval = $this->large_request( 'x' );
+		$preview  = array(
+			'kind'  => 'elementor',
+			'title' => 'Card',
+			'facts' => array( array( 'Long fact', str_repeat( 'word ', 90000 ) . 'LAST FACT' ) ),
+			'lists' => array( array( 'Changes', array_map( static fn( $i ) => "entry number $i", range( 1, 25 ) ) ) ),
+		);
+		$wpdb->update( Schema::table( 'approvals' ), array( 'preview' => wp_json_encode( $preview ) ), array( 'id' => $approval ) );
+		$page = $this->screen();
+		$this->assertStringNotContainsString( 'LAST FACT', $page );
+		$this->assertStringContainsString( 'entry number 10<', $page );
+		$this->assertStringNotContainsString( 'entry number 11<', $page );
+		$this->assertStringContainsString( 'and 15 more', $page );
+	}
+
+	public function test_an_ordinary_page_is_still_compared_line_by_line(): void {
+		$content = static fn( $word ) => implode( "\n", array_map( static fn( $i ) => "<!-- wp:paragraph --><p>Line $i " . ( 50 === $i ? $word : 'stays' ) . ' as it is written here</p><!-- /wp:paragraph -->', range( 1, 300 ) ) );
+		$this->require_approval();
+		$id = self::factory()->post->create( array( 'post_type' => 'wp_block', 'post_content' => $content( 'first' ) ) );
+		$this->preview_of( $this->run_ability( 'update-post', array( 'post_id' => $id, 'content' => $content( 'second' ) ) ) );
+		$page = $this->screen();
+		$this->assertStringContainsString( 'diff-addedline', $page );
+		$this->assertStringContainsString( 'Full input', $page );
+		$this->assertStringNotContainsString( 'too large to compare', $page );
+	}
+
 	public function test_a_missing_side_and_an_empty_one_read_differently(): void {
 		$missing = $this->sections( $this->card_for( ChangeText::section( 'title', null, 'New' ) . ChangeText::section( 'content', 'Old', null ) ) );
 		$this->assertStringContainsString( 'Not set before.', $missing );

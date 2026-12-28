@@ -188,7 +188,8 @@ final class Write {
 	 * With $input, the post's status, password, type and parent count, plus
 	 * only the post fields, custom fields and taxonomies the call names, so a
 	 * view counter or another plugin's meta doesn't move it. A taxonomy that
-	 * doesn't resolve falls back to the whole post.
+	 * doesn't resolve falls back to the whole post. A call that puts a post
+	 * live counts everything an agent could have changed in it before.
 	 *
 	 * @param array<string,mixed>|null $input
 	 */
@@ -198,6 +199,9 @@ final class Write {
 		$snapshot = Journal::snapshot_post( $post_id );
 		if ( null === $input || null === $snapshot ) {
 			return self::hash( array( $modified, $snapshot ) );
+		}
+		if ( in_array( $input['status'] ?? '', Posts::PUBLISHING, true ) && ! in_array( $post->post_status, Posts::PUBLISHING, true ) ) {
+			return self::hash( array( $modified, self::draft_state( $post, $snapshot ) ) );
 		}
 		$touched = array(
 			'fields' => array(),
@@ -223,6 +227,26 @@ final class Write {
 			}
 		}
 		return self::hash( array( $modified, $touched ) );
+	}
+
+	/**
+	 * What a post that isn't live yet would show visitors. Agents change all of
+	 * it without approval, some of it through the SEO and Elementor tools.
+	 *
+	 * @param array<string,mixed> $snapshot
+	 * @return array<string,mixed>
+	 */
+	private static function draft_state( \WP_Post $post, array $snapshot ): array {
+		$snapshot['meta'] = array_filter(
+			$snapshot['meta'],
+			static function ( $key ) use ( $post ): bool {
+				$key = (string) $key;
+				return in_array( $key, array( '_wp_page_template', '_thumbnail_id' ), true ) || PostMeta::is_elementor( $key ) || null === PostMeta::key_problem( $key, $post );
+			},
+			ARRAY_FILTER_USE_KEY
+		);
+		ksort( $snapshot['meta'] );
+		return $snapshot + array( 'seo' => Seo::active() ? Seo::stored( $post ) : array() );
 	}
 
 	/**

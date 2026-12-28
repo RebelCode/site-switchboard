@@ -1287,11 +1287,13 @@ final class Elementor {
 		foreach ( $seen as $side => $parts ) {
 			$seen[ $side ]['settings']['template'] = $layouts[ $parts['settings']['template'] ] ?? $parts['settings']['template'];
 		}
-		$masked = false;
+		$styles = ElementorKit::compare( $seen[0]['settings'], $seen[1]['settings'] );
+		$safe   = ElementorSettings::mask( $styles );
+		$masked = $safe !== $styles;
 		$lines  = array_merge(
 			self::page_lines( $sides[0], $sides[1], $masked ),
 			ElementorTree::compare( $seen[0]['elements'], $seen[1]['elements'], $masked ),
-			ElementorKit::compare( ElementorSettings::mask( $seen[0]['settings'] ), ElementorSettings::mask( $seen[1]['settings'] ) ),
+			$safe,
 			ElementorSettings::compare( '', $controls, array_diff_key( $seen[0]['settings'], $lists ), array_diff_key( $seen[1]['settings'], $lists ), $masked )
 		);
 

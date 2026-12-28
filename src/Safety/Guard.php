@@ -358,7 +358,7 @@ final class Guard {
 		if ( $stale ) {
 			$message = __( 'The earlier approval for this call no longer applies: what it changes is different from when it was approved, or the call now carries more risk.', 'site-switchboard' ) . ' ' . $message;
 		}
-		$preview = Preview::text( $request['preview'] );
+		$preview = Preview::text( null === $request['preview'] ? null : Preview::masked( $request['preview'] ) );
 		if ( '' !== $preview ) {
 			/* translators: %s: what the change will do, several lines */
 			$message .= "\n\n" . sprintf( __( 'What it will do, to show the user:%s', 'site-switchboard' ), "\n" . $preview );

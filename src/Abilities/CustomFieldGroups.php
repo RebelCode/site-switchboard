@@ -93,6 +93,7 @@ final class CustomFieldGroups {
 						)
 					),
 					'write'       => array( __CLASS__, 'plan' ),
+					'state_version' => array( __CLASS__, 'state' ),
 					'permission'  => array( __CLASS__, 'can_target' ),
 					'risk'        => 'destructive',
 					'object_type' => 'acf',
@@ -336,6 +337,17 @@ final class CustomFieldGroups {
 
 	public static function version( string $selector ): string {
 		return Write::hash( self::snapshot( $selector, array_map( 'strval', array_keys( self::target_fields( $selector ) ) ) ) );
+	}
+
+	/**
+	 * What an approval is bound to: the fields the call changes.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	public static function state( array $input ): string {
+		$selector = self::selector( $input );
+		$names    = array_keys( Support::arr( $input['values'] ?? null ) + Support::arr( $input['field_changes'] ?? null ) );
+		return null === $selector ? '' : Write::exact( self::snapshot( $selector, array_map( 'strval', $names ) ) );
 	}
 
 	/**

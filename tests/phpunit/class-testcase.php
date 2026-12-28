@@ -206,6 +206,29 @@ abstract class TestCase extends \WP_UnitTestCase {
 	}
 
 	/**
+	 * The person approving reads contact details as they are; the agent and
+	 * the email get them masked, and that email has no buttons.
+	 *
+	 * @param array<int,string> $details
+	 */
+	protected function assertOnlyTheCardShows( array $details, \WP_Error $asked ): void {
+		$row  = \RebelCode\SiteSwitchboard\Safety\Guard::get_approval( (int) $asked->get_error_data()['approval_id'] );
+		$card = (array) \RebelCode\SiteSwitchboard\Safety\Preview::decode( (string) $row['preview'] );
+		unset( $card['masked'] );
+		$card  = (string) wp_json_encode( $card, JSON_UNESCAPED_SLASHES );
+		$agent = (string) wp_json_encode( array( $asked->get_error_messages(), $asked->get_error_data() ), JSON_UNESCAPED_SLASHES );
+		$email = \RebelCode\SiteSwitchboard\Approvals\Mailer::email_preview( $row );
+		foreach ( $details as $detail ) {
+			$this->assertStringContainsString( $detail, $card );
+			$this->assertStringNotContainsString( $detail, $agent );
+			$this->assertStringNotContainsString( $detail, $email['text'] );
+		}
+		$this->assertStringContainsString( 'What it will do', $agent );
+		$this->assertTrue( $email['hidden'] );
+		$this->assertFalse( $email['complete'], 'no buttons' );
+	}
+
+	/**
 	 * Treat every third-party ability registered right now as already allowed
 	 * by the owner, so a test of what a tool does is not stopped by the Schema
 	 * Gate hold that write abilities start with.

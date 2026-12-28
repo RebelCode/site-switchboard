@@ -222,8 +222,7 @@ final class Mailer {
 		$parts   = array();
 		$preview = Shown::request( $row )['preview'];
 		if ( null !== $preview ) {
-			$masked  = Redact::personal( $preview, array(), true );
-			$parts[] = Preview::text( is_array( $masked ) ? $masked : null, 0 );
+			$parts[] = Preview::text( Preview::masked( $preview ), 0 );
 		}
 		$input = self::input_text( $row );
 		if ( '' !== $input ) {
@@ -261,7 +260,7 @@ final class Mailer {
 		$shown = Shown::request( $row );
 		return array() !== $shown['hidden']
 			|| Redact::personal( $shown['input'], array(), true ) !== $shown['input']
-			|| ( null !== $shown['preview'] && Redact::personal( $shown['preview'], array(), true ) !== $shown['preview'] );
+			|| ( null !== $shown['preview'] && Preview::masked( $shown['preview'] ) !== $shown['preview'] );
 	}
 
 	/**
