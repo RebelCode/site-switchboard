@@ -58,6 +58,10 @@ final class Journal {
 
 	public const ERROR_RESTORE_FAILED = 'restore_failed';
 
+	public const ERROR_COUPON_PUBLISHED = 'coupon_still_published';
+
+	public const ERROR_COUPON_UNPUBLISHED = 'coupon_not_published';
+
 	public const ERROR_CODE_IN_USE = 'code_in_use';
 
 	/** The state to restore holds scripts or other code the current user may not place. */

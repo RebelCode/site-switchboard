@@ -201,6 +201,8 @@ final class ActivityScreen {
 			Journal::ERROR_CODE_NOT_ALLOWED => __( 'would put back code, such as a script, that your account may not place.', 'site-switchboard' ),
 			Journal::ERROR_NOT_REVERSIBLE   => __( 'was made by another plugin\'s tool, which this plugin can record but not reverse. Undo it in that plugin if needed.', 'site-switchboard' ),
 		);
+		$reasons[ Journal::ERROR_COUPON_PUBLISHED ]   = __( 'could not be fully put back. The coupon is still published, so shoppers can use it.', 'site-switchboard' );
+		$reasons[ Journal::ERROR_COUPON_UNPUBLISHED ] = __( 'could not be fully put back. The coupon is not published, so shoppers cannot use it.', 'site-switchboard' );
 		echo '<div class="site-switchboard-undo-report"><p><strong>' . esc_html__( 'Left alone by the session undo:', 'site-switchboard' ) . '</strong></p><ul>';
 		foreach ( $report as $item ) {
 			$reason = $reasons[ (string) ( $item['reason'] ?? '' ) ] ?? $reasons[ Journal::ERROR_RESTORE_FAILED ];
