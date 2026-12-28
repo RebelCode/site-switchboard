@@ -240,15 +240,12 @@ final class Blocks {
 	}
 
 	/**
-	 * @param mixed $input
-	 * @return array<string,mixed>|\WP_Error
+	 * The post's blocks as update-post-blocks would leave them.
+	 *
+	 * @param array<string,mixed> $input
+	 * @return array<int,array<string,mixed>>|\WP_Error
 	 */
-	public static function update( $input = null ) {
-		$input = Support::arr( $input );
-		$post  = Posts::allowed_post( (int) ( $input['post_id'] ?? 0 ) );
-		if ( null === $post ) {
-			return Support::not_found( 'post' );
-		}
+	public static function proposed( \WP_Post $post, array $input ) {
 		$replace_all = array_key_exists( 'blocks', $input );
 		$path        = self::clean_path( $input['path'] ?? null );
 		if ( ( null !== $path ) === $replace_all || ( null !== $path && ! isset( $input['block'] ) ) ) {
@@ -275,6 +272,25 @@ final class Blocks {
 				return Support::error( 'bad_path', __( 'No block at that path.', 'site-switchboard' ), 404 );
 			}
 		}
+
+		return $blocks;
+	}
+
+	/**
+	 * @param mixed $input
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	public static function update( $input = null ) {
+		$input = Support::arr( $input );
+		$post  = Posts::allowed_post( (int) ( $input['post_id'] ?? 0 ) );
+		if ( null === $post ) {
+			return Support::not_found( 'post' );
+		}
+		$blocks = self::proposed( $post, $input );
+		if ( is_wp_error( $blocks ) ) {
+			return $blocks;
+		}
+		$replace_all = array_key_exists( 'blocks', $input );
 
 		$content = serialize_blocks( $blocks );
 		if ( Redact::adds_masked( $content, $post->post_content ) ) {

@@ -12,7 +12,7 @@ final class UpdatePost {
 
 	public const NAME = 'site-switchboard/update-post';
 
-	private const FIELD_MAP = array(
+	public const FIELD_MAP = array(
 		'title'   => 'post_title',
 		'content' => 'post_content',
 		'excerpt' => 'post_excerpt',
@@ -106,7 +106,7 @@ final class UpdatePost {
 	 * @param array<string,mixed> $input
 	 */
 	public static function is_destructive( \WP_Post $post, array $input, ?array $plan = null ): bool {
-		if ( ! empty( $plan['destructive'] ) ) {
+		if ( ! empty( $plan['destructive'] ) || Patterns::is_live( $post ) ) {
 			return true;
 		}
 		$new  = (string) ( $input['status'] ?? $post->post_status );

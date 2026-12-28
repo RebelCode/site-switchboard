@@ -2,6 +2,7 @@
 
 namespace AIOSEO\Plugin\Common\Models {
 
+	#[\AllowDynamicProperties]
 	class Post {
 
 		/** @var array<int,array<string,mixed>> */

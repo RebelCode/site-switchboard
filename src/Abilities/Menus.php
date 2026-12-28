@@ -171,8 +171,340 @@ final class Menus {
 			);
 		}
 		return array(
-			'items' => $menus,
-			'total' => count( $menus ),
+			'items'     => $menus,
+			'total'     => count( $menus ),
+			'locations' => self::locations(),
+		);
+	}
+
+	/**
+	 * The theme's menu locations and what each one shows.
+	 *
+	 * @return array<int,array{location:string,label:string,menu_id:int,version:string}>
+	 */
+	private static function locations(): array {
+		$out = array();
+		foreach ( get_registered_nav_menus() as $location => $label ) {
+			$out[] = array(
+				'location' => (string) $location,
+				'label'    => (string) $label,
+				'menu_id'  => self::menu_at( (string) $location ),
+				'version'  => self::location_version( (string) $location ),
+			);
+		}
+		return $out;
+	}
+
+	private static function menu_at( string $location ): int {
+		$locations = get_nav_menu_locations();
+		return (int) ( $locations[ $location ] ?? 0 );
+	}
+
+	private static function location_version( string $location ): string {
+		return Write::hash( array( get_stylesheet(), $location, self::menu_at( $location ) ) );
+	}
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	public static function pack(): array {
+		return array(
+			'api_version' => 1,
+			'label'       => __( 'Menu setup', 'site-switchboard' ),
+			'version'     => SITE_SWITCHBOARD_VERSION,
+			'tags'        => array( 'menus' ),
+			'restore'     => array(
+				'nav_menu'      => array(
+					'restore'  => array( __CLASS__, 'restore_menu' ),
+					'snapshot' => array( __CLASS__, 'current_menu' ),
+				),
+				'menu_location' => array(
+					'restore'  => array( __CLASS__, 'restore_location' ),
+					'snapshot' => array( __CLASS__, 'current_location' ),
+				),
+			),
+			'abilities'   => array(
+				'create-menu'       => array(
+					'label'        => __( 'Create menu', 'site-switchboard' ),
+					'description'  => __( 'Create an empty navigation menu. Fill it with add-menu-item and show it with set-menu-location.', 'site-switchboard' ),
+					'input'        => array( 'name' => array( 'type' => 'string' ) ),
+					'required'     => array( 'name' ),
+					'execute'      => array( __CLASS__, 'create_menu' ),
+					'self_guarded' => true,
+					'permission'   => array( __CLASS__, 'can_edit' ),
+					'risk'         => 'write',
+					'object_type'  => 'nav_menu',
+				),
+				'set-menu-location' => array(
+					'label'          => __( 'Set menu location', 'site-switchboard' ),
+					'description'    => __( 'Choose which menu a theme location shows, or pass menu_id 0 to leave it empty. list-menus returns the locations and their versions. It changes what visitors see, so it always waits for the site owner\'s approval.', 'site-switchboard' ),
+					'input'          => array(
+						'location' => array( 'type' => 'string' ),
+						'menu_id'  => array(
+							'type'    => 'integer',
+							'minimum' => 0,
+						),
+					),
+					'required'       => array( 'location', 'menu_id' ),
+					'write'          => array( __CLASS__, 'plan_location' ),
+					'preview'        => array( __CLASS__, 'preview_location' ),
+					'state_version'  => array( __CLASS__, 'location_state' ),
+					'permission'     => array( __CLASS__, 'can_edit' ),
+					'risk'           => 'destructive',
+					'always_approve' => true,
+					'object_type'    => 'menu_location',
+					'versioned'      => true,
+					'idempotent'     => true,
+				),
+			),
+		);
+	}
+
+	/**
+	 * @return array<string,mixed>|null
+	 */
+	private static function menu_snapshot( int $menu_id ): ?array {
+		$menu = $menu_id > 0 ? wp_get_nav_menu_object( $menu_id ) : false;
+		if ( ! $menu ) {
+			return null;
+		}
+		$items = get_objects_in_term( $menu_id, 'nav_menu' );
+		$items = is_wp_error( $items ) ? array() : array_map( 'intval', $items );
+		sort( $items );
+		$locations = array_keys( array_map( 'intval', get_nav_menu_locations() ), $menu_id, true );
+		sort( $locations );
+		return array(
+			'name'        => $menu->name,
+			'slug'        => $menu->slug,
+			'description' => $menu->description,
+			'items'       => $items,
+			'locations'   => $locations,
+		);
+	}
+
+	/**
+	 * @return array<string,mixed>|null
+	 */
+	public static function current_menu( string $object_id ): ?array {
+		return self::menu_snapshot( (int) $object_id );
+	}
+
+	/**
+	 * A menu this plugin created is removed again. An existing menu is never deleted.
+	 *
+	 * @param mixed $before
+	 */
+	public static function restore_menu( string $object_id, $before ): bool {
+		if ( null !== $before ) {
+			return false;
+		}
+		return ! wp_get_nav_menu_object( (int) $object_id ) || true === wp_delete_nav_menu( (int) $object_id );
+	}
+
+	/**
+	 * @param mixed $input
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	public static function create_menu( $input = null ) {
+		$input = Support::arr( $input );
+		$name  = trim( sanitize_text_field( (string) ( $input['name'] ?? '' ) ) );
+		if ( '' === $name ) {
+			return Support::error( 'bad_value', __( 'A menu needs a name.', 'site-switchboard' ) );
+		}
+		if ( wp_get_nav_menu_object( $name ) ) {
+			return Support::error( 'menu_exists', __( 'A menu with that name already exists, so nothing was changed.', 'site-switchboard' ), 409 );
+		}
+		$denied = Write::guard( Registry::PREFIX . 'create-menu', $input, false );
+		if ( $denied ) {
+			return $denied;
+		}
+		$id = wp_create_nav_menu( wp_slash( $name ) );
+		if ( is_wp_error( $id ) ) {
+			return $id;
+		}
+		return array(
+			'id'        => (int) $id,
+			'name'      => $name,
+			'change_id' => Write::record( Registry::PREFIX . 'create-menu', 'nav_menu', (string) $id, null, self::menu_snapshot( (int) $id ) ),
+		);
+	}
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	private static function location_snapshot( string $location ): array {
+		$locations = get_nav_menu_locations();
+		return array(
+			'set'     => isset( $locations[ $location ] ),
+			'menu_id' => (int) ( $locations[ $location ] ?? 0 ),
+		);
+	}
+
+	/**
+	 * Journal object IDs are "stylesheet|location".
+	 *
+	 * @return array<string,mixed>
+	 */
+	public static function current_location( string $object_id ): array {
+		$parts = explode( '|', $object_id, 2 );
+		return get_stylesheet() === $parts[0] ? self::location_snapshot( $parts[1] ?? '' ) : array( 'theme' => get_stylesheet() );
+	}
+
+	/**
+	 * @param array<string,mixed> $state set and menu_id.
+	 */
+	private static function assign( string $location, array $state ): void {
+		$locations = get_nav_menu_locations();
+		if ( empty( $state['set'] ) ) {
+			unset( $locations[ $location ] );
+		} else {
+			$locations[ $location ] = (int) $state['menu_id'];
+		}
+		set_theme_mod( 'nav_menu_locations', $locations );
+	}
+
+	/**
+	 * @param mixed $before
+	 */
+	public static function restore_location( string $object_id, $before ): bool {
+		$parts = explode( '|', $object_id, 2 );
+		if ( get_stylesheet() !== $parts[0] || ! is_array( $before ) ) {
+			return false;
+		}
+		if ( ! empty( $before['menu_id'] ) && ! wp_get_nav_menu_object( (int) $before['menu_id'] ) ) {
+			return false;
+		}
+		self::assign( $parts[1] ?? '', $before );
+		return true;
+	}
+
+	/**
+	 * @param array<string,mixed> $input
+	 * @return array{location:string,label:string,menu_id:int,menu:string,old:string}|\WP_Error
+	 */
+	private static function resolve_location( array $input ) {
+		$location = (string) ( $input['location'] ?? '' );
+		$labels   = get_registered_nav_menus();
+		if ( ! isset( $labels[ $location ] ) ) {
+			return Support::error( 'unknown_location', __( 'The theme has no menu location with that name.', 'site-switchboard' ), 404 );
+		}
+		$menu_id = (int) ( $input['menu_id'] ?? 0 );
+		$menu    = $menu_id > 0 ? wp_get_nav_menu_object( $menu_id ) : null;
+		if ( $menu_id > 0 && ! $menu ) {
+			return Support::not_found( 'menu' );
+		}
+		$current = self::menu_at( $location );
+		if ( $current === $menu_id ) {
+			return Support::error( 'nothing_to_change', __( 'That location already is like that, so nothing was changed.', 'site-switchboard' ) );
+		}
+		$old = $current ? wp_get_nav_menu_object( $current ) : null;
+		return array(
+			'location' => $location,
+			'label'    => (string) $labels[ $location ],
+			'menu_id'  => $menu_id,
+			'menu'     => $menu ? $menu->name : '',
+			'old'      => $old ? $old->name : '',
+		);
+	}
+
+	/**
+	 * @param array<string,mixed> $input
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	public static function plan_location( array $input ) {
+		$change = self::resolve_location( $input );
+		if ( is_wp_error( $change ) ) {
+			return $change;
+		}
+		$location = $change['location'];
+		return array(
+			'id'       => get_stylesheet() . '|' . $location,
+			'snapshot' => static function () use ( $location ) {
+				return self::location_snapshot( $location );
+			},
+			'version'  => static function () use ( $location ) {
+				return self::location_version( $location );
+			},
+			'mutate'   => static function () use ( $change ) {
+				self::assign(
+					$change['location'],
+					array(
+						'set'     => $change['menu_id'] > 0,
+						'menu_id' => $change['menu_id'],
+					)
+				);
+				return array(
+					'location' => $change['location'],
+					'menu_id'  => $change['menu_id'],
+				);
+			},
+		);
+	}
+
+	/**
+	 * @param mixed $input
+	 */
+	public static function location_state( $input = null ): string {
+		$input = Support::arr( $input );
+		$menu  = wp_get_nav_menu_object( (int) ( $input['menu_id'] ?? 0 ) );
+		return self::location_version( (string) ( $input['location'] ?? '' ) ) . ':' . Write::exact( $menu ? array( self::menu_snapshot( (int) $menu->term_id ), self::link_states( (int) $menu->term_id ) ) : null );
+	}
+
+	/**
+	 * Everything about each link that changes what a visitor sees or where it
+	 * leads. Read item by item, because wp_get_nav_menu_items() leaves some out
+	 * on the front end and not in wp-admin.
+	 *
+	 * @return array<int,array<int,mixed>>
+	 */
+	private static function link_states( int $menu_id ): array {
+		$ids = get_objects_in_term( $menu_id, 'nav_menu' );
+		$ids = is_wp_error( $ids ) ? array() : array_map( 'intval', $ids );
+		sort( $ids );
+		_prime_post_caches( $ids );
+		$out = array();
+		foreach ( $ids as $id ) {
+			$post = get_post( $id );
+			if ( ! $post ) {
+				continue;
+			}
+			$item  = wp_setup_nav_menu_item( $post );
+			$out[] = array( $id, $post->post_status, (string) $item->title, (string) $item->url, (string) $item->type, (string) $item->object, (int) $item->object_id, (int) $item->menu_item_parent, (int) $item->menu_order, (string) $item->target );
+		}
+		return $out;
+	}
+
+	/**
+	 * @param array<string,mixed> $input
+	 * @return array<string,mixed>|null
+	 */
+	public static function preview_location( array $input ): ?array {
+		$change = self::resolve_location( $input );
+		if ( is_wp_error( $change ) ) {
+			return null;
+		}
+		$none  = __( 'no menu', 'site-switchboard' );
+		$items = array();
+		foreach ( $change['menu_id'] ? (array) wp_get_nav_menu_items( $change['menu_id'] ) : array() as $item ) {
+			/* translators: 1: link text, 2: link address */
+			$items[] = (string) Redact::personal( sprintf( __( '%1$s (%2$s)', 'site-switchboard' ), $item->title, $item->url ), array(), true );
+		}
+		$left = count( $items ) - 30;
+		if ( $left > 0 ) {
+			$items = array_slice( $items, 0, 30 );
+			/* translators: %d: number of links */
+			$items[] = sprintf( _n( '%d more link is not listed.', '%d more links are not listed.', $left, 'site-switchboard' ), $left );
+		}
+		return array(
+			'kind'  => 'menu_location',
+			/* translators: %s: menu location name */
+			'title' => sprintf( __( 'Change the menu in "%s"', 'site-switchboard' ), $change['label'] ),
+			'facts' => array(
+				array( __( 'Shows now', 'site-switchboard' ), '' === $change['old'] ? $none : $change['old'] ),
+				array( __( 'Will show', 'site-switchboard' ), '' === $change['menu'] ? $none : $change['menu'] ),
+				array( __( 'Where visitors see it', 'site-switchboard' ), __( 'Every page that shows this menu location, as soon as the change is made.', 'site-switchboard' ) ),
+			),
+			'lists' => $change['menu_id'] ? array( array( __( 'Links in the new menu', 'site-switchboard' ), $items ) ) : array(),
 		);
 	}
 

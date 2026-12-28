@@ -5,6 +5,7 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Safety;
 
 use RebelCode\SiteSwitchboard\Abilities\Catalog;
+use RebelCode\SiteSwitchboard\Abilities\Patterns;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 
 defined( 'ABSPATH' ) || exit;
@@ -49,7 +50,7 @@ final class Preview {
 			if ( null !== $raw ) {
 				return self::normalize( $raw );
 			}
-			$raw = Catalog::is_ours( $ability ) ? Packs::preview( $ability, $input ) : null;
+			$raw = Catalog::is_ours( $ability ) ? ( Packs::preview( $ability, $input ) ?? Patterns::preview( $ability, $input ) ) : null;
 			if ( null === $raw && ( ! Catalog::is_ours( $ability ) || Packs::is_third_party_ability( $ability ) ) ) {
 				$raw = self::bridged( $ability, $input );
 			}
