@@ -127,8 +127,8 @@ final class PostPreview {
 	 * @param mixed $now
 	 * @param mixed $then
 	 */
-	public static function field( string $key, $now, $then, ?string $label = null ): string {
-		$seen  = array( PostMeta::withhold_secrets( $now, $key ), PostMeta::withhold_secrets( $then, $key ) );
+	public static function field( string $key, $now, $then, ?string $label = null, array $aliases = array() ): string {
+		$seen  = array( PostMeta::withhold_secrets( $now, $key, $aliases ), PostMeta::withhold_secrets( $then, $key, $aliases ) );
 		$texts = array_map( array( GlobalStyles::class, 'whole' ), $seen );
 		if ( ! in_array( null, $texts, true ) && Write::exact( self::hidden_parts( $now, $seen[0] ) ) !== Write::exact( self::hidden_parts( $then, $seen[1] ) ) ) {
 			$texts[1] .= "\n" . __( 'Changes in a part that is hidden here', 'site-switchboard' );

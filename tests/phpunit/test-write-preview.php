@@ -318,6 +318,139 @@ class Test_Write_Preview extends SiteBuildingTestCase {
 		$this->assertStringContainsString( self::part( 'Description', null, 'A blue mug' ), $card['code'] );
 	}
 
+	/**
+	 * A page of a type the dashboard shows no screen for, which no connection can read.
+	 */
+	private function hidden_post(): int {
+		register_post_type( 'form_entry', array( 'public' => false, 'show_ui' => false, 'supports' => array( 'title', 'comments' ) ) );
+		return self::factory()->post->create( array( 'post_type' => 'form_entry', 'post_title' => 'Entry from Zed', 'post_status' => 'publish' ) );
+	}
+
+	private function assertNamesNothing( string $secret, \WP_Error $asked ): void {
+		$card = $this->stored_preview( $asked );
+		$this->assertStringNotContainsString( $secret, (string) wp_json_encode( $card ) );
+		$this->assertStringNotContainsString( $secret, $this->preview_of( $asked ) );
+	}
+
+	public function test_a_parent_the_connection_cannot_read_is_only_a_number(): void {
+		$hidden = $this->hidden_post();
+		$asked  = $this->run_ability( 'create-post', array( 'title' => 'Child', 'status' => 'publish', 'parent' => $hidden ) );
+		$this->assertNamesNothing( 'Entry from Zed', $asked );
+		$this->assertSame( '#' . $hidden, self::facts( $this->stored_preview( $asked ) )['Parent'] );
+
+		$private = self::factory()->post->create( array( 'post_type' => 'page', 'post_status' => 'private', 'post_title' => 'Pay review', 'post_author' => $this->admin_id ) );
+		$this->as_role( 'author' );
+		$asked = $this->run_ability( 'create-post', array( 'title' => 'Child', 'status' => 'publish', 'parent' => $private ) );
+		$this->assertNamesNothing( 'Pay review', $asked );
+	}
+
+	public function test_a_comment_on_something_the_connection_cannot_read_names_only_its_number(): void {
+		$hidden = $this->hidden_post();
+		$id     = $this->comment( array( 'comment_post_ID' => $hidden ) );
+		$asked  = $this->run_ability( 'moderate-comment', array( 'comment_id' => $id, 'action' => 'approve' ) );
+		$this->assertNamesNothing( 'Entry from Zed', $asked );
+		$this->assertSame( '#' . $hidden, self::facts( $this->stored_preview( $asked ) )['On'] );
+	}
+
+	public function test_a_product_image_the_connection_cannot_read_is_only_a_number(): void {
+		$image = self::factory()->attachment->create_object( '2026/12/payslip-zed.jpg', 0, array( 'post_mime_type' => 'image/jpeg' ) );
+		add_filter(
+			'map_meta_cap',
+			static function ( array $caps, string $cap, int $user, array $args ) use ( $image ): array {
+				return 'read_post' === $cap && (int) ( $args[0] ?? 0 ) === $image ? array( 'do_not_allow' ) : $caps;
+			},
+			10,
+			4
+		);
+		$asked = $this->run_ability( 'create-woo-product', array( 'name' => 'Mug', 'status' => 'publish', 'image_id' => $image ) );
+		$this->assertNamesNothing( 'payslip-zed', $asked );
+		$this->assertSame( '#' . $image, self::facts( $this->stored_preview( $asked ) )['Image'] );
+	}
+
+	public function test_a_term_of_a_private_taxonomy_is_not_named_on_a_menu_card(): void {
+		register_taxonomy( 'staff_note', 'post', array( 'public' => false ) );
+		$term = self::factory()->term->create( array( 'taxonomy' => 'staff_note', 'name' => 'Owes money' ) );
+		list( $menu ) = $this->menu();
+		$asked        = $this->run_ability( 'add-menu-item', array( 'menu_id' => $menu, 'object' => 'staff_note', 'object_id' => $term ) );
+		if ( 'site_switchboard_approval_required' === $asked->get_error_code() ) {
+			$this->assertNamesNothing( 'Owes money', $asked );
+		}
+	}
+
+	private function grouped_field( string $stored_key ): int {
+		acf_add_local_field_group(
+			array(
+				'key'      => 'group_card_box',
+				'title'    => 'Box',
+				'fields'   => array(
+					array(
+						'key'        => 'field_card_box',
+						'label'      => 'Box',
+						'name'       => 'card_box',
+						'type'       => 'group',
+						'sub_fields' => array(
+							array( 'key' => 'field_box_note', 'label' => 'Note', 'name' => 'note', 'type' => 'text' ),
+							array( 'key' => 'field_box_key', 'label' => 'Key', 'name' => 'api_key', 'type' => 'text' ),
+						),
+					),
+				),
+				'location' => array( array( array( 'param' => 'post_type', 'operator' => '==', 'value' => 'post' ) ) ),
+			)
+		);
+		$id = $this->draft( array( 'post_status' => 'publish' ) );
+		update_field( 'field_card_box', array( 'field_box_note' => 'Before words', 'field_box_key' => $stored_key ), $id );
+		return $id;
+	}
+
+	public function test_a_secret_sub_field_keyed_by_field_key_is_withheld(): void {
+		$id    = $this->grouped_field( '' );
+		$asked = $this->run_ability( 'update-acf-fields', array( 'post_id' => $id, 'values' => array( 'card_box' => array( 'field_box_note' => 'After words', 'field_box_key' => 'brand new words' ) ) ) );
+		$this->assertNamesNothing( 'brand new words', $asked );
+		$this->assertStringContainsString( 'After words', $this->stored_preview( $asked )['code'] );
+		acf_remove_local_field_group( 'group_card_box' );
+
+		$id   = $this->grouped_field( 'old secret words' );
+		$card = \RebelCode\SiteSwitchboard\Safety\Preview::build( 'site-switchboard/update-acf-fields', array( 'post_id' => $id, 'values' => array( 'card_box' => array( 'field_box_note' => 'After words', 'field_box_key' => 'brand new words' ) ) ) );
+		$this->assertStringContainsString( 'After words', $card['code'] );
+		$this->assertStringNotContainsString( 'old secret words', (string) wp_json_encode( $card ) );
+		$this->assertStringNotContainsString( 'brand new words', (string) wp_json_encode( $card ) );
+		$this->assertStringContainsString( 'Changes in a part that is hidden here', $card['code'] );
+		acf_remove_local_field_group( 'group_card_box' );
+	}
+
+	public function test_publishing_a_post_dated_ahead_says_when_it_goes_live(): void {
+		$date = gmdate( 'Y-m-d H:i:s', time() + WEEK_IN_SECONDS );
+		foreach ( array( 'draft' => array( 'status' => 'publish' ), 'future' => array( 'title' => 'Winter sale' ) ) as $status => $change ) {
+			$id   = $this->draft( array( 'post_status' => $status, 'post_date' => get_date_from_gmt( $date ), 'post_date_gmt' => $date ) );
+			$this->assertSame( $status, get_post_status( $id ) );
+			$card = $this->card( 'update-post', array( 'post_id' => $id ) + $change );
+			$when = wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), strtotime( $date . ' UTC' ) );
+			$this->assertStringContainsString( $when, self::facts( $card )['Goes live'] );
+			$this->assertStringContainsString( self::kept( 'Content that goes live', 'Everything half price' ), $card['code'] );
+		}
+		$draft = $this->card( 'update-post', array( 'post_id' => $id, 'status' => 'draft' ) );
+		$this->assertArrayNotHasKey( 'Goes live', self::facts( $draft ) );
+	}
+
+	public function test_a_call_the_write_would_refuse_gets_no_card_of_its_own(): void {
+		$calls = array(
+			array( 'create-post', array( 'title' => 'A', 'status' => 'publish', 'meta' => array( '_wp_page_template' => 'x.php' ) ) ),
+			array( 'create-post', array( 'title' => 'A', 'status' => 'publish', 'meta' => array( 'api_key' => 'x' ) ) ),
+			array( 'create-post', array( 'title' => 'A', 'status' => 'publish', 'terms' => array( 'nav_menu' => array( 1 ) ) ) ),
+		);
+		foreach ( $calls as list( $name, $input ) ) {
+			$asked = $this->run_ability( $name, $input );
+			$this->preview_of( $asked );
+			$this->assertStringStartsNotWith( 'write_', (string) ( $this->stored_preview( $asked )['kind'] ?? '' ), $name . ' ' . wp_json_encode( $input ) );
+		}
+	}
+
+	public function test_a_parent_from_another_taxonomy_is_only_a_number(): void {
+		$other = self::factory()->term->create( array( 'taxonomy' => 'post_tag', 'name' => 'A tag' ) );
+		$card  = $this->card( 'create-term', array( 'taxonomy' => 'category', 'name' => 'B', 'parent' => $other ) );
+		$this->assertStringContainsString( self::part( 'Parent', null, '#' . $other ), $card['code'] );
+	}
+
 	public function test_email_buttons_depend_on_what_the_email_can_show(): void {
 		$complete = function ( string $name, array $input ): bool {
 			$asked = $this->run_ability( $name, $input );

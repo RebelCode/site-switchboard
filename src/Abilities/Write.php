@@ -642,6 +642,27 @@ final class Write {
 		return null;
 	}
 
+	/**
+	 * Whether prepare_extras() would take the meta and terms of a post that
+	 * doesn't exist yet, as far as that can be told before it does.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	public static function takes_new( array $input, \WP_Post $draft ): bool {
+		foreach ( Support::arr( $input['meta'] ?? null ) as $key => $value ) {
+			$key = (string) $key;
+			if ( null !== PostMeta::key_problem( $key, $draft ) || PostMeta::has_marker( $value ) || ( null !== $value && is_wp_error( self::coerce_meta( $key, $value, $draft ) ) ) ) {
+				return false;
+			}
+		}
+		foreach ( array_keys( Support::arr( $input['terms'] ?? null ) ) as $taxonomy ) {
+			if ( is_wp_error( self::assignable_taxonomy( (string) $taxonomy, $draft ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	public static function has_extras( array $input ): bool {
 		foreach ( array( 'meta', 'meta_changes', 'terms', 'term_changes' ) as $key ) {
 			if ( ! empty( $input[ $key ] ) ) {

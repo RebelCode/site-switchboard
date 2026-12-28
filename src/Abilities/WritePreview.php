@@ -80,6 +80,14 @@ final class WritePreview {
 		return ( '' === $title ? __( '(no title)', 'site-switchboard' ) : $title ) . ' (#' . $id . ')';
 	}
 
+	/**
+	 * A post named by an id in the call, by title only when the connection could read it.
+	 */
+	private static function named_post( int $id ): string {
+		$post = Posts::allowed_post( $id );
+		return $post && current_user_can( 'read_post', $id ) ? self::titled( $post->post_title, $id ) : '#' . $id;
+	}
+
 	private static function type_name( string $type ): string {
 		$object = get_post_type_object( $type );
 		return $object ? (string) $object->labels->singular_name : $type;
@@ -179,9 +187,18 @@ final class WritePreview {
 			}
 		}
 
-		$facts = self::post_facts( $post );
-		if ( 'publish' === ( $after['post_status'] ?? '' ) && 'publish' !== $post->post_status && is_post_type_viewable( $post->post_type ) ) {
-			$facts[]  = array( __( 'Goes live', 'site-switchboard' ), __( 'Yes, visitors can see it as soon as the change is made.', 'site-switchboard' ) );
+		$facts  = self::post_facts( $post );
+		$status = $after['post_status'] ?? $post->post_status;
+		if ( in_array( $status, array( 'publish', 'future' ), true ) && 'publish' !== $post->post_status && is_post_type_viewable( $post->post_type ) ) {
+			// wp_insert_post() holds back a date that is at least a minute ahead, and publishes the rest.
+			$date     = (int) strtotime( $post->post_date_gmt . ' UTC' );
+			$facts[]  = array(
+				__( 'Goes live', 'site-switchboard' ),
+				$date - time() >= MINUTE_IN_SECONDS
+					/* translators: %s: date and time */
+					? sprintf( __( 'Yes, visitors can see it from %s.', 'site-switchboard' ), wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $date ) )
+					: __( 'Yes, visitors can see it as soon as the change is made.', 'site-switchboard' ),
+			);
 			$sections = array_merge(
 				$sections,
 				self::goes_live(
@@ -211,6 +228,9 @@ final class WritePreview {
 		if ( is_wp_error( $type ) ) {
 			return null;
 		}
+		if ( ! Write::takes_new( $input, new \WP_Post( (object) array( 'ID' => 0, 'post_type' => $type ) ) ) ) {
+			return null;
+		}
 		$status   = (string) ( $input['status'] ?? 'draft' );
 		$sections = array();
 		foreach ( array( 'title', 'content', 'excerpt', 'slug' ) as $name ) {
@@ -231,7 +251,7 @@ final class WritePreview {
 			array( __( 'Visible to visitors', 'site-switchboard' ), self::yes_no( 'publish' === $status && is_post_type_viewable( $type ) ) ),
 		);
 		if ( ! empty( $input['parent'] ) ) {
-			$facts[] = array( __( 'Parent', 'site-switchboard' ), self::titled( get_the_title( (int) $input['parent'] ), (int) $input['parent'] ) );
+			$facts[] = array( __( 'Parent', 'site-switchboard' ), self::named_post( (int) $input['parent'] ) );
 		}
 		return self::card( 'write_post', __( 'Create a post', 'site-switchboard' ), $facts, $sections );
 	}
@@ -323,7 +343,7 @@ final class WritePreview {
 		}
 		$sections = array();
 		foreach ( $fields as $name => $values ) {
-			$sections[] = PostPreview::field( (string) $name, $values[0], $values[1], self::field_name( (string) $name ) );
+			$sections[] = PostPreview::field( (string) $name, $values[0], $values[1], self::field_name( (string) $name ), $values[2] );
 		}
 		return self::card( 'write_post', __( 'Change custom fields', 'site-switchboard' ), $facts, $sections );
 	}
@@ -357,7 +377,7 @@ final class WritePreview {
 		$author = (array) Redact::personal( array( 'author' => $comment->comment_author ) );
 		$facts  = array(
 			array( __( 'Author', 'site-switchboard' ), (string) $author['author'] ),
-			array( __( 'On', 'site-switchboard' ), $post ? self::titled( $post->post_title, $post->ID ) : __( '(no post)', 'site-switchboard' ) ),
+			array( __( 'On', 'site-switchboard' ), $post ? self::named_post( $post->ID ) : __( '(no post)', 'site-switchboard' ) ),
 			array( __( 'Status', 'site-switchboard' ), $now ),
 			array( __( 'Status after', 'site-switchboard' ), $after ),
 			array( __( 'Visible to visitors now', 'site-switchboard' ), self::yes_no( '1' === (string) $comment->comment_approved && null !== $post && is_post_publicly_viewable( $post ) ) ),
@@ -477,7 +497,7 @@ final class WritePreview {
 			$id     = (int) $input['object_id'];
 			if ( taxonomy_exists( $object ) ) {
 				$term  = get_term( $id, $object );
-				$found = $term instanceof \WP_Term;
+				$found = $term instanceof \WP_Term && Terms::taxonomy_allowed( get_taxonomy( $object ) );
 				$name  = $found ? $term->name : '';
 				$url   = $found ? (string) get_term_link( $term ) : '';
 			} else {
@@ -668,7 +688,8 @@ final class WritePreview {
 			}
 		}
 		if ( ! empty( $input['image_id'] ) ) {
-			$facts[] = array( __( 'Image', 'site-switchboard' ), self::titled( wp_basename( (string) get_attached_file( (int) $input['image_id'] ) ), (int) $input['image_id'] ) );
+			$image   = (int) $input['image_id'];
+			$facts[] = array( __( 'Image', 'site-switchboard' ), current_user_can( 'read_post', $image ) ? self::titled( wp_basename( (string) get_attached_file( $image ) ), $image ) : '#' . $image );
 		}
 		$sections = array();
 		foreach ( array(
