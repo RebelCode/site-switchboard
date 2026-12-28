@@ -192,15 +192,16 @@ final class SiteGuideScreen {
 		/* translators: %s: comma separated post types */
 		$lines[] = '- ' . sprintf( __( 'Content types: %s', 'site-switchboard' ), implode( ', ', $types ) );
 
-		$menus     = array();
-		$locations = get_registered_nav_menus();
-		$assigned  = get_nav_menu_locations();
-		foreach ( wp_get_nav_menus() as $menu ) {
-			$places  = array_intersect_key( $locations, array_flip( array_keys( $assigned, $menu->term_id, true ) ) );
-			$menus[] = self::flat( $menu->name ) . ( $places ? ' (' . implode( ', ', array_map( array( __CLASS__, 'flat' ), $places ) ) . ')' : '' );
+		// Only the theme's location names: an agent can choose what a menu is called.
+		$places   = array();
+		$assigned = get_nav_menu_locations();
+		foreach ( get_registered_nav_menus() as $location => $label ) {
+			if ( ! empty( $assigned[ $location ] ) && wp_get_nav_menu_object( $assigned[ $location ] ) ) {
+				$places[] = self::flat( (string) $label );
+			}
 		}
-		/* translators: %s: comma separated menu names */
-		$lines[] = '- ' . sprintf( __( 'Menus: %s', 'site-switchboard' ), $menus ? implode( ', ', $menus ) : __( 'none', 'site-switchboard' ) );
+		/* translators: %s: comma separated menu location names */
+		$lines[] = '- ' . sprintf( __( 'Menu locations with a menu: %s', 'site-switchboard' ), $places ? implode( ', ', $places ) : __( 'none', 'site-switchboard' ) );
 
 		$seo    = array(
 			'yoast'     => 'Yoast SEO',
