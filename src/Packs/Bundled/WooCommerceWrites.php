@@ -12,6 +12,7 @@ use RebelCode\SiteSwitchboard\Abilities\Seo;
 use RebelCode\SiteSwitchboard\Abilities\Support;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Safety\ApprovalMode;
+use RebelCode\SiteSwitchboard\Safety\Audit;
 use RebelCode\SiteSwitchboard\Safety\Journal;
 
 defined( 'ABSPATH' ) || exit;
@@ -1391,6 +1392,128 @@ final class WooCommerceWrites {
 		);
 	}
 
+	private static function coupon_status_now( int $id ): string {
+		clean_post_cache( $id );
+		return (string) get_post_field( 'post_status', $id, 'raw' );
+	}
+
+	/**
+	 * Saves a coupon and makes sure its post has the coupon's status. Older
+	 * WooCommerce versions publish every new coupon and never save a changed
+	 * status, and another plugin can change it during the save.
+	 *
+	 * @return string The status the post really has now, empty when nothing was saved.
+	 * @throws \WC_Data_Exception When WooCommerce refuses a value.
+	 */
+	private static function save_coupon( \WC_Coupon $coupon ): string {
+		$status = (string) $coupon->get_status( 'edit' );
+		$next   = false;
+		$ours   = array();
+		// Hooks can save other coupons at any point during this save. The first data
+		// after WooCommerce announces this coupon is its own, the rest is not.
+		$announced = static function ( $saving ) use ( $coupon, &$next ): void {
+			$next = $saving === $coupon && ! $coupon->get_id();
+		};
+		$enter     = static function ( $data ) use ( &$next, &$ours ) {
+			$ours[] = $next;
+			$next   = false;
+			return $data;
+		};
+		$leave     = static function ( $data ) use ( $status, &$ours ) {
+			if ( array_pop( $ours ) && is_array( $data ) ) {
+				$data['post_status'] = $status;
+			}
+			return $data;
+		};
+		add_action( 'woocommerce_before_data_object_save', $announced, PHP_INT_MAX );
+		add_filter( 'woocommerce_new_coupon_data', $enter, PHP_INT_MIN );
+		add_filter( 'woocommerce_new_coupon_data', $leave, PHP_INT_MAX );
+		try {
+			$coupon->save();
+		} finally {
+			remove_action( 'woocommerce_before_data_object_save', $announced, PHP_INT_MAX );
+			remove_filter( 'woocommerce_new_coupon_data', $enter, PHP_INT_MIN );
+			remove_filter( 'woocommerce_new_coupon_data', $leave, PHP_INT_MAX );
+		}
+
+		$id = (int) $coupon->get_id();
+		if ( $id <= 0 ) {
+			return '';
+		}
+		$now = self::coupon_status_now( $id );
+		if ( $now !== $status ) {
+			wp_update_post(
+				array(
+					'ID'          => $id,
+					'post_status' => $status,
+				)
+			);
+			$now = self::coupon_status_now( $id );
+		}
+		self::forget_coupon_codes();
+		return $now;
+	}
+
+	/**
+	 * WooCommerce keeps the coupon it found for a code, even once that coupon
+	 * is no longer published.
+	 */
+	private static function forget_coupon_codes(): void {
+		\WC_Cache_Helper::invalidate_cache_group( 'coupons' );
+	}
+
+	/**
+	 * Takes a new coupon that went live without approval off the site.
+	 *
+	 * @return string Its status now, empty when the site deletes instead of using the trash.
+	 */
+	private static function trash_unapproved_coupon( int $id ): string {
+		global $wpdb;
+		wp_trash_post( $id );
+		$now = self::coupon_status_now( $id );
+		if ( in_array( $now, self::COUPON_LIVE, true ) ) {
+			// Whatever published it can block the trash the same way, and nobody approved a live coupon.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->update( $wpdb->posts, array( 'post_status' => 'trash' ), array( 'ID' => $id ), array( '%s' ), array( '%d' ) );
+			$now = self::coupon_status_now( $id );
+		}
+		self::forget_coupon_codes();
+		Audit::log(
+			'unapproved_coupon_removed',
+			array(
+				'ability'     => Registry::PREFIX . 'create-woo-coupon',
+				'object_type' => 'woo_coupon',
+				'object_id'   => (string) $id,
+				'status_now'  => $now,
+			)
+		);
+		return $now;
+	}
+
+	/**
+	 * @param array<string,mixed> $data
+	 */
+	private static function coupon_status_error( int $id, string $wanted, string $now, string $message, array $data = array() ): \WP_Error {
+		return new \WP_Error(
+			'site_switchboard_coupon_status',
+			$message,
+			array_merge(
+				array(
+					'status'        => 500,
+					'coupon_id'     => $id,
+					'coupon_status' => $now,
+					'wanted_status' => $wanted,
+				),
+				$data
+			)
+		);
+	}
+
+	private static function coupon_status_message( string $wanted, string $now ): string {
+		/* translators: 1: status the coupon has, 2: status that was asked for */
+		return sprintf( __( 'The coupon was saved, but its status is %1$s, not %2$s. Setting it again did not help, so another plugin may be changing it. Tell the site owner.', 'site-switchboard' ), self::status_name( $now ), self::status_name( $wanted ) );
+	}
+
 	/**
 	 * @param mixed $before
 	 */
@@ -1401,7 +1524,9 @@ final class WooCommerceWrites {
 		}
 		$coupon = new \WC_Coupon( $id );
 		if ( null === $before ) {
-			return false !== $coupon->delete( false );
+			$coupon->delete( false );
+			self::forget_coupon_codes();
+			return in_array( self::coupon_status_now( $id ), array( '', 'trash' ), true );
 		}
 		if ( ! is_array( $before ) ) {
 			return false;
@@ -1436,11 +1561,15 @@ final class WooCommerceWrites {
 					$coupon->$setter( (array) $before[ $key ] );
 				}
 			}
-			$coupon->save();
+			$wanted = (string) $coupon->get_status( 'edit' );
+			$now    = self::save_coupon( $coupon );
+			if ( $now !== $wanted ) {
+				return Journal::refuse( 'publish' === $now ? Journal::ERROR_COUPON_PUBLISHED : Journal::ERROR_COUPON_UNPUBLISHED );
+			}
+			return true;
 		} catch ( \WC_Data_Exception $e ) {
 			return false;
 		}
-		return true;
 	}
 
 	/**
@@ -1634,9 +1763,12 @@ final class WooCommerceWrites {
 				$coupon = new \WC_Coupon( $id );
 				try {
 					$changes['apply']( $coupon );
-					$coupon->save();
+					$now = self::save_coupon( $coupon );
 				} catch ( \WC_Data_Exception $e ) {
 					return Support::error( 'woo_rejected', $e->getMessage() );
+				}
+				if ( $now !== $changes['status'] ) {
+					return self::coupon_status_error( $id, $changes['status'], $now, self::coupon_status_message( $changes['status'], $now ) );
 				}
 				return self::coupon_row( $id );
 			},
@@ -1687,15 +1819,31 @@ final class WooCommerceWrites {
 
 		try {
 			$changes['apply']( $coupon );
-			$coupon->save();
+			$now = self::save_coupon( $coupon );
 		} catch ( \WC_Data_Exception $e ) {
 			return Support::error( 'woo_rejected', $e->getMessage() );
 		}
-		$id = $coupon->get_id();
+		$id = (int) $coupon->get_id();
 		if ( $id <= 0 ) {
 			return Support::error( 'create_failed', __( 'WooCommerce did not save the coupon.', 'site-switchboard' ), 500 );
 		}
+		$unapproved = in_array( $now, self::COUPON_LIVE, true ) && ! in_array( $status, self::COUPON_LIVE, true );
+		if ( $unapproved ) {
+			$now = self::trash_unapproved_coupon( $id );
+		}
 		$change_id = Write::record( Registry::PREFIX . 'create-woo-coupon', 'woo_coupon', (string) $id, null, self::coupon_snapshot( $id ) );
+		if ( $now !== $status ) {
+			$message = self::coupon_status_message( $status, $now );
+			if ( $unapproved && 'trash' === $now ) {
+				$message = __( 'The coupon was published although a draft was asked for, probably by another plugin, and setting it to draft did not help. Nobody approved a live coupon, so it was moved to the trash. Its status is Trash. Tell the site owner.', 'site-switchboard' );
+			} elseif ( $unapproved && '' === $now ) {
+				$message = __( 'The coupon was published although a draft was asked for, probably by another plugin, and setting it to draft did not help. Nobody approved a live coupon, so it was deleted; this site does not use the trash. Tell the site owner.', 'site-switchboard' );
+			} elseif ( $unapproved ) {
+				/* translators: %s: status the coupon has */
+				$message = sprintf( __( 'The coupon was published although a draft was asked for, and it could not be moved to the trash. Its status is %s, and nobody approved that. Ask the site owner to unpublish it now.', 'site-switchboard' ), self::status_name( $now ) );
+			}
+			return self::coupon_status_error( $id, $status, $now, $message, array( 'change_id' => $change_id ) );
+		}
 		return array_merge( self::coupon_row( $id ), array( 'change_id' => $change_id ) );
 	}
 
