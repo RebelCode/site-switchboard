@@ -475,6 +475,11 @@ final class Elementor {
 		if ( $is_kit && ! ElementorKit::can_update() ) {
 			return Support::error( 'elementor_denied', __( 'This user or connection may not change the site\'s Elementor style.', 'site-switchboard' ), 403 );
 		}
+		$lost = self::lost( $id, $revision );
+		if ( $lost ) {
+			/* translators: %s: one or more parts, such as "the site's variables" */
+			return Support::error( 'unreadable_revision', sprintf( __( 'Restoring this revision would lose %s: the copy Elementor kept can no longer be read once it is put back. Nothing was changed.', 'site-switchboard' ), implode( ', ', $lost ) ), 409 );
+		}
 		if ( self::content_only() ) {
 			$seen = array_map( array( __CLASS__, 'seen' ), $sides );
 			$records = array_flip( array_merge( self::RECORDS, array( self::CLICKS ) ) );
@@ -487,6 +492,48 @@ final class Elementor {
 			return Support::error( 'code_not_allowed', __( 'This revision holds code that is not on the page now, and this connection or its user may not place code on the site. Ask an administrator to restore it. Nothing was changed.', 'site-switchboard' ), 403 );
 		}
 		return $is_kit ? self::KIT_TYPE : self::PAGE_TYPE;
+	}
+
+	/**
+	 * What a page would lose to a restore, in words. Elementor drops a layer
+	 * of backslashes from every field it copies except the design, which
+	 * breaks JSON with a double quote in a value.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function lost( int $id, int $revision ): array {
+		$kept = Journal::snapshot_post( $revision ) ?? array();
+		$now  = self::copied( Journal::snapshot_post( $id ) ?? array() );
+		$lost = array();
+		foreach ( self::is_built( $kept ) ? self::copied( $kept ) : array() as $key => $values ) {
+			$value = $values[0] ?? null;
+			if ( ! is_string( $value ) || '' === $value || ! self::is_json( $now[ $key ][0] ?? null ) ) {
+				continue;
+			}
+			if ( self::is_json( Document::ELEMENTOR_DATA_META_KEY === $key ? $value : wp_unslash( $value ) ) ) {
+				continue;
+			}
+			$name = str_replace( '_elementor_', '', (string) $key );
+			if ( 'data' === $name ) {
+				$lost[] = __( 'the design of the page', 'site-switchboard' );
+			} elseif ( 'global_variables' === $name ) {
+				$lost[] = __( 'the site\'s variables', 'site-switchboard' );
+			} elseif ( 0 === strpos( $name, 'global_class' ) ) {
+				$lost[] = __( 'the site\'s classes', 'site-switchboard' );
+			} else {
+				$lost[] = '"' . ElementorSettings::label( array(), $name ) . '"';
+			}
+		}
+		return array_values( array_unique( $lost ) );
+	}
+
+	/**
+	 * Whether a stored field is a list or object in JSON.
+	 *
+	 * @param mixed $value
+	 */
+	private static function is_json( $value ): bool {
+		return is_string( $value ) && is_array( json_decode( $value, true ) );
 	}
 
 	public static function revision_restored( int $id, string $type ): void {

@@ -1756,6 +1756,115 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertRefused( 'design_locked', $result, $id, $state );
 	}
 
+	private function kept_as( string $key, string $value, int $id ): string {
+		$this->assertIsArray( json_decode( $value, true ), 'control: it can be read' );
+		update_post_meta( $id, $key, wp_slash( $value ) );
+		return $value;
+	}
+
+	private function font( string $family ): string {
+		return $this->variables( $family, 'heading-font', 'e-gv-1', array( 'type' => 'global-font-variable' ) )['_elementor_global_variables'];
+	}
+
+	public function test_a_restore_that_would_lose_what_is_on_the_page_is_refused(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-lost', 'app-password', $this->admin_id, 'cred' ) );
+		$page    = $this->build( $this->heading( 'Now' ), array( 'post_status' => 'publish' ) );
+		$classes = static fn( string $font ) => (string) wp_json_encode( array( 'items' => array( 'g-1' => array( 'id' => 'g-1', 'label' => 'title', 'variants' => array( array( 'props' => array( 'font-family' => array( '$$type' => 'string', 'value' => $font ) ) ) ) ) ) ) );
+		$quoted  = '"Open Sans", sans-serif';
+		$cases   = array(
+			'variables'                => array( $this->kit, '_elementor_global_variables', $this->font( $quoted ), $this->font( 'Lora' ), 'the site\'s variables' ),
+			'classes'                  => array( $this->kit, '_elementor_global_classes', $classes( $quoted ), $classes( 'Lora' ), 'the site\'s classes' ),
+			'another field, on a page' => array( $page, '_elementor_component_variants', '{"name":"\"Wide\""}', '{"name":"Wide"}', 'Component variants' ),
+		);
+		foreach ( $cases as $what => list( $id, $key, $then, $now, $said ) ) {
+			$this->kept_as( $key, $then, $id );
+			$revision = $this->revision( $id );
+			$this->assertNull( json_decode( (string) get_metadata( 'post', $revision, $key, true ), true ), 'control: Elementor breaks its own copy of the ' . $what );
+			$this->kept_as( $key, $now, $id );
+			$state  = $this->state( $id );
+			$counts = array( $this->count_rows( 'approvals' ), $this->count_rows( 'changes' ), count( wp_get_post_revisions( $id ) ) );
+
+			$refused = $this->put_back( $id, $revision );
+			$this->assertRefused( 'unreadable_revision', $refused, $id, $state );
+			$this->assertStringContainsString( $said, $refused->get_error_message() );
+			$this->assertStringContainsString( 'Nothing was changed', $refused->get_error_message() );
+			$this->assertSame( $now, get_post_meta( $id, $key, true ), $what );
+			$this->assertSame( $counts, array( $this->count_rows( 'approvals' ), $this->count_rows( 'changes' ), count( wp_get_post_revisions( $id ) ) ), $what );
+
+			update_metadata( 'post', $revision, $key, wp_slash( $then ) );
+			$this->assertSame( $then, get_metadata( 'post', $revision, $key, true ), 'control: the revision can be read' );
+			$this->assertRefused( 'unreadable_revision', $this->put_back( $id, $revision ), $id, $state );
+			$this->assertSame( $now, get_post_meta( $id, $key, true ), $what . ': restoring would break it' );
+			delete_post_meta( $id, $key );
+		}
+
+		$revision = $this->revision( $page );
+		update_metadata( 'post', $revision, '_elementor_data', '[{"id":"box0001","settings":{"title":"A "quote""}}]' );
+		$refused = $this->put_back( $page, $revision );
+		$this->assertRefused( 'unreadable_revision', $refused, $page, $this->state( $page ) );
+		$this->assertStringContainsString( 'the design of the page', $refused->get_error_message() );
+	}
+
+	public function test_a_restore_that_loses_nothing_goes_through(): void {
+		$this->grant_network_power();
+		$key = '_elementor_global_variables';
+
+		$then     = $this->kept_as( $key, $this->font( 'Open Sans, sans-serif' ), $this->kit );
+		$revision = $this->revision( $this->kit );
+		$this->kept_as( $key, $this->font( 'Lora' ), $this->kit );
+		$this->assertOk( $this->restore_with_approval( $this->kit, $revision ) );
+		$this->assertSame( $then, get_post_meta( $this->kit, $key, true ) );
+		$this->assertStringContainsString( '--heading-font:Open Sans, sans-serif', $this->stylesheet( $this->kit ) );
+
+		foreach ( array( 'nothing there now' => '', 'not readable there either' => '{"data":{"e-gv-1":{"value":""Lora""}}}' ) as $what => $now ) {
+			$this->kept_as( $key, $this->font( '"Open Sans"' ), $this->kit );
+			$revision = $this->revision( $this->kit );
+			delete_post_meta( $this->kit, $key );
+			if ( '' !== $now ) {
+				update_post_meta( $this->kit, $key, $now );
+			}
+			$this->assertOk( $this->restore_with_approval( $this->kit, $revision ), $what );
+		}
+
+		$id = $this->build( $this->heading( 'She said "hello" \\ and left' ), array( 'post_status' => 'publish' ) );
+		update_post_meta( $id, '_elementor_oembed_cache', wp_slash( '{"title":"A \"quoted\" video"}' ) );
+		$then     = get_post_meta( $id, '_elementor_data', true );
+		$revision = $this->revision( $id );
+		$this->design( $id, $this->heading( 'Later' ) );
+		$this->assertOk( $this->restore_with_approval( $id, $revision ) );
+		$this->assertSame( $then, get_post_meta( $id, '_elementor_data', true ), 'quotes in the design are safe, and what Elementor derives does not count' );
+
+		$revision = $this->revision( $id );
+		delete_metadata( 'post', $revision, '_elementor_edit_mode' );
+		$this->kept_as( '_elementor_component_variants', '{"name":"\"Wide\""}', $id );
+		$this->assertOk( $this->restore_with_approval( $id, $revision ) );
+		$this->assertSame( '{"name":"\"Wide\""}', get_post_meta( $id, '_elementor_component_variants', true ), 'Elementor copies nothing from a revision made without it' );
+	}
+
+	public function test_undo_brings_quoted_variables_back_exactly(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-quotes', 'app-password', $this->admin_id, 'cred' ) );
+		$key = '_elementor_global_variables';
+		$this->kept_as( $key, $this->font( 'Lora' ), $this->kit );
+		$revision = $this->revision( $this->kit );
+		$quoted   = $this->kept_as( $key, $this->font( '"Open Sans", "Über \\ Sans", sans-serif' ), $this->kit );
+
+		$done = $this->assertOk( $this->restore_with_approval( $this->kit, $revision ) );
+		$this->assertSame( $this->font( 'Lora' ), get_post_meta( $this->kit, $key, true ), 'control: the restore changes them' );
+		$this->assertTrue( Journal::undo_change( $done['change_id'] ), (string) Journal::last_error() );
+		$this->assertSame( $quoted, get_post_meta( $this->kit, $key, true ) );
+		$this->assertStringContainsString( '--heading-font:"Open Sans"', $this->stylesheet( $this->kit ) );
+
+		$input = array( 'colors' => array( array( 'id' => 'primary', 'color' => '#112233' ) ) );
+		$this->approve( $this->run_ability( 'update-elementor-kit', $input ) );
+		$done = $this->assertOk( $this->run_ability( 'update-elementor-kit', $input ) );
+		$this->assertSame( $quoted, get_post_meta( $this->kit, $key, true ), 'a change of the colours leaves them alone' );
+		$this->assertTrue( Journal::undo_change( $done['change_id'] ), (string) Journal::last_error() );
+		$this->assertSame( $quoted, get_post_meta( $this->kit, $key, true ) );
+	}
+
 	public function test_a_restore_leaves_no_old_video_details_behind(): void {
 		$this->grant_network_power();
 		$id    = $this->build( $this->heading( 'Now' ), array( 'post_status' => 'publish' ) );
@@ -1868,7 +1977,7 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 			array( $this->variables( '#112233' ), $this->variables( 'rgba(10, 20, 30, 0.5)', 'brand-2' ) ),
 			array( $this->variables( 'clamp(1rem, 2vw + 1rem, 3rem)', 'größe_1' ), $this->variables( '100%' ) ),
 			array( $this->variables( "'Open Sans', sans-serif" ), $this->variables( '"Open Sans"' ) ),
-			array( $this->variables( '"Open Sans"' ), $this->variables( 'Lora', 'brand', 'e-gv-1', array( 'deleted_at' => '2026-01-01 00:00:00' ) ) ),
+			array( $this->variables( 'Open Sans, sans-serif' ), $this->variables( 'Lora', 'brand', 'e-gv-1', array( 'deleted_at' => '2026-01-01 00:00:00' ) ) ),
 			array( $this->global_class( array( 'state' => 'focus-visible', 'color' => 'hsl(120deg 75% 25%)' ), 'DUP_card1' ), $this->global_class( array( 'state' => 'e--selected' ), 'card' ) ),
 			array( $this->colors( '#11223344' ), $this->colors( 'rgb(1, 2, 3)', 'a1b2c3d' ) ),
 		);
