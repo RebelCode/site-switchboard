@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Abilities;
 
+use RebelCode\SiteSwitchboard\Safety\Journal;
+
 defined( 'ABSPATH' ) || exit;
 
 final class Templates {
@@ -348,6 +350,9 @@ final class Templates {
 		}
 		if ( ! is_array( $before ) || null === $now ) {
 			return false;
+		}
+		if ( TemplateMarkup::allowed( (string) $now['content'], (string) $before['content'] ) !== (string) $before['content'] ) {
+			return Journal::refuse( Journal::ERROR_CODE_NOT_ALLOWED );
 		}
 		$result = RawSave::run(
 			static function () use ( $before, $now ) {

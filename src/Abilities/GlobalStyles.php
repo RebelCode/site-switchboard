@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Abilities;
 
+use RebelCode\SiteSwitchboard\Safety\Journal;
+
 defined( 'ABSPATH' ) || exit;
 
 final class GlobalStyles {
@@ -414,7 +416,20 @@ final class GlobalStyles {
 			wp_clean_theme_json_cache();
 			return $done;
 		}
-		return is_array( $before ) && null !== $now && ! is_wp_error( self::save( $now['post_id'], (string) $before['content'] ) );
+		if ( ! is_array( $before ) || null === $now ) {
+			return false;
+		}
+		if ( ! current_user_can( 'unfiltered_html' ) ) {
+			$parts = array_flip( self::PARTS );
+			$held  = self::leaves( array_intersect_key( (array) json_decode( $now['content'], true ), $parts ) );
+			foreach ( self::leaves( array_intersect_key( (array) json_decode( (string) $before['content'], true ), $parts ) ) as $key => list( $path, $value ) ) {
+				// Markup in a value or a key can end the style block it is printed in. CSS may use "<" on its own.
+				if ( Write::exact( $value ) !== Write::exact( $held[ $key ][1] ?? null ) && ( self::contains( $path, '<' ) || self::contains( $value, self::is_css( $path ) ? '</' : '<' ) ) ) {
+					return Journal::refuse( Journal::ERROR_CODE_NOT_ALLOWED );
+				}
+			}
+		}
+		return ! is_wp_error( self::save( $now['post_id'], (string) $before['content'] ) );
 	}
 
 	/**

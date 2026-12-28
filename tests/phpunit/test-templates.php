@@ -319,4 +319,21 @@ class Test_Templates extends SiteBuildingTestCase {
 		switch_theme( $this->theme );
 		$this->assertSame( Packs::STATE_ACTIVE, Packs::status( Packs::get( 'block-templates' ) )['state'] );
 	}
+
+	public function test_undo_will_not_put_back_a_script_the_person_cannot_add(): void {
+		$id     = $this->branded_template();
+		$edited = str_replace( 'Old heading', 'New heading', $this->branded() );
+		$this->undo( $this->assertOk( $this->approved( 'update-template', array( 'id' => $id, 'content' => $edited ) ) ) );
+		$this->assertSame( $this->branded(), $this->stored() );
+
+		$removed = str_replace( self::SCRIPT, '', $this->branded() );
+		$result  = $this->assertOk( $this->approved( 'update-template', array( 'id' => $id, 'content' => $removed ) ) );
+		$this->assertFalse( Journal::undo_change( (int) $result['change_id'] ) );
+		$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, Journal::last_error() );
+		$this->assertSame( $removed, $this->stored() );
+
+		\RebelCode\SiteSwitchboard\Auth\RoleCeiling::deactivate();
+		$this->undo( $result );
+		$this->assertSame( $this->branded(), $this->stored() );
+	}
 }
