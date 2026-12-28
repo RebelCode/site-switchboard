@@ -141,6 +141,129 @@ final class Clients {
 				),
 				'source'   => 'https://code.visualstudio.com/docs/agents/reference/mcp-configuration',
 			),
+			self::codex( $url ),
+			self::opencode( $url ),
+			self::openclaw( $url ),
+			self::antigravity( $url ),
+		);
+	}
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	private static function codex( string $url ): array {
+		// A JSON string is also a valid TOML basic string.
+		$table = "[mcp_servers.site-switchboard]\nurl = " . wp_json_encode( $url, JSON_UNESCAPED_SLASHES );
+
+		return array(
+			'id'      => 'codex',
+			'label'   => 'Codex',
+			'steps'   => array(
+				__( 'Add the lines below to ~/.codex/config.toml.', 'site-switchboard' ),
+				__( 'Run "codex mcp login site-switchboard" in your terminal and approve the connection in your browser.', 'site-switchboard' ),
+			),
+			'notes'   => array(
+				__( 'With an Application Password, use the lines shown under "Application Password" and skip the login command.', 'site-switchboard' ),
+			),
+			'snippet' => $table,
+			'basic'   => $table . "\nhttp_headers = { \"Authorization\" = \"Basic " . self::BASIC_PLACEHOLDER . '" }',
+			'source'  => 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli',
+		);
+	}
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	private static function opencode( string $url ): array {
+		$config = static function ( array $server ): string {
+			return (string) wp_json_encode( array( 'mcp' => array( 'servers' => array( 'site-switchboard' => $server ) ) ), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
+		};
+		$server = array(
+			'type' => 'remote',
+			'url'  => $url,
+		);
+
+		return array(
+			'id'      => 'opencode',
+			'label'   => 'OpenCode',
+			'steps'   => array(
+				__( 'Open opencode.json in your project, or ~/.config/opencode/opencode.json to use the server in every project.', 'site-switchboard' ),
+				__( 'Add the server below.', 'site-switchboard' ),
+				__( 'Run "opencode mcp auth site-switchboard" and approve the connection in your browser.', 'site-switchboard' ),
+			),
+			'notes'   => array(
+				__( 'These settings are for OpenCode 2. In OpenCode 1, put "site-switchboard" directly under "mcp", without the "servers" level.', 'site-switchboard' ),
+				__( 'With an Application Password, use the settings shown under "Application Password" and skip the sign-in step.', 'site-switchboard' ),
+			),
+			'snippet' => $config( $server ),
+			'basic'   => $config(
+				$server + array(
+					'oauth'   => false,
+					'headers' => array( 'Authorization' => 'Basic ' . self::BASIC_PLACEHOLDER ),
+				)
+			),
+			'source'  => 'https://opencode.ai/docs/mcp-servers/',
+		);
+	}
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	private static function openclaw( string $url ): array {
+		$config = static function ( array $server ): string {
+			return (string) wp_json_encode( array( 'mcp' => array( 'servers' => array( 'site-switchboard' => $server ) ) ), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
+		};
+		$server = array(
+			'url'       => $url,
+			'transport' => 'streamable-http',
+		);
+
+		return array(
+			'id'      => 'openclaw',
+			'label'   => 'OpenClaw',
+			'steps'   => array(
+				__( 'Open ~/.openclaw/openclaw.json. The command "openclaw config file" prints the path in use.', 'site-switchboard' ),
+				__( 'Add the server below. If the file already has an "mcp" section, add the entry inside it.', 'site-switchboard' ),
+				__( 'Run "openclaw mcp login site-switchboard", open the address it prints and approve the connection.', 'site-switchboard' ),
+			),
+			'notes'   => array(
+				__( 'With an Application Password, use the settings shown under "Application Password" and skip the login command.', 'site-switchboard' ),
+				__( 'To keep the password out of the file, write ${SITE_SWITCHBOARD_BASIC} in place of the value after "Basic", and set that environment variable for OpenClaw, for example in ~/.openclaw/.env.', 'site-switchboard' ),
+			),
+			'snippet' => $config( $server + array( 'auth' => 'oauth' ) ),
+			'basic'   => $config( $server + array( 'headers' => array( 'Authorization' => 'Basic ' . self::BASIC_PLACEHOLDER ) ) ),
+			'source'  => 'https://docs.openclaw.ai/cli/mcp/transports',
+		);
+	}
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	private static function antigravity( string $url ): array {
+		$config = static function ( array $server ): string {
+			return (string) wp_json_encode( array( 'mcpServers' => array( 'site-switchboard' => $server ) ), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES );
+		};
+
+		return array(
+			'id'      => 'antigravity',
+			'label'   => 'Antigravity',
+			'steps'   => array(
+				__( 'Open ~/.gemini/config/mcp_config.json, or .agents/mcp_config.json in your workspace. In the app, "Copy Config File Path" under MCP Servers gives you the first one.', 'site-switchboard' ),
+				__( 'Add the server below.', 'site-switchboard' ),
+				__( 'In the app, open Plugins, then Installed, and click "Authenticate" next to the server. In the CLI, run /mcp, select the server and choose "Authenticate".', 'site-switchboard' ),
+				__( 'Approve the connection in your browser, then paste the code you are given back into Antigravity.', 'site-switchboard' ),
+			),
+			'notes'   => array(
+				__( 'With an Application Password, use the settings shown under "Application Password" and skip the sign-in steps.', 'site-switchboard' ),
+			),
+			'snippet' => $config( array( 'serverUrl' => $url ) ),
+			'basic'   => $config(
+				array(
+					'serverUrl' => $url,
+					'headers'   => array( 'Authorization' => 'Basic ' . self::BASIC_PLACEHOLDER ),
+				)
+			),
+			'source'  => 'https://antigravity.google/docs/mcp',
 		);
 	}
 }
