@@ -253,12 +253,18 @@ final class Guard {
 			return;
 		}
 
+		try {
+			$state = StateVersion::of( $ability, $input );
+		} catch ( \Throwable $e ) {
+			self::refuse( $ability, GuardException::FORBIDDEN, __( 'What this call would change could not be read, so it was refused and nothing was changed. Try again, and tell the site owner if it keeps happening.', 'site-switchboard' ) );
+		}
+
 		$call  = array(
 			'user_id'    => $user_id,
 			'client_id'  => $client_id,
 			'ability'    => $ability,
 			'hash'       => hash( 'sha256', $encoded ),
-			'state'      => StateVersion::of( $ability, $input ),
+			'state'      => $state,
 			'profile_id' => Profiles::active_id(),
 			'grant_key'  => $grant_key,
 		);

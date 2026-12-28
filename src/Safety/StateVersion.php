@@ -24,7 +24,8 @@ defined( 'ABSPATH' ) || exit;
  *
  * Pack abilities give a `state_version` callable; other plugins can answer
  * through the `site_switchboard_approval_state_version` filter. An empty version means
- * the ability doesn't track one.
+ * the ability doesn't track one. An error while reading the state is left to
+ * the caller, because it is not the same as tracking none.
  */
 final class StateVersion {
 
@@ -34,11 +35,7 @@ final class StateVersion {
 	 * @param array<string,mixed> $input
 	 */
 	public static function of( string $ability, array $input ): string {
-		try {
-			$version = Catalog::is_ours( $ability ) ? self::ours( $ability, $input ) : '';
-		} catch ( \Throwable $e ) {
-			$version = '';
-		}
+		$version = Catalog::is_ours( $ability ) ? self::ours( $ability, $input ) : '';
 		/**
 		 * The version of the object a write would change, such as its modified
 		 * time. An approval given for one version doesn't cover another.

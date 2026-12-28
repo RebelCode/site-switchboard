@@ -758,6 +758,49 @@ class Test_Approval_Binding extends TestCase {
 		$this->assertSame( $before, $this->state_now( 'update-woo-product-status', $input, $id ), 'internal fields leave it' );
 	}
 
+	public function test_a_status_approval_covers_the_terms_agents_can_change(): void {
+		register_taxonomy( 'binding_shelf', 'product', array( 'public' => true ) );
+		register_taxonomy( 'binding_ledger', 'product', array( 'public' => false ) );
+		foreach ( array( 'draft' => 'publish', 'publish' => 'draft' ) as $from => $to ) {
+			$id     = $this->woo_product( array( 'status' => $from ) );
+			$input  = array( 'product_id' => $id, 'status' => $to );
+			$before = $this->state_now( 'update-woo-product-status', $input, $id );
+			wp_set_object_terms( $id, 'Counted', 'binding_ledger' );
+			$this->assertSame( $before, $this->state_now( 'update-woo-product-status', $input, $id ), $from . ' control: a taxonomy agents cannot reach leaves it' );
+			wp_set_object_terms( $id, 'Top shelf', 'binding_shelf' );
+			$this->assertNotSame( $before, $this->state_now( 'update-woo-product-status', $input, $id ), $from );
+		}
+		unregister_taxonomy( 'binding_shelf' );
+		unregister_taxonomy( 'binding_ledger' );
+	}
+
+	/**
+	 * Page builders keep the layout in protected fields and save the post with it.
+	 */
+	public function test_a_publish_approval_expires_when_a_page_builder_saves_another_layout(): void {
+		$this->approver( 'builder-layout' );
+		foreach ( array( 'draft' => 'publish', 'publish' => 'draft' ) as $from => $to ) {
+			$id    = $this->woo_product( array( 'status' => $from ) );
+			$input = array( 'product_id' => $id, 'status' => $to );
+			$this->backdate( $id );
+			$approval = $this->approved_call( 'update-woo-product-status', $input );
+			update_post_meta( $id, '_fl_builder_data', array( 'row' => 'Another layout' ) );
+			wp_update_post( array( 'ID' => $id ) );
+			$this->assertNotSame( self::BACKDATED, get_post( $id )->post_modified_gmt );
+
+			$result = $this->ability( 'update-woo-product-status', $input );
+			if ( 'publish' === $from ) {
+				$this->assertIsArray( $result, 'control: the modified time of a live product, which sales move, leaves it' );
+				$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
+				continue;
+			}
+			$this->assertWPError( $result );
+			$this->assertSame( 'site_switchboard_approval_required', $result->get_error_code() );
+			$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
+			$this->assertSame( 'draft', get_post_status( $id ) );
+		}
+	}
+
 	/**
 	 * Asks with a call that waits, and approves it.
 	 *
@@ -1050,6 +1093,159 @@ class Test_Approval_Binding extends TestCase {
 		$this->assertSame( '20.00', wc_get_product( $ids[1] )->get_regular_price( 'edit' ) );
 	}
 
+	/**
+	 * @return array<string,array{0:bool,1:callable,2?:callable}> Whether it's a variation, the change, and what WooCommerce names variations.
+	 */
+	public function data_changes_that_make_it_another_item(): array {
+		$rename  = static function ( int $id ): void {
+			$product = wc_get_product( $id );
+			$product->set_name( 'Chandelier' );
+			$product->save();
+		};
+		$resize  = static function ( int $id ): void {
+			$variation = wc_get_product( $id );
+			$variation->set_attributes( array( 'size' => 'M' ) );
+			$variation->save();
+		};
+		$parent  = static function ( int $id ) use ( $rename ): void {
+			$rename( wc_get_product( $id )->get_parent_id() );
+		};
+		$no_size = static function ( $title, $product, $base ) {
+			return $base;
+		};
+		$fixed   = static function () {
+			return 'Small';
+		};
+		return array(
+			'product renamed'                    => array( false, $rename ),
+			'another size'                       => array( true, $resize ),
+			'another size the name leaves out'   => array( true, $resize, $no_size ),
+			'parent renamed'                     => array( true, $parent ),
+			'parent renamed, variation name not' => array( true, $parent, $fixed ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_changes_that_make_it_another_item
+	 */
+	public function test_an_approval_does_not_carry_over_to_an_item_that_became_another( bool $variation, callable $change, ?callable $title = null ): void {
+		$this->approver( 'another-item' );
+		if ( $title ) {
+			add_filter( 'woocommerce_product_variation_title', $title, 10, 3 );
+		}
+		$own   = $variation ? array( 'update-woo-product-variation', 'variation_id' ) : array( 'update-woo-product', 'product_id' );
+		$calls = array(
+			array( 'update-woo-product-price', 'product_id', array( 'regular_price' => '25.00' ) ),
+			array( 'update-woo-product-stock', 'product_id', array( 'stock_quantity' => 50 ) ),
+			array( $own[0], $own[1], array( 'regular_price' => '25.00' ) ),
+		);
+		if ( $variation ) {
+			$calls[] = array( $own[0], $own[1], array( 'stock_quantity' => 50 ) );
+		}
+		foreach ( $calls as list( $tool, $key, $fields ) ) {
+			$label    = $tool . ' ' . key( $fields );
+			$id       = $this->woo_product( array( 'variation' => $variation ) );
+			$input    = array( $key => $id ) + $fields;
+			$approval = $this->approved_call( $tool, $input );
+			$change( $id );
+
+			$held = $this->ability( $tool, $input );
+			$this->assertWPError( $held, $label );
+			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $label );
+			$this->assertNotSame( $approval, (int) $held->get_error_data()['approval_id'], $label );
+			$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ), $label );
+			$this->assertSame( '20.00', wc_get_product( $id )->get_regular_price( 'edit' ), $label );
+			$this->assertSame( 10, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ), $label );
+
+			if ( isset( $fields['regular_price'] ) ) {
+				$sold  = $this->woo_product( array( 'variation' => $variation ) );
+				$input = array( $key => $sold ) + $fields;
+				$this->approved_call( $tool, $input );
+				$this->sell( $sold );
+				$this->assertIsArray( $this->ability( $tool, $input ), $label . ' control: a sale leaves it' );
+				$this->assertSame( '25.00', wc_get_product( $sold )->get_regular_price( 'edit' ), $label );
+			}
+		}
+	}
+
+	/**
+	 * @dataProvider data_changes_that_make_it_another_item
+	 */
+	public function test_a_bulk_token_is_void_once_an_item_became_another( bool $variation, callable $change, ?callable $title = null ): void {
+		$this->approver( 'another-bulk-item' );
+		if ( $title ) {
+			add_filter( 'woocommerce_product_variation_title', $title, 10, 3 );
+		}
+		foreach ( array( 'bulk-update-prices' => array( 'value' => 25 ), 'bulk-update-stock' => array( 'quantity' => 50 ) ) as $tool => $fields ) {
+			$ids              = array( $this->woo_product( array( 'variation' => $variation ) ), $this->woo_product() );
+			$input            = array( 'product_ids' => $ids, 'mode' => 'set' ) + $fields;
+			$input['token']   = $this->ability( $tool, $input )['token'];
+			$input['confirm'] = true;
+			$this->approved_call( $tool, $input );
+			$change( $ids[0] );
+
+			$result = $this->ability( $tool, $input );
+			$this->assertWPError( $result, $tool );
+			$this->assertSame( 'site_switchboard_preview_changed', $result->get_error_code(), $tool );
+			foreach ( $ids as $id ) {
+				$this->assertSame( '20.00', wc_get_product( $id )->get_regular_price( 'edit' ), $tool );
+				$this->assertSame( 10, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ), $tool );
+			}
+		}
+	}
+
+	/**
+	 * With three attributes WooCommerce leaves them out of the variation's name.
+	 */
+	public function test_an_approval_does_not_carry_over_to_a_variation_whose_term_was_renamed(): void {
+		$this->approver( 'renamed-term' );
+		register_taxonomy( 'pa_size', 'product' );
+		$small  = self::factory()->term->create( array( 'taxonomy' => 'pa_size', 'name' => 'Small', 'slug' => 'small' ) );
+		$large  = self::factory()->term->create( array( 'taxonomy' => 'pa_size', 'name' => 'Large', 'slug' => 'large' ) );
+		$id     = $this->woo_product( array( 'variation' => true ) );
+		$chosen = array( 'pa_size' => 'small', 'colour' => 'Red', 'cut' => 'Slim' );
+		$all    = array();
+		foreach ( $chosen as $name => $option ) {
+			$all[ $name ] = new \WC_Product_Attribute();
+			$all[ $name ]->set_name( $name );
+			$all[ $name ]->set_options( array( $option ) );
+			$all[ $name ]->set_variation( true );
+		}
+		$this->change( wc_get_product( $id )->get_parent_id(), 'attributes', $all );
+		$this->change( $id, 'attributes', $chosen );
+		$this->assertSame( $chosen, wc_get_product( $id )->get_attributes( 'edit' ) );
+		$this->assertSame( 'Shirt', wc_get_product( $id )->get_name( 'edit' ) );
+
+		$price    = array( 'product_id' => $id, 'regular_price' => '25.00' );
+		$stock    = array( 'product_id' => $id, 'stock_quantity' => 50 );
+		$bulk     = array( 'product_ids' => array( $id ), 'mode' => 'set', 'value' => 25 );
+		$bulk     = $bulk + array( 'token' => $this->ability( 'bulk-update-prices', $bulk )['token'], 'confirm' => true );
+		$approval = $this->approved_call( 'update-woo-product-price', $price );
+		$this->approved_call( 'update-woo-product-stock', $stock );
+		$this->approved_call( 'bulk-update-prices', $bulk );
+		wp_update_term( $small, 'pa_size', array( 'name' => 'XL' ) );
+		$this->assertSame( 'small', get_term( $small )->slug );
+
+		foreach ( array( 'update-woo-product-price' => $price, 'update-woo-product-stock' => $stock ) as $tool => $input ) {
+			$held = $this->ability( $tool, $input );
+			$this->assertWPError( $held, $tool );
+			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $tool );
+		}
+		$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
+		$voided = $this->ability( 'bulk-update-prices', $bulk );
+		$this->assertWPError( $voided );
+		$this->assertSame( 'site_switchboard_preview_changed', $voided->get_error_code() );
+		$this->assertSame( '20.00', wc_get_product( $id )->get_regular_price( 'edit' ) );
+		$this->assertSame( 10, (int) wc_get_product( $id )->get_stock_quantity( 'edit' ) );
+
+		$price['regular_price'] = '26.00';
+		$this->approved_call( 'update-woo-product-price', $price );
+		wp_update_term( $large, 'pa_size', array( 'name' => 'XXL' ) );
+		$this->assertIsArray( $this->ability( 'update-woo-product-price', $price ), 'control: another size renamed leaves it' );
+		$this->assertSame( '26.00', wc_get_product( $id )->get_regular_price( 'edit' ) );
+		unregister_taxonomy( 'pa_size' );
+	}
+
 	public function test_a_sale_that_changes_which_products_match_voids_a_bulk_price_token(): void {
 		$term  = self::factory()->term->create( array( 'taxonomy' => 'product_cat' ) );
 		$ids   = array( $this->woo_product( array( 'category_ids' => array( $term ) ) ), $this->woo_product( array( 'category_ids' => array( $term ) ) ) );
@@ -1106,6 +1302,55 @@ class Test_Approval_Binding extends TestCase {
 		$version  = 'v2';
 		$this->assertNotNull( $this->asks( 'other/edit-thing', array( 'id' => 1 ), true ) );
 		$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
+	}
+
+	/**
+	 * @return array<string,array{0:string}> The filter that fails while the state is read.
+	 */
+	public function data_state_that_cannot_be_read(): array {
+		return array(
+			'reading the post fails'       => array( 'site_switchboard_journal_post_meta_snapshot' ),
+			'the filter for other plugins' => array( 'site_switchboard_approval_state_version' ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_state_that_cannot_be_read
+	 */
+	public function test_a_call_whose_state_cannot_be_read_is_neither_held_nor_run( string $filter ): void {
+		$this->profile();
+		Context::set( new Context( 'unreadable', 'app-password', $this->admin_id, 'cred' ) );
+		$id     = self::factory()->post->create( array( 'post_title' => 'As shown' ) );
+		$input  = array( 'post_id' => $id, 'title' => 'Changed' );
+		$broken = true;
+		add_filter(
+			$filter,
+			static function ( $value ) use ( &$broken ) {
+				if ( $broken ) {
+					throw new \Error( 'A plugin broke.' );
+				}
+				return $value;
+			}
+		);
+
+		$refused = $this->ability( 'update-post', $input );
+		$this->assertWPError( $refused );
+		$this->assertSame( 'site_switchboard_forbidden', $refused->get_error_code() );
+		$this->assertStringContainsString( 'nothing was changed', $refused->get_error_message() );
+		$this->assertSame( 0, $this->count_rows( 'approvals' ), 'nobody is asked to approve it' );
+
+		$broken   = false;
+		$approval = $this->approved_call( 'update-post', $input );
+		$broken   = true;
+		$this->assertSame( 'site_switchboard_forbidden', $this->ability( 'update-post', $input )->get_error_code() );
+		$this->assertSame( 'As shown', get_post( $id )->post_title );
+		$this->assertSame( Guard::STATUS_APPROVED, $this->status( $approval ) );
+		$this->assertSame( 1, $this->count_rows( 'approvals' ) );
+
+		$broken = false;
+		$this->assertIsArray( $this->ability( 'update-post', $input ), 'control: it runs once the state can be read' );
+		$this->assertSame( 'Changed', get_post( $id )->post_title );
+		$this->assertSame( Guard::STATUS_EXECUTED, $this->status( $approval ) );
 	}
 
 	private function woo_order( string $total = '50' ): \WC_Order {
