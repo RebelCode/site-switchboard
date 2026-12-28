@@ -534,7 +534,19 @@ final class Posts {
 		if ( 'trash' !== $post->post_status ) {
 			return Support::error( 'not_trashed', __( 'That post is not in the trash.', 'site-switchboard' ), 409 );
 		}
-		return self::move( $post, 'restore-post', $input, false, 'wp_untrash_post', 'restore_failed', __( 'The post could not be restored.', 'site-switchboard' ) );
+		// WooCommerce, for one, gives a post the status it had before the trash, which would publish it unasked.
+		$restore = static function ( int $id ) {
+			$draft = static function ( $status, $restored ) use ( $id ) {
+				return (int) $restored === $id && 'attachment' !== get_post_type( $id ) ? 'draft' : $status;
+			};
+			add_filter( 'wp_untrash_post_status', $draft, PHP_INT_MAX, 2 );
+			try {
+				return wp_untrash_post( $id );
+			} finally {
+				remove_filter( 'wp_untrash_post_status', $draft, PHP_INT_MAX );
+			}
+		};
+		return self::move( $post, 'restore-post', $input, false, $restore, 'restore_failed', __( 'The post could not be restored.', 'site-switchboard' ) );
 	}
 
 	/**
