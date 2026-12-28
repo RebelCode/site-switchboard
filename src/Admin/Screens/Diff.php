@@ -191,9 +191,13 @@ final class Diff {
 		) as $key => $label ) {
 			$names = array();
 			foreach ( (array) ( $coupon[ $key ] ?? array() ) as $id ) {
-				$term    = false !== strpos( $key, 'categories' ) ? get_term( (int) $id, 'product_cat' ) : null;
-				$name    = null === $term ? get_the_title( (int) $id ) : ( $term instanceof \WP_Term ? $term->name : '' );
-				$names[] = Support::text( $name ) . ' (#' . (int) $id . ')';
+				if ( false !== strpos( $key, 'categories' ) ) {
+					$term = get_term( (int) $id, 'product_cat' );
+					$name = $term instanceof \WP_Term ? $term->name : '';
+				} else {
+					$name = get_the_title( (int) $id );
+				}
+				$names[] = '' === $name ? '#' . (int) $id : Support::text( $name ) . ' (#' . (int) $id . ')';
 			}
 			$fields[ $label ] = implode( ', ', $names );
 		}
