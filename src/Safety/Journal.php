@@ -60,6 +60,9 @@ final class Journal {
 
 	public const ERROR_CODE_IN_USE = 'code_in_use';
 
+	/** The state to restore holds scripts or other code the current user may not place. */
+	public const ERROR_CODE_NOT_ALLOWED = 'code_not_allowed';
+
 	public const ERROR_NOT_REVERSIBLE = 'not_reversible';
 
 	/**

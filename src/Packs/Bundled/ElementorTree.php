@@ -40,6 +40,13 @@ final class ElementorTree {
 	/** @var array<int,string> */
 	private array $lines = array();
 
+	/** @var array<int,string> The same with every new value in full. */
+	private array $details = array();
+
+	private bool $code = false;
+
+	private bool $masked = false;
+
 	/** @var array<int,array<string,string>> */
 	private array $created = array();
 
@@ -72,6 +79,29 @@ final class ElementorTree {
 	 */
 	public function lines(): array {
 		return $this->lines;
+	}
+
+	/**
+	 * What the operations do, with everything they put on the page.
+	 *
+	 * @return array<int,string>
+	 */
+	public function details(): array {
+		return $this->details;
+	}
+
+	/**
+	 * Whether an operation puts code on the page.
+	 */
+	public function adds_code(): bool {
+		return $this->code;
+	}
+
+	/**
+	 * Whether the details leave out contact details or secrets.
+	 */
+	public function hides(): bool {
+		return $this->masked;
 	}
 
 	/**
@@ -220,21 +250,14 @@ final class ElementorTree {
 			if ( ! isset( $old[ $id ] ) ) {
 				/* translators: %s: element */
 				$lines[] = sprintf( __( 'Added %s', 'site-switchboard' ), $name );
-				continue;
-			}
-			if ( $old[ $id ]['parent'] !== $entry['parent'] ) {
+			} elseif ( $old[ $id ]['parent'] !== $entry['parent'] ) {
 				/* translators: %s: element */
 				$lines[] = sprintf( __( 'Moved %s', 'site-switchboard' ), $name );
 			}
-			$was  = ElementorSettings::mask( Support::arr( $old[ $id ]['element']['settings'] ?? null ) );
-			$now  = ElementorSettings::mask( Support::arr( $entry['element']['settings'] ?? null ) );
-			$keys = array();
-			foreach ( array_unique( array_merge( array_keys( $was ), array_keys( $now ) ) ) as $key ) {
-				if ( ( $was[ $key ] ?? null ) !== ( $now[ $key ] ?? null ) ) {
-					$keys[] = (string) $key;
-				}
-			}
-			foreach ( ElementorSettings::describe( ElementorSettings::controls( self::type_of( $entry['element'] ) ), $keys, $was, $now ) as $line ) {
+			$type = self::type_of( $entry['element'] );
+			$was  = Support::arr( $old[ $id ]['element']['settings'] ?? null );
+			$now  = Support::arr( $entry['element']['settings'] ?? null );
+			foreach ( ElementorSettings::describe( $type, ElementorSettings::controls( $type ), ElementorSettings::changed_keys( $was, $now ), ElementorSettings::mask( $was ), ElementorSettings::mask( $now ), true ) as $line ) {
 				$lines[] = $name . '. ' . $line;
 			}
 		}
@@ -407,6 +430,12 @@ final class ElementorTree {
 			/* translators: 1: element, 2: what changes in it */
 			$this->lines[] = sprintf( __( 'Change %1$s. %2$s', 'site-switchboard' ), $name, $line );
 		}
+		foreach ( $change['whole'] as $line ) {
+			/* translators: 1: element, 2: what changes in it */
+			$this->details[] = sprintf( __( 'Change %1$s. %2$s', 'site-switchboard' ), $name, $line );
+		}
+		$this->code   = $this->code || array_intersect_key( ElementorSettings::code_in( self::type_of( $element ), $change['settings'] ), array_flip( $change['keys'] ) );
+		$this->masked = $this->masked || $change['masked'];
 		return null;
 	}
 
@@ -425,10 +454,6 @@ final class ElementorTree {
 		if ( ElementorSettings::is_nested( $name ) ) {
 			/* translators: %s: widget type */
 			return Support::error( 'nested_widget', sprintf( __( '"%s" keeps other elements inside its items, so add it in the Elementor editor or duplicate one that is already on the page. Nothing was changed.', 'site-switchboard' ), $name ), 409 );
-		}
-		$denied = ElementorSettings::may_add( $name );
-		if ( $denied ) {
-			return $denied;
 		}
 		$structure = in_array( $name, array( 'section', 'column', 'container' ), true );
 		$element   = $this->blank( $structure ? $name : 'widget', $structure ? '' : $name );
@@ -471,7 +496,12 @@ final class ElementorTree {
 		}
 		$this->created[] = $row;
 		/* translators: 1: element, 2: where it goes */
-		$this->lines[] = sprintf( __( 'Add %1$s at %2$s', 'site-switchboard' ), self::name( $element ), $this->place( (string) $element['id'] ) );
+		$line            = sprintf( __( 'Add %1$s at %2$s', 'site-switchboard' ), self::name( $element ), $this->place( (string) $element['id'] ) );
+		$this->lines[]   = $line;
+		$this->details[] = $line;
+		$this->detail_new( $element, $change['whole'] );
+		$this->code   = $this->code || ElementorSettings::code_in( $name, $change['settings'] );
+		$this->masked = $this->masked || $change['masked'];
 		return null;
 	}
 
@@ -506,7 +536,9 @@ final class ElementorTree {
 		$to = $this->place( $id );
 		if ( $from !== $to ) {
 			/* translators: 1: element, 2: where it was, 3: where it goes */
-			$this->lines[] = sprintf( __( 'Move %1$s from %2$s to %3$s', 'site-switchboard' ), self::name( $element ), $from, $to );
+			$line            = sprintf( __( 'Move %1$s from %2$s to %3$s', 'site-switchboard' ), self::name( $element ), $from, $to );
+			$this->lines[]   = $line;
+			$this->details[] = $line . self::inside( $element );
 		}
 		return null;
 	}
@@ -531,7 +563,7 @@ final class ElementorTree {
 				}
 				if ( ElementorSettings::is_typed( $type ) ) {
 					$error = ElementorSettings::typed_error( $name );
-				} elseif ( ElementorSettings::holds_code( $name, Support::arr( $element['settings'] ?? null ) ) ) {
+				} elseif ( ! ElementorSettings::may_place_code( $name ) && ElementorSettings::code_in( $name, Support::arr( $element['settings'] ?? null ) ) ) {
 					$error = ElementorSettings::code_error( self::name( $element ) );
 				}
 			}
@@ -561,7 +593,22 @@ final class ElementorTree {
 		}
 		$this->created[] = $row;
 		/* translators: 1: element, 2: where the copy goes */
-		$this->lines[] = sprintf( __( 'Copy %1$s to %2$s', 'site-switchboard' ), self::name( $source ), $this->place( (string) $copy['id'] ) );
+		$line            = sprintf( __( 'Copy %1$s to %2$s', 'site-switchboard' ), self::name( $source ), $this->place( (string) $copy['id'] ) );
+		$this->lines[]   = $line;
+		$this->details[] = $line . self::inside( $source );
+		self::walk(
+			array( $source ),
+			function ( array $element ): void {
+				$name     = self::type_of( $element );
+				$settings = Support::arr( $element['settings'] ?? null );
+				$keys     = array_keys( ElementorSettings::code_in( $name, $settings ) );
+				if ( $keys ) {
+					$this->detail_new( $element, ElementorSettings::describe( $name, ElementorSettings::controls( $name ), $keys, array(), ElementorSettings::mask( $settings ), true ) );
+					$this->code   = true;
+					$this->masked = $this->masked || ElementorSettings::hides( $settings, $keys );
+				}
+			}
+		);
 		return null;
 	}
 
@@ -574,28 +621,51 @@ final class ElementorTree {
 			return $path;
 		}
 		$element = $this->at( $path );
-		$inside  = array();
-		self::walk(
-			Support::arr( $element['elements'] ?? null ),
-			static function ( array $child ) use ( &$inside ): void {
-				if ( 'widget' === ( $child['elType'] ?? '' ) ) {
-					$inside[] = self::name( $child );
-				}
-			}
-		);
-		$error = $this->detach( $path );
+		$error   = $this->detach( $path );
 		if ( $error ) {
 			return $error;
 		}
 		/* translators: %s: element */
-		$line = sprintf( __( 'Remove %s', 'site-switchboard' ), self::name( $element ) );
-		if ( $inside ) {
-			$shown = implode( ', ', array_slice( $inside, 0, 8 ) ) . ( count( $inside ) > 8 ? ', …' : '' );
-			/* translators: 1: number of widgets, 2: their names */
-			$line .= ' ' . sprintf( _n( 'and the %1$d widget in it: %2$s', 'and the %1$d widgets in it: %2$s', count( $inside ), 'site-switchboard' ), count( $inside ), $shown );
-		}
-		$this->lines[] = $line;
+		$line            = sprintf( __( 'Remove %s', 'site-switchboard' ), self::name( $element ) );
+		$this->lines[]   = $line . self::inside( $element, 8 );
+		$this->details[] = $line . self::inside( $element );
 		return null;
+	}
+
+	/**
+	 * The widgets inside an element, to follow its name.
+	 *
+	 * @param array<string,mixed> $element
+	 * @param int                 $most    How many to name; 0 names all.
+	 */
+	private static function inside( array $element, int $most = 0 ): string {
+		$names = array();
+		self::walk(
+			Support::arr( $element['elements'] ?? null ),
+			static function ( array $child ) use ( &$names ): void {
+				if ( 'widget' === ( $child['elType'] ?? '' ) ) {
+					$names[] = self::name( $child );
+				}
+			}
+		);
+		if ( ! $names ) {
+			return '';
+		}
+		$shown = $most > 0 && count( $names ) > $most ? implode( ', ', array_slice( $names, 0, $most ) ) . ', …' : implode( ', ', $names );
+		/* translators: 1: number of widgets, 2: their names */
+		return ' ' . sprintf( _n( 'and the %1$d widget in it: %2$s', 'and the %1$d widgets in it: %2$s', count( $names ), 'site-switchboard' ), count( $names ), $shown );
+	}
+
+	/**
+	 * @param array<string,mixed> $element
+	 * @param array<int,string>   $settings What each of its settings holds.
+	 */
+	private function detail_new( array $element, array $settings ): void {
+		$name = self::name( $element );
+		foreach ( $settings as $line ) {
+			/* translators: 1: element, 2: one of its settings */
+			$this->details[] = sprintf( __( 'In the new %1$s. %2$s', 'site-switchboard' ), $name, $line );
+		}
 	}
 
 	/**
@@ -795,7 +865,8 @@ final class ElementorTree {
 		$this->set_settings( $section, $settings, array( 'structure' ) );
 		$line = __( 'The columns of that section get equal widths', 'site-switchboard' );
 		if ( end( $this->lines ) !== $line ) {
-			$this->lines[] = $line;
+			$this->lines[]   = $line;
+			$this->details[] = $line;
 		}
 	}
 

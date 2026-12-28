@@ -128,6 +128,7 @@ final class Screens {
 			'undone'          => array( 'success', __( 'Change undone.', 'site-switchboard' ) ),
 			'undo_failed'     => array( 'error', __( 'That change could not be undone.', 'site-switchboard' ) ),
 			'undo_code_in_use' => array( 'error', __( 'That change could not be undone: another coupon now uses the code it would restore. Change or remove that coupon first.', 'site-switchboard' ) ),
+			'undo_code_not_allowed' => array( 'error', __( 'That change was not undone: it would put back code, such as a script, that your account may not place. Ask an administrator who may post unfiltered HTML.', 'site-switchboard' ) ),
 			'session_undone'  => array( 'success', __( 'Session undone.', 'site-switchboard' ) ),
 			'session_nothing' => array( 'warning', __( 'Nothing in that session could be undone.', 'site-switchboard' ) ),
 			'undo_conflict'   => array( 'warning', __( 'Not undone: this was changed again after the agent\'s edit, and undoing it would overwrite the newer version. Check the change below and use Force undo if you still want it.', 'site-switchboard' ) ),

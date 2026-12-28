@@ -364,11 +364,76 @@ final class Elementor {
 	 * @param mixed $before
 	 */
 	public static function restore( string $id, $before ): bool {
-		if ( ! is_array( $before ) || ! isset( $before['fields'] ) || ! get_post( (int) $id ) || ! Journal::restore_post_parts( (int) $id, $before ) ) {
+		if ( ! is_array( $before ) || ! isset( $before['fields'] ) || ! get_post( (int) $id ) ) {
 			return false;
 		}
-		self::refresh( (int) $id );
+		if ( self::brings_back_code( (int) $id, $before ) ) {
+			return Journal::refuse( Journal::ERROR_CODE_NOT_ALLOWED );
+		}
+		return self::write_back( (int) $id, $before );
+	}
+
+	/**
+	 * @param array<string,mixed> $before
+	 */
+	private static function write_back( int $id, array $before ): bool {
+		if ( ! Journal::restore_post_parts( $id, $before ) ) {
+			return false;
+		}
+		self::refresh( $id );
 		return true;
+	}
+
+	/**
+	 * Whether undoing would put code on the page that isn't there now and
+	 * that the current user may not place.
+	 *
+	 * @param array<string,mixed> $before
+	 */
+	private static function brings_back_code( int $id, array $before ): bool {
+		if ( ! self::active() ) {
+			return ! ElementorSettings::may_place_code();
+		}
+		return (bool) array_diff( self::code_out_of_reach( $before ), self::code_out_of_reach( Journal::snapshot_post( $id ) ?? array() ) );
+	}
+
+	/**
+	 * The code in a stored page that the current user may not place.
+	 *
+	 * @param array<string,mixed> $snapshot
+	 * @return array<int,string>
+	 */
+	private static function code_out_of_reach( array $snapshot ): array {
+		$parts  = self::parts( $snapshot );
+		$groups = ElementorSettings::may_place_code() ? array() : ElementorSettings::code_in( '', $parts['settings'] );
+		ElementorTree::walk(
+			$parts['elements'],
+			static function ( array $element ) use ( &$groups ): void {
+				$name = ElementorTree::type_of( $element );
+				if ( ! ElementorSettings::may_place_code( $name ) ) {
+					$groups = array_merge( array_values( $groups ), array_values( ElementorSettings::code_in( $name, Support::arr( $element['settings'] ?? null ) ) ) );
+				}
+			}
+		);
+		return $groups ? array_merge( ...array_values( $groups ) ) : array();
+	}
+
+	/**
+	 * The elements and page settings a snapshot holds.
+	 *
+	 * @param array<string,mixed> $snapshot
+	 * @return array{elements:array<int,mixed>,settings:array<string,mixed>}
+	 */
+	private static function parts( array $snapshot ): array {
+		$meta     = Support::arr( $snapshot['meta'] ?? null );
+		$settings = Support::arr( $meta['_elementor_page_settings'][0] ?? null );
+		if ( isset( $meta['_wp_page_template'][0] ) ) {
+			$settings['template'] = $meta['_wp_page_template'][0];
+		}
+		return array(
+			'elements' => Support::arr( json_decode( (string) ( $meta['_elementor_data'][0] ?? '' ), true ) ),
+			'settings' => $settings,
+		);
 	}
 
 	/**
@@ -650,7 +715,7 @@ final class Elementor {
 			'label' => $label,
 			'kind'  => (string) $control['type'],
 		);
-		$default = $control['default'] ?? '';
+		$default = ElementorSettings::default_of( $id, $control );
 		if ( isset( $control['fields'] ) ) {
 			$fields = array();
 			foreach ( (array) $control['fields'] as $key => $field ) {
@@ -801,7 +866,7 @@ final class Elementor {
 	public static function put_back( int $id, ?array $before ): \WP_Error {
 		list( $before ) = Journal::touched( $before, Journal::snapshot_post( $id ) );
 		if ( is_array( $before ) ) {
-			self::restore( (string) $id, $before );
+			self::write_back( $id, $before );
 		}
 		return Support::error( 'elementor_save_failed', __( 'Elementor did not save this the way it was asked to, so it was put back as it was. Nothing was changed.', 'site-switchboard' ), 500 );
 	}
@@ -911,7 +976,18 @@ final class Elementor {
 	 */
 	public static function preview_page( $input = null ): ?array {
 		$prepared = self::prepare( Support::arr( $input ) );
-		return is_wp_error( $prepared ) ? null : self::describe( $prepared['post'], $prepared['tree']->lines() );
+		if ( is_wp_error( $prepared ) ) {
+			return null;
+		}
+		$tree  = $prepared['tree'];
+		$facts = array();
+		if ( $tree->adds_code() ) {
+			$facts[] = array( __( 'Contains code', 'site-switchboard' ), __( 'This puts code on the page, which can run in a visitor\'s browser. It is marked and shown in full below: read it before you approve.', 'site-switchboard' ) );
+		}
+		if ( $tree->hides() ) {
+			$facts[] = array( __( 'Partly hidden', 'site-switchboard' ), __( 'Contact details or secrets are masked below. The request\'s own input on the Approvals screen shows what was sent; for a copied element, open the page in Elementor.', 'site-switchboard' ) );
+		}
+		return self::describe( $prepared['post'], $tree->details(), $facts );
 	}
 
 	/**
@@ -924,10 +1000,11 @@ final class Elementor {
 	}
 
 	/**
-	 * @param array<int,string> $lines
+	 * @param array<int,string>            $lines
+	 * @param array<int,array<int,string>> $notes Facts the owner has to see first.
 	 * @return array<string,mixed>
 	 */
-	private static function describe( \WP_Post $post, array $lines ): array {
+	private static function describe( \WP_Post $post, array $lines, array $notes = array() ): array {
 		$status = get_post_status_object( $post->post_status );
 		$live   = in_array( $post->post_status, Posts::PUBLISHING, true );
 		$facts  = array(
@@ -942,7 +1019,7 @@ final class Elementor {
 		return array(
 			'kind'  => 'elementor',
 			'title' => __( 'Changes to an Elementor page', 'site-switchboard' ),
-			'facts' => $facts,
+			'facts' => array_merge( $facts, $notes ),
 			'lists' => array( array( __( 'What changes', 'site-switchboard' ), $lines ) ),
 		);
 	}
@@ -958,15 +1035,9 @@ final class Elementor {
 	public static function history( array $before, array $after ): array {
 		$sides = array();
 		foreach ( array( $before, $after ) as $side ) {
-			$meta     = Support::arr( $side['meta'] ?? null );
-			$settings = Support::arr( $meta['_elementor_page_settings'][0] ?? null );
-			if ( isset( $meta['_wp_page_template'][0] ) ) {
-				$settings['template'] = $meta['_wp_page_template'][0];
-			}
-			$sides[] = array(
-				'elements' => Support::arr( json_decode( (string) ( $meta['_elementor_data'][0] ?? '' ), true ) ),
-				'settings' => self::active() ? ElementorSettings::mask( $settings ) : array(),
-			);
+			$parts             = self::parts( $side );
+			$parts['settings'] = self::active() ? ElementorSettings::mask( $parts['settings'] ) : array();
+			$sides[]           = $parts;
 		}
 		return array(
 			'lines'  => self::active() ? ElementorTree::compare( $sides[0]['elements'], $sides[1]['elements'] ) : array( __( 'Turn Elementor on to see what changed.', 'site-switchboard' ) ),

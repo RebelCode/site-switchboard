@@ -192,10 +192,11 @@ final class ActivityScreen {
 			return;
 		}
 		$reasons = array(
-			Journal::ERROR_CHANGED_SINCE  => __( 'changed again after the agent\'s edit, so undoing it would overwrite the newer version. Use Force undo on the change to overwrite it anyway.', 'site-switchboard' ),
-			Journal::ERROR_RESTORE_FAILED => __( 'could not be put back.', 'site-switchboard' ),
-			Journal::ERROR_CODE_IN_USE    => __( 'could not be put back because another coupon now uses its code.', 'site-switchboard' ),
-			Journal::ERROR_NOT_REVERSIBLE => __( 'was made by another plugin\'s tool, which this plugin can record but not reverse. Undo it in that plugin if needed.', 'site-switchboard' ),
+			Journal::ERROR_CHANGED_SINCE    => __( 'changed again after the agent\'s edit, so undoing it would overwrite the newer version. Use Force undo on the change to overwrite it anyway.', 'site-switchboard' ),
+			Journal::ERROR_RESTORE_FAILED   => __( 'could not be put back.', 'site-switchboard' ),
+			Journal::ERROR_CODE_IN_USE      => __( 'could not be put back because another coupon now uses its code.', 'site-switchboard' ),
+			Journal::ERROR_CODE_NOT_ALLOWED => __( 'would put back code, such as a script, that your account may not place.', 'site-switchboard' ),
+			Journal::ERROR_NOT_REVERSIBLE   => __( 'was made by another plugin\'s tool, which this plugin can record but not reverse. Undo it in that plugin if needed.', 'site-switchboard' ),
 		);
 		echo '<div class="site-switchboard-undo-report"><p><strong>' . esc_html__( 'Left alone by the session undo:', 'site-switchboard' ) . '</strong></p><ul>';
 		foreach ( $report as $item ) {
