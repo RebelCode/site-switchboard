@@ -86,17 +86,18 @@ class Test_WellKnown_Conflicts extends TestCase {
 		update_option( 'active_plugins', array( 'easy-mcp-ai/easy-mcp-ai.php' ) );
 		$this->assertSame( array(), WellKnownConflicts::detected(), 'control' );
 
-		add_action(
-			'rest_api_init',
-			static function () {
-				register_rest_route( 'mcp', '/.well-known/oauth-authorization-server', array( 'methods' => 'GET', 'callback' => '__return_true', 'permission_callback' => '__return_true' ) );
-			}
-		);
+		$route = static function () {
+			register_rest_route( 'mcp', '/.well-known/oauth-authorization-server', array( 'methods' => 'GET', 'callback' => '__return_true', 'permission_callback' => '__return_true' ) );
+		};
+		add_action( 'rest_api_init', $route );
 		$GLOBALS['wp_rest_server'] = null;
 		rest_get_server();
+		$detected = WellKnownConflicts::detected();
 
-		$this->assertSame( array( 'easy-mcp-ai/easy-mcp-ai.php' => 'Easy MCP AI' ), WellKnownConflicts::detected() );
-		$GLOBALS['wp_rest_server'] = null;
+		// The adapter adds its routes to the first server of a process only, so a later test needs one that has them.
+		remove_action( 'rest_api_init', $route );
+		$this->fresh_rest_server();
+		$this->assertSame( array( 'easy-mcp-ai/easy-mcp-ai.php' => 'Easy MCP AI' ), $detected );
 	}
 
 	public function test_a_loopback_that_returns_another_servers_document_is_remembered_and_warns(): void {
