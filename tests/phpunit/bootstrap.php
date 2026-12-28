@@ -6,6 +6,7 @@ require_once dirname( __DIR__, 2 ) . '/vendor/yoast/phpunit-polyfills/phpunitpol
 define( 'WP_TESTS_PHPUNIT_POLYFILLS_PATH', dirname( __DIR__, 2 ) . '/vendor/yoast/phpunit-polyfills' );
 
 require_once $site_switchboard_tests_dir . '/includes/functions.php';
+require_once __DIR__ . '/stubs/clock.php';
 
 tests_add_filter(
 	'muplugins_loaded',

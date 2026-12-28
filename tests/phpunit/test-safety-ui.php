@@ -369,6 +369,7 @@ class Test_Safety_Ui extends TestCase {
 	}
 
 	public function test_every_tool_call_counts_toward_the_minute_limit(): void {
+		$this->hold_clock();
 		Settings::update( array( 'calls_per_minute' => 2 ) );
 		$tool = new class() {
 			public function get_observability_context(): array {
@@ -385,13 +386,73 @@ class Test_Safety_Ui extends TestCase {
 		$this->assertSame( 'site_switchboard_rate_limited', $third->get_error_code() );
 	}
 
-	public function test_a_write_counts_once_not_twice(): void {
-		Settings::update( array( 'calls_per_minute' => 2 ) );
-		$tool = new class() {
+	/**
+	 * @return object The tool of update-post, as the adapter passes it.
+	 */
+	private function write_tool() {
+		return new class() {
 			public function get_observability_context(): array {
 				return array( 'ability_name' => 'site-switchboard/update-post' );
 			}
 		};
+	}
+
+	/**
+	 * @return array<int,int> Calls counted, by minute.
+	 */
+	private function minute_counts(): array {
+		global $wpdb;
+		$counts = array();
+		foreach ( $wpdb->get_results( 'SELECT bucket, used FROM `' . Schema::table( 'counters' ) . "` WHERE bucket LIKE 'm:%'" ) as $row ) {
+			$counts[ (int) substr( strrchr( $row->bucket, ':' ), 1 ) ] = (int) $row->used;
+		}
+		ksort( $counts );
+		return $counts;
+	}
+
+	public function test_a_write_that_runs_past_the_minute_counts_once_in_the_minute_it_started(): void {
+		Settings::update( array( 'calls_per_minute' => 2 ) );
+		$tool    = $this->write_tool();
+		$post_id = self::factory()->post->create( array( 'post_title' => 'T', 'post_status' => 'draft' ) );
+		$minute  = 29000000;
+
+		$this->hold_clock( $minute * 60 + 59 );
+		$args = CallGuard::before_call( array( 'post_id' => $post_id, 'title' => 'T1' ), 'x', $tool );
+		$this->assertIsArray( $args );
+		$this->hold_clock( ( $minute + 1 ) * 60 );
+		$result = UpdatePost::execute( $args );
+		$this->assertIsArray( $result );
+		CallGuard::after_call( $result );
+
+		$this->assertSame( array( $minute => 1 ), $this->minute_counts() );
+	}
+
+	public function test_the_call_limit_starts_again_with_each_clock_minute(): void {
+		Settings::update( array( 'calls_per_minute' => 2 ) );
+		$tool    = $this->write_tool();
+		$post_id = self::factory()->post->create( array( 'post_title' => 'T', 'post_status' => 'draft' ) );
+		$minute  = 29000000;
+		$n       = 0;
+
+		foreach ( array( $minute * 60 + 59, ( $minute + 1 ) * 60 ) as $now ) {
+			$this->hold_clock( $now );
+			for ( $i = 1; $i <= 2; $i++ ) {
+				$args = CallGuard::before_call( array( 'post_id' => $post_id, 'title' => 'T' . ( ++$n ) ), 'x', $tool );
+				$this->assertIsArray( $args, "call $n runs" );
+				CallGuard::after_call( UpdatePost::execute( $args ) );
+			}
+			$over = CallGuard::before_call( array( 'post_id' => $post_id, 'title' => 'over' ), 'x', $tool );
+			$this->assertWPError( $over );
+			$this->assertSame( 'site_switchboard_rate_limited', $over->get_error_code() );
+			CallGuard::after_call( $over );
+		}
+		$this->assertSame( array( $minute => 2, $minute + 1 => 2 ), $this->minute_counts(), 'a refused call is not counted' );
+	}
+
+	public function test_a_write_counts_once_not_twice(): void {
+		Settings::update( array( 'calls_per_minute' => 2 ) );
+		$this->hold_clock();
+		$tool    = $this->write_tool();
 		$post_id = self::factory()->post->create( array( 'post_title' => 'T', 'post_status' => 'draft' ) );
 
 		for ( $i = 1; $i <= 2; $i++ ) {

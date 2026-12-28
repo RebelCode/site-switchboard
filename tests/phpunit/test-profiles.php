@@ -173,6 +173,7 @@ class Test_Profiles extends AbilitiesTestCase {
 	}
 
 	public function test_limits_are_counted_per_connection(): void {
+		$this->hold_clock();
 		$a = $this->profile( array( 'calls_per_minute' => 2 ) );
 		$b = $this->profile( array( 'calls_per_minute' => 2 ) );
 		Context::set( new Context( 's', 'same-client', $this->admin_id ) );

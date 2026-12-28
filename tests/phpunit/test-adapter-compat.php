@@ -232,6 +232,7 @@ class Test_Adapter_Compat extends TestCase {
 	}
 
 	public function test_the_per_minute_limit_applies_to_calls(): void {
+		$this->hold_clock();
 		Settings::update( array( 'calls_per_minute' => 2 ) );
 		list( $server, $session ) = $this->connect();
 
@@ -411,6 +412,7 @@ class Test_Adapter_Compat extends TestCase {
 	}
 
 	public function test_where_the_pre_execute_filter_is_missing_the_client_still_reads_why_a_call_was_refused(): void {
+		$this->hold_clock();
 		Settings::update( array( 'calls_per_minute' => 1 ) );
 		list( $server, $session ) = $this->connect();
 		remove_filter( 'wp_pre_execute_ability', array( \RebelCode\SiteSwitchboard\Safety\ExecutionGate::class, 'pre_execute' ), 1 );

@@ -129,6 +129,7 @@ class Test_Nested_Limits extends AddonTestCase {
 	}
 
 	public function test_the_tool_is_not_counted_again_after_an_ability_it_ran(): void {
+		$this->hold_clock();
 		Settings::update( array( 'calls_per_minute' => 2 ) );
 		$this->nested = static function () {
 			wp_get_ability( self::INNER )->execute( array() );

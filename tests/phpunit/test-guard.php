@@ -142,6 +142,7 @@ class Test_Guard extends TestCase {
 	}
 
 	public function test_per_minute_limit(): void {
+		$this->hold_clock();
 		Settings::update( array( 'calls_per_minute' => 2 ) );
 		Guard::check( 'site-switchboard/update-post', array(), false );
 		Guard::check( 'site-switchboard/update-post', array(), false );

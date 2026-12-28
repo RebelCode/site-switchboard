@@ -42,7 +42,16 @@ abstract class TestCase extends \WP_UnitTestCase {
 		}
 	}
 
+	/**
+	 * For a test of the per-minute limit, which starts again with each clock
+	 * minute. tear_down() lets the clock run again.
+	 */
+	protected function hold_clock( ?int $now = null ): void {
+		Clock::$now = $now ?? \time();
+	}
+
 	public function tear_down(): void {
+		Clock::$now = null;
 		Context::set( null );
 		\RebelCode\SiteSwitchboard\Auth\AppPasswordAuth::reset();
 		\RebelCode\SiteSwitchboard\Auth\RoleCeiling::deactivate();

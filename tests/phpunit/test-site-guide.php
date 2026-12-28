@@ -162,6 +162,7 @@ class Test_Site_Guide extends AbilitiesTestCase {
 	}
 
 	public function test_reading_the_resource_counts_toward_the_call_limit(): void {
+		$this->hold_clock();
 		\RebelCode\SiteSwitchboard\Settings::update( array( 'calls_per_minute' => 2 ) );
 		$connection = $this->connect();
 
