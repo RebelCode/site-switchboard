@@ -65,9 +65,14 @@ final class ElementorSettings {
 	 */
 	public static function controls( string $name ): array {
 		$type = self::type( $name );
-		if ( null === $type || self::is_typed( $type ) ) {
-			return array();
-		}
+		return null === $type || self::is_typed( $type ) ? array() : self::controls_of( $type );
+	}
+
+	/**
+	 * @param \Elementor\Controls_Stack $type An element, page or site style.
+	 * @return array<string,array<string,mixed>>
+	 */
+	public static function controls_of( $type ): array {
 		// Outside the editor Elementor keeps style controls apart and leaves them out unless asked.
 		$split = is_callable( array( Performance::class, 'set_use_style_controls' ) );
 		if ( $split ) {
@@ -80,7 +85,52 @@ final class ElementorSettings {
 				Performance::set_use_style_controls( false );
 			}
 		}
-		return (array) $stack['controls'] + (array) ( $stack['style_controls'] ?? array() );
+		return self::mark_printed( (array) $stack['controls'] + (array) ( $stack['style_controls'] ?? array() ) );
+	}
+
+	/**
+	 * Marks the controls that have no styles of their own and still end up in
+	 * the stylesheet, because another control's styles name them. The second
+	 * colour of a gradient is one.
+	 *
+	 * @param array<string,array<string,mixed>> $controls
+	 * @return array<string,array<string,mixed>>
+	 */
+	private static function mark_printed( array $controls ): array {
+		$css = '';
+		foreach ( $controls as $control ) {
+			foreach ( (array) ( $control['selectors'] ?? array() ) as $selector => $rule ) {
+				$css .= $selector . ' ' . ( is_string( $rule ) ? $rule : '' ) . ' ';
+			}
+		}
+		preg_match_all( '/(?:\{\{|\|\|) *([^.{}| ]+)\./', $css, $found );
+		$named = array_flip( $found[1] );
+		foreach ( $controls as $key => $control ) {
+			$name = (string) ( $control['name'] ?? $key );
+			if ( isset( $named[ $name ] ) || isset( $named[ (string) preg_replace( self::DEVICES, '', $name ) ] ) ) {
+				$controls[ $key ]['printed'] = true;
+			}
+			if ( isset( $control['fields'] ) ) {
+				$controls[ $key ]['fields'] = self::mark_printed( (array) $control['fields'] );
+			}
+		}
+		return $controls;
+	}
+
+	/**
+	 * @param array<string,mixed> $control
+	 */
+	private static function is_style( array $control ): bool {
+		return ! empty( $control['selectors'] ) || ! empty( $control['printed'] );
+	}
+
+	/**
+	 * Whether a name can stand in a selector without ending or widening it.
+	 *
+	 * @param mixed $name
+	 */
+	public static function is_plain_name( $name ): bool {
+		return null === $name || ( is_scalar( $name ) && 1 === preg_match( '/^[\w\x80-\xff-]*$/D', (string) $name ) );
 	}
 
 	/**
@@ -647,7 +697,7 @@ final class ElementorSettings {
 		if ( ! $empty && ! $may && self::is_code( $name, $key, $kind ) ) {
 			return self::code_error( $key );
 		}
-		$reason = self::unsafe( $value, $key, ! empty( $control['selectors'] ), $may );
+		$reason = self::unsafe( $value, $key, self::is_style( $control ), $may );
 		return null === $reason ? null : self::unsafe_error( $key, $reason );
 	}
 
@@ -786,8 +836,8 @@ final class ElementorSettings {
 	 * @param array<string,mixed> $settings
 	 * @return array<string,array<int,string>>
 	 */
-	public static function code_in( string $name, array $settings ): array {
-		$controls = self::controls( $name );
+	public static function code_in( string $name, array $settings, ?array $controls = null ): array {
+		$controls = $controls ?? self::controls( $name );
 		$found    = array();
 		foreach ( $settings as $key => $value ) {
 			$found[ (string) $key ] = self::code_parts( $name, (string) $key, self::control_of( $controls, (string) $key ), $value );
@@ -809,12 +859,16 @@ final class ElementorSettings {
 			$found  = array();
 			foreach ( $value as $item ) {
 				foreach ( is_array( $item ) ? $item : array() as $field => $part ) {
+					if ( '_id' === $field && ! self::is_plain_name( $part ) ) {
+						$found[] = '_id:' . Write::exact( $part );
+						continue;
+					}
 					$found = array_merge( $found, self::code_parts( $name, (string) $field, $fields[ $field ] ?? array(), $part ) );
 				}
 			}
 			return $found;
 		}
-		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, ! empty( $control['selectors'] ), false );
+		$is_code = self::DYNAMIC === $key || self::is_code( $name, $key, (string) ( $control['type'] ?? '' ) ) || null !== self::unsafe( $value, $key, self::is_style( $control ), false );
 		return $is_code ? array( $key . ':' . Write::exact( $value ) ) : array();
 	}
 
@@ -933,6 +987,9 @@ final class ElementorSettings {
 			if ( ! isset( $was[ $id ] ) ) {
 				/* translators: %s: list item */
 				$lines[] = sprintf( __( '%s: added', 'site-switchboard' ), $item );
+			}
+			if ( ! isset( $was[ $id ] ) && ! self::is_plain_name( $new['_id'] ?? '' ) ) {
+				$lines[] = $item . '. ' . self::line( __( 'Its name in the stylesheet', 'site-switchboard' ), null, $new['_id'], true, $whole );
 			}
 			foreach ( self::describe( $name, $fields, array_values( array_diff( self::changed_keys( $old, $new ), array( '_id' ) ) ), $old, $new, $whole, array( Support::arr( $stored[0][ $id ] ?? null ), Support::arr( $stored[1][ $id ] ?? null ) ) ) as $line ) {
 				$lines[] = $item . '. ' . $line;

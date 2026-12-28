@@ -313,7 +313,8 @@ final class ElementorKit {
 					continue;
 				}
 				$kit     = self::kit();
-				$default = is_wp_error( $kit ) ? array() : Support::arr( $kit->get_controls( $list )['default'] ?? null );
+				$control = is_wp_error( $kit ) ? array() : ( ElementorSettings::controls_of( $kit )[ $list ] ?? array() );
+				$default = Support::arr( $control['default'] ?? null );
 				$old     = array_column( Support::arr( $before[ $list ] ?? $default ), null, '_id' );
 				$new     = array_column( Support::arr( $after[ $list ] ?? $default ), null, '_id' );
 				foreach ( array_diff_key( $old, $new ) as $id => $item ) {
@@ -321,9 +322,10 @@ final class ElementorKit {
 					$lines[] = sprintf( __( 'Removed %s', 'site-switchboard' ), (string) ( $item['title'] ?? $id ) );
 				}
 				foreach ( $new as $id => $item ) {
+					$code = (bool) ElementorSettings::code_in( '', array( $list => array( $old[ $id ] ?? array(), $item ) ), array( $list => $control ) );
 					unset( $item['_id'] );
 					if ( ! isset( $old[ $id ] ) ) {
-						$lines[] = self::added_line( $kind, $item );
+						$lines[] = self::marked( self::added_line( $kind, $item + ( ElementorSettings::is_plain_name( $id ) ? array() : array( 'id' => $id ) ) ), $code );
 						continue;
 					}
 					$was  = array_diff_key( $old[ $id ], array( '_id' => '' ) );
@@ -336,12 +338,17 @@ final class ElementorKit {
 						ARRAY_FILTER_USE_BOTH
 					);
 					if ( $diff ) {
-						$lines[] = self::changed_line( $kind, (string) ( $was['title'] ?? $id ), $was, $diff );
+						$lines[] = self::marked( self::changed_line( $kind, (string) ( $was['title'] ?? $id ), $was, $diff ), $code );
 					}
 				}
 			}
 		}
 		return $lines;
+	}
+
+	private static function marked( string $line, bool $code ): string {
+		/* translators: %s: setting name */
+		return $code ? sprintf( __( '%s (contains code)', 'site-switchboard' ), $line ) : $line;
 	}
 
 	/**

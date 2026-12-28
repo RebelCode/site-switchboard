@@ -551,7 +551,17 @@ final class Elementor {
 		}
 		$now  = Journal::snapshot_post( $id ) ?? array();
 		$then = array( 'meta' => Support::arr( $before['meta'] ?? null ) + Support::arr( $now['meta'] ?? null ) );
-		return self::adds( self::code_out_of_reach( $then ), self::is_built( $then ) && ! self::is_built( $now ) ? array() : self::code_out_of_reach( $now ) );
+
+		$controls = self::page_controls( Plugin::$instance->documents->get( $id, false ) );
+		return self::adds( self::code_out_of_reach( $then, $controls ), self::is_built( $then ) && ! self::is_built( $now ) ? array() : self::code_out_of_reach( $now, $controls ) );
+	}
+
+	/**
+	 * @param mixed $document
+	 * @return array<string,array<string,mixed>>
+	 */
+	private static function page_controls( $document ): array {
+		return $document instanceof Document ? ElementorSettings::controls_of( $document ) : array();
 	}
 
 	/**
@@ -575,26 +585,28 @@ final class Elementor {
 	 * All the code visitors get from a page: in its design, and in its own
 	 * text.
 	 *
-	 * @param array<string,mixed> $snapshot
+	 * @param array<string,mixed>               $snapshot
+	 * @param array<string,array<string,mixed>> $controls
 	 * @return array<int,string>
 	 */
-	private static function code_on_page( array $snapshot ): array {
+	private static function code_on_page( array $snapshot, array $controls ): array {
 		$text = ElementorSettings::code_in( '', array_intersect_key( Support::arr( $snapshot['fields'] ?? null ), array_flip( array( 'post_title', 'post_content', 'post_excerpt' ) ) ) );
-		return array_merge( self::is_built( $snapshot ) ? self::code_out_of_reach( $snapshot, true ) : array(), ...array_values( $text ) );
+		return array_merge( self::is_built( $snapshot ) ? self::code_out_of_reach( $snapshot, $controls, true ) : array(), ...array_values( $text ) );
 	}
 
 	/**
 	 * The code in a stored page that the current user may not place.
 	 *
-	 * @param array<string,mixed> $snapshot
+	 * @param array<string,mixed>               $snapshot
+	 * @param array<string,array<string,mixed>> $controls Those of the page settings.
 	 * @return array<int,string>
 	 */
-	private static function code_out_of_reach( array $snapshot, bool $all = false ): array {
+	private static function code_out_of_reach( array $snapshot, array $controls, bool $all = false ): array {
 		$parts  = self::parts( $snapshot );
 		$groups = array();
 		if ( $all || ! ElementorSettings::may_place_code() ) {
-			$groups   = ElementorSettings::code_in( '', $parts['settings'] );
-			$groups[] = ElementorParts::code_in( self::other_fields( $snapshot ) );
+			$groups   = ElementorSettings::code_in( '', $parts['settings'], $controls );
+			$groups[] = ElementorParts::code_in_fields( self::other_fields( $snapshot ) );
 		}
 		ElementorTree::walk(
 			$parts['elements'],
@@ -1221,7 +1233,7 @@ final class Elementor {
 		}
 		$document = Plugin::$instance->documents->get( $post->ID, false );
 		$is_kit   = $document instanceof Kit;
-		$controls = array( 'template' => array( 'label' => __( 'Page layout', 'site-switchboard' ) ) ) + ( $document instanceof Document ? (array) $document->get_controls() : array() );
+		$controls = array( 'template' => array( 'label' => __( 'Page layout', 'site-switchboard' ) ) ) + self::page_controls( $document );
 		$lists    = array_flip( array_merge( ...array_values( ElementorKit::LISTS ) ) );
 		$seen     = array_map( array( __CLASS__, 'seen' ), $sides );
 		$layouts  = $document instanceof Document ? self::templates( $document ) : array();
@@ -1229,7 +1241,7 @@ final class Elementor {
 			$seen[ $side ]['settings']['template'] = $layouts[ $parts['settings']['template'] ] ?? $parts['settings']['template'];
 		}
 		$masked = false;
-		$lines    = array_merge(
+		$lines  = array_merge(
 			self::page_lines( $sides[0], $sides[1], $masked ),
 			ElementorTree::compare( $seen[0]['elements'], $seen[1]['elements'], $masked ),
 			ElementorKit::compare( ElementorSettings::mask( $seen[0]['settings'] ), ElementorSettings::mask( $seen[1]['settings'] ) ),
@@ -1241,7 +1253,7 @@ final class Elementor {
 		if ( $is_kit ) {
 			$facts[] = ElementorKit::reach();
 		}
-		$code = array_map( array( __CLASS__, 'code_on_page' ), $sides );
+		$code = array( self::code_on_page( $sides[0], $controls ), self::code_on_page( $sides[1], $controls ) );
 		if ( self::adds( $code[1], $code[0] ) ) {
 			$facts[] = self::code_fact();
 		} elseif ( $code[1] ) {
@@ -1311,6 +1323,9 @@ final class Elementor {
 			foreach ( $fields as $key => $value ) {
 				$name                       = str_replace( '_elementor_', '', (string) $key );
 				$controls[ $name ]['label'] = $labels[ $key ] ?? '';
+				if ( ElementorParts::code_in_fields( array( $key => $value ) ) ) {
+					$controls[ $name ]['type'] = 'code';
+				}
 				$sides[ $side ][ $name ]    = '_elementor_conditions' === $key ? self::places( $value ) : ElementorParts::readable( $value );
 			}
 		}

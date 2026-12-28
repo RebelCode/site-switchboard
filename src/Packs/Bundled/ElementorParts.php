@@ -18,17 +18,21 @@ final class ElementorParts {
 
 	/** Compared as the element itself, or on its own. */
 	private const OWN = array( 'id', 'elType', 'widgetType', 'settings', 'elements' );
+	/** An element's id, when it holds more than a name. */
+	private const ID = 'element_id';
 
 	/**
 	 * The parts of an element that are neither settings nor children. Empty
-	 * ones are left out, because Elementor adds and drops them on a save.
+	 * ones are left out, because Elementor adds and drops them on a save. Its
+	 * id is one when it would break out of the selectors it is printed in.
 	 *
 	 * @param array<string,mixed> $element
 	 * @return array<string,mixed>
 	 */
 	public static function of( array $element ): array {
+		$id = $element['id'] ?? null;
 		return array_filter(
-			array_diff_key( $element, array_flip( self::OWN ) ),
+			array_diff_key( $element, array_flip( self::OWN ) ) + ( ElementorSettings::is_plain_name( $id ) ? array() : array( self::ID => $id ) ),
 			static function ( $value ): bool {
 				return ! in_array( $value, array( null, false, '', array() ), true );
 			}
@@ -48,6 +52,7 @@ final class ElementorParts {
 			'isInner'      => array( 'label' => __( 'Inner element', 'site-switchboard' ) ),
 			'isLocked'     => array( 'label' => __( 'Locked in the editor', 'site-switchboard' ) ),
 			'editor_title' => array( 'label' => __( 'Name in the editor', 'site-switchboard' ) ),
+			self::ID       => array( 'label' => __( 'Its name in the stylesheet', 'site-switchboard' ) ),
 		);
 		$styles   = array( self::styles( $was['styles'] ?? null, $controls ), self::styles( $now['styles'] ?? null, $controls ) );
 		$sides    = array();
@@ -97,6 +102,16 @@ final class ElementorParts {
 		$flat = array();
 		foreach ( Support::arr( $styles ) as $id => $style ) {
 			$style = Support::arr( $style );
+			foreach ( array_diff( self::printed( 'styles' ), array( 'state' ) ) as $name ) {
+				if ( ! ElementorSettings::is_plain_name( $style[ $name ] ?? null ) ) {
+					$key              = $id . ' ' . $name;
+					$flat[ $key ]     = $style[ $name ];
+					$controls[ $key ] = array(
+						'label' => __( 'Its name in the stylesheet', 'site-switchboard' ),
+						'type'  => 'code',
+					);
+				}
+			}
 			foreach ( Support::arr( $style['variants'] ?? null ) as $variant ) {
 				$variant = Support::arr( $variant );
 				$meta    = Support::arr( $variant['meta'] ?? null );
@@ -114,7 +129,7 @@ final class ElementorParts {
 					$flat[ $key ]     = self::readable( $value );
 					$controls[ $key ] = array(
 						'label' => $where ? $label . ' (' . implode( ', ', $where ) . ')' : $label,
-						'type'  => self::code_in( $value, (string) $name, true ) ? 'code' : '',
+						'type'  => self::code_in( $value, (string) $name, true ) || ! ElementorSettings::is_plain_name( $meta['state'] ?? null ) ? 'code' : '',
 					);
 				}
 			}
@@ -147,24 +162,79 @@ final class ElementorParts {
 	}
 
 	/**
-	 * Each piece of code in a stored value: custom CSS, scripts, and a style
-	 * property that breaks out of its rule.
+	 * The names Elementor prints in a selector from a field that ends up in
+	 * the stylesheet. Null for a field that doesn't.
 	 *
-	 * @param mixed $value
+	 * @return array<int,string>|null
+	 */
+	private static function printed( string $field ): ?array {
+		$field = str_replace( '_elementor_', '', $field );
+		if ( 'global_variables' === $field ) {
+			return array();
+		}
+		if ( 1 === preg_match( '/^(?:global_class|default_style)/', $field ) ) {
+			return array( 'id', 'cssName', 'state', 'label' );
+		}
+		return array(
+			'styles' => array( 'id', 'cssName', 'state' ),
+			self::ID => array( self::ID ),
+			'props'  => array(),
+		)[ $field ] ?? null;
+	}
+
+	/**
+	 * Each piece of code in the fields of a page. Elementor loses a layer of
+	 * backslashes when it copies a field, so what one turns into counts too.
+	 *
+	 * @param array<string,mixed> $fields
 	 * @return array<int,string>
 	 */
-	public static function code_in( $value, string $key = '', bool $style = false ): array {
+	public static function code_in_fields( array $fields ): array {
+		$found = array();
+		foreach ( $fields as $key => $value ) {
+			$code    = self::code_in( $value, (string) $key );
+			$found[] = $code;
+			$found[] = is_string( $value ) ? array_diff( self::code_in( wp_unslash( $value ), (string) $key ), $code ) : array();
+		}
+		return array_merge( array(), ...$found );
+	}
+
+	/**
+	 * Each piece of code in a stored value: custom CSS, scripts, and a value
+	 * or name that breaks out of its place in the stylesheet.
+	 *
+	 * @param mixed             $value
+	 * @param bool              $style Whether the value ends up in the stylesheet.
+	 * @param array<int,string> $names The keys whose values are printed in a selector.
+	 * @return array<int,string>
+	 */
+	public static function code_in( $value, string $key = '', bool $style = false, array $names = array() ): array {
 		$css = 'custom_css' === $key ? self::css( $value ) ?? $value : null;
 		if ( is_string( $css ) ) {
 			return '' === trim( $css ) ? array() : array( 'custom_css:' . $css );
 		}
-		$value = self::unpack( $value );
-		if ( ! is_array( $value ) ) {
-			return ElementorSettings::is_unsafe( $value, $key, $style ) ? array( $key . ':' . $value ) : array();
+		// In a stylesheet, JSON is printed as it is.
+		$value   = $style ? $value : self::unpack( $value );
+		$printed = self::printed( $key );
+		if ( ! $style && ! is_array( $value ) && self::ID !== $key ) {
+			$printed = null; // Elementor prints nothing from a field it can't read.
 		}
-		$found = array();
+		$style = $style || null !== $printed;
+		$names = $printed ?? $names;
+		if ( ! is_array( $value ) ) {
+			// Elementor drops these from a variable, which can join what was around them.
+			$joined = $style && is_string( $value ) ? (string) preg_replace( '/%[a-f0-9]{2}/i', '', $value ) : $value;
+			$unsafe = ElementorSettings::is_unsafe( $value, $key, $style ) || ElementorSettings::is_unsafe( $joined, $key, $style );
+			return $unsafe || ( in_array( $key, $names, true ) && ! ElementorSettings::is_plain_name( $value ) ) ? array( $key . ':' . $value ) : array();
+		}
+		$is_map = 0 === strpos( str_replace( '_elementor_', '', $key ), 'global_classes_labels' );
+		$found  = array();
 		foreach ( $value as $name => $item ) {
-			$found[] = self::code_in( $item, is_string( $name ) && 'value' !== $name ? $name : $key, $style || 'props' === $name );
+			if ( is_string( $name ) && ElementorSettings::is_unsafe( $name, '', $style ) ) {
+				$found[] = array( 'name:' . $name );
+			}
+			$inner   = is_string( $name ) && 'value' !== $name ? $name : $key;
+			$found[] = self::code_in( $item, $is_map ? 'label' : $inner, $style, $names );
 		}
 		return $found ? array_merge( ...$found ) : array();
 	}

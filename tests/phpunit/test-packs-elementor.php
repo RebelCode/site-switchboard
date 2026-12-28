@@ -1788,6 +1788,158 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 	}
 
 	/**
+	 * @param array<string,mixed> $fields
+	 */
+	private function site_style( array $fields ): void {
+		foreach ( $fields as $key => $value ) {
+			update_post_meta( $this->kit, $key, wp_slash( $value ) );
+		}
+		Plugin::$instance->documents->get( $this->kit, false );
+	}
+
+	private function variables( string $value, string $label = 'brand', string $id = 'e-gv-1', array $more = array() ): array {
+		$variable = $more + array(
+			'type'  => 'global-color-variable',
+			'label' => $label,
+			'value' => $value,
+			'order' => 1,
+		);
+		return array(
+			'_elementor_global_variables' => (string) wp_json_encode(
+				array(
+					'data'      => array( $id => $variable ),
+					'watermark' => 1,
+					'version'   => 1,
+				)
+			),
+		);
+	}
+
+	private function global_class( array $class, string $label = 'button-large' ): array {
+		$variant = array(
+			'meta'  => array( 'breakpoint' => 'desktop', 'state' => $class['state'] ?? null ),
+			'props' => array( 'color' => array( '$$type' => 'color', 'value' => $class['color'] ?? 'red' ) ),
+		);
+		$item    = array( 'id' => 'g-1', 'type' => 'class', 'label' => $label, 'variants' => array( $variant ) );
+		return array(
+			'_elementor_global_classes'        => (string) wp_json_encode( array( 'items' => array( 'g-1' => $item ), 'order' => array( 'g-1' ) ) ),
+			'_elementor_global_classes_labels' => array( 'g-1' => $label ),
+			'_elementor_global_classes_order'  => array( 'order' => array( 'g-1' ) ),
+		);
+	}
+
+	private function colors( string $color, string $id = 'brand1' ): array {
+		return array( '_elementor_page_settings' => array( 'custom_colors' => array( array( '_id' => $id, 'title' => 'Brand', 'color' => $color ) ) ) );
+	}
+
+	public function test_a_site_style_that_breaks_out_of_the_stylesheet_counts_as_code(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-sheet', 'app-password', $this->admin_id, 'cred' ) );
+		$out   = 'red;} body{display:none';
+		$cases = array(
+			'variable value'        => array( $this->variables( $out ), $this->variables( 'red' ) ),
+			'variable JSON value'   => array( $this->variables( '{}' ), $this->variables( 'red' ) ),
+			'variable octets'       => array( $this->variables( 'red/%aa*' ), $this->variables( 'red' ) ),
+			'variable once copied'  => array( array( '_elementor_global_variables' => addslashes( addslashes( $this->variables( $out )['_elementor_global_variables'] ) ) ), $this->variables( 'red' ) ),
+			'variable label'        => array( $this->variables( 'red', 'a:red;} body{color' ), $this->variables( 'red' ) ),
+			'deleted variable id'   => array( $this->variables( 'red', 'brand', 'a:red;} body{color', array( 'deleted_at' => '2026-01-01 00:00:00' ) ), $this->variables( 'red' ) ),
+			'class property'        => array( $this->global_class( array( 'color' => $out ) ), $this->global_class( array() ) ),
+			'class state'           => array( $this->global_class( array( 'state' => ', body' ) ), $this->global_class( array() ) ),
+			'class label'           => array( $this->global_class( array(), 'button-large, body' ), $this->global_class( array() ) ),
+			'class label on its own' => array( array( '_elementor_global_classes_labels' => array( 'g-1' => 'a, body' ) ), array( '_elementor_global_classes_labels' => array( 'g-1' => 'a' ) ) ),
+			'colour'                => array( $this->colors( $out ), $this->colors( '#112233' ) ),
+			'colour id'             => array( $this->colors( '#112233', 'a:red;} body{color' ), $this->colors( '#112233' ) ),
+		);
+		foreach ( $cases as $what => list( $then, $now ) ) {
+			$this->site_style( $then );
+			$revision = $this->revision( $this->kit );
+			$this->site_style( $now );
+			$this->assertRefused( 'code_not_allowed', $this->without_code_rights( fn() => $this->put_back( $this->kit, $revision ) ), $this->kit, $this->state( $this->kit ) );
+			list( , $lines, $facts ) = $this->card( $this->put_back( $this->kit, $revision ) );
+			$this->assertLine( '(contains code)', $lines );
+			$this->assertStringContainsString( 'puts code', $facts['Contains code'] ?? '', $what );
+		}
+	}
+
+	public function test_ordinary_values_in_the_site_style_are_not_code(): void {
+		$this->grant_network_power();
+		Context::set( new Context( 'elementor-ordinary', 'app-password', $this->admin_id, 'cred' ) );
+		$cases = array(
+			array( $this->variables( '#112233' ), $this->variables( 'rgba(10, 20, 30, 0.5)', 'brand-2' ) ),
+			array( $this->variables( 'clamp(1rem, 2vw + 1rem, 3rem)', 'größe_1' ), $this->variables( '100%' ) ),
+			array( $this->variables( "'Open Sans', sans-serif" ), $this->variables( '"Open Sans"' ) ),
+			array( $this->variables( '"Open Sans"' ), $this->variables( 'Lora', 'brand', 'e-gv-1', array( 'deleted_at' => '2026-01-01 00:00:00' ) ) ),
+			array( $this->global_class( array( 'state' => 'focus-visible', 'color' => 'hsl(120deg 75% 25%)' ), 'DUP_card1' ), $this->global_class( array( 'state' => 'e--selected' ), 'card' ) ),
+			array( $this->colors( '#11223344' ), $this->colors( 'rgb(1, 2, 3)', 'a1b2c3d' ) ),
+		);
+		foreach ( $cases as $what => list( $then, $now ) ) {
+			$this->site_style( $then );
+			$revision = $this->revision( $this->kit );
+			$this->site_style( $now );
+			$held = $this->without_code_rights( fn() => $this->put_back( $this->kit, $revision ) );
+			$this->assertWPError( $held );
+			$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $what . ': ' . $held->get_error_message() );
+			list( , $lines, $facts ) = $this->card( $held );
+			$this->assertNotSame( array(), $lines );
+			$this->assertStringNotContainsString( 'contains code', implode( "\n", $lines ) );
+			$this->assertArrayNotHasKey( 'Contains code', $facts );
+		}
+	}
+
+	private function stylesheet( int $id ): string {
+		Plugin::$instance->documents->get( $id, false );
+		return (string) ( new \Elementor\Core\Files\CSS\Post( $id ) )->get_content();
+	}
+
+	public function test_a_design_that_breaks_out_of_the_stylesheet_counts_as_code(): void {
+		$this->grant_network_power();
+		$this->require_approval();
+		Context::set( new Context( 'elementor-design-sheet', 'app-password', $this->admin_id, 'cred' ) );
+		$out      = 'red;} body{display:none';
+		$button   = static function ( string $color, string $id = 'butt001' ): array {
+			return array( self::box( 'box0001', 'container', array( self::widget( $id, 'button', array( 'text' => 'Go', 'background_background' => 'gradient', 'background_color' => 'blue', 'background_color_b' => $color ) ) ) ) );
+		};
+		$icons    = static function ( string $id ): array {
+			return array( self::box( 'box0001', 'container', array( self::widget( 'soci001', 'social-icons', array( 'social_icon_list' => array( array( '_id' => $id, 'item_icon_color' => 'custom', 'item_icon_primary_color' => 'red', 'social_icon' => array( 'value' => 'fab fa-x', 'library' => 'fa-brands' ) ) ) ) ) ) ) );
+		};
+		$state    = $this->typed( '' );
+		$css_name = $this->typed( '' );
+		$state[0]['elements'][0]['styles']['e-typed01-1']['variants'][0]['meta']['state'] = ', body';
+		$css_name[0]['elements'][0]['styles']['e-typed01-1']['cssName']                   = 'a, body';
+
+		$cases = array(
+			'second gradient colour' => array( $button( $out ), $button( 'red' ), 'body{display:none' ),
+			'element id'             => array( $button( 'red', 'a{color:red} body' ), $button( 'red' ), 'a{color:red} body' ),
+			'list item id'           => array( $icons( 'a{color:red} body' ), $icons( 'item001' ), 'a{color:red} body' ),
+			'state'                  => array( $state, $this->typed( '' ), '' ),
+			'class name'             => array( $css_name, $this->typed( '' ), '' ),
+		);
+		foreach ( $cases as $what => list( $then, $now, $printed ) ) {
+			list( $id, $revision ) = $this->page_and_revision( $now, $then );
+			if ( '' !== $printed ) {
+				$this->design( $id, $then );
+				$this->assertStringContainsString( $printed, $this->stylesheet( $id ), 'control: Elementor prints the ' . $what );
+				$this->design( $id, $now );
+			}
+			$this->assertRefused( 'code_not_allowed', $this->without_code_rights( fn() => $this->put_back( $id, $revision ) ), $id, $this->state( $id ) );
+			list( , $lines, $facts ) = $this->card( $this->put_back( $id, $revision ) );
+			$this->assertLine( '(contains code)', $lines );
+			$this->assertStringContainsString( 'puts code', $facts['Contains code'] ?? '', $what );
+		}
+	}
+
+	public function test_an_edit_cannot_break_out_of_the_stylesheet_through_a_gradient(): void {
+		$this->grant_network_power();
+		$id    = $this->build( $this->heading( 'Now' ) );
+		$state = $this->state( $id );
+		$edit  = function ( string $color ) use ( $id ) {
+			return $this->change( $id, array( array( 'op' => 'update', 'id' => 'box0001', 'settings' => array( 'background_background' => 'gradient', 'background_color' => 'blue', 'background_color_b' => $color ) ) ) );
+		};
+		$this->assertRefused( 'unsafe_value', $this->without_code_rights( fn() => $edit( 'red;} body{display:none' ) ), $id, $state );
+		$this->assertOk( $this->without_code_rights( fn() => $edit( 'rgba(1, 2, 3, 0.5)' ) ) );
+	}
+
+	/**
 	 * @return array{0:mixed,1:string,2:mixed} The error, without the id in it.
 	 */
 	private function refusal( int $page, array $operations, int $file ): array {
