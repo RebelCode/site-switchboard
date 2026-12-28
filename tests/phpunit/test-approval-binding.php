@@ -521,6 +521,91 @@ class Test_Approval_Binding extends TestCase {
 		$this->assertNotSame( $before, StateVersion::of( 'site-switchboard/update-post', $unknown ), 'an unknown taxonomy binds the whole post' );
 	}
 
+	/**
+	 * @return array<string,array{0:callable,1?:bool}> A change to a draft, and whether the approval to publish it still counts.
+	 */
+	public function data_changes_to_a_draft(): array {
+		$column = static function ( string $column ): callable {
+			return static function ( int $id ) use ( $column ): void {
+				$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->posts, array( $column => 'theirs' ), array( 'ID' => $id ) );
+				clean_post_cache( $id );
+			};
+		};
+		$meta   = static function ( string $key, $value ): callable {
+			return static function ( int $id ) use ( $key, $value ): void {
+				update_post_meta( $id, $key, $value );
+			};
+		};
+		return array(
+			'title'             => array( $column( 'post_title' ) ),
+			'content'           => array( $column( 'post_content' ) ),
+			'excerpt'           => array( $column( 'post_excerpt' ) ),
+			'slug'              => array( $column( 'post_name' ) ),
+			'new custom field'  => array( $meta( 'site_switchboard_bind_link', 'https://example.net/' ) ),
+			'custom field'      => array( $meta( 'site_switchboard_bind_colour', 'green' ) ),
+			'custom field gone' => array(
+				static function ( int $id ): void {
+					delete_post_meta( $id, 'site_switchboard_bind_colour' );
+				},
+			),
+			'tags'              => array(
+				static function ( int $id ): void {
+					wp_set_object_terms( $id, array( 'theirs' ), 'post_tag' );
+				},
+			),
+			'search title'      => array( $meta( '_yoast_wpseo_title', 'Theirs' ) ),
+			'template'          => array( $meta( '_wp_page_template', 'theirs.php' ) ),
+			'featured image'    => array( $meta( '_thumbnail_id', 99 ) ),
+			'elementor design'  => array( $meta( '_elementor_data', '[]' ) ),
+			'editor lock'       => array( $meta( '_edit_lock', '1:1' ), true ),
+			'embed cache'       => array( $meta( '_oembed_time_abc', 5 ), true ),
+			'nothing'           => array(
+				static function (): void {
+				},
+				true,
+			),
+		);
+	}
+
+	/**
+	 * @dataProvider data_changes_to_a_draft
+	 */
+	public function test_an_approval_to_publish_covers_all_an_agent_can_change_in_a_draft( callable $change, bool $holds = false ): void {
+		$this->profile( 'ask' );
+		Context::set( new Context( 'publish', 'app-password', $this->admin_id, 'cred' ) );
+		foreach ( array( 'draft', 'pending' ) as $status ) {
+			$id = self::factory()->post->create( array( 'post_title' => 'Draft', 'post_status' => $status ) );
+			update_post_meta( $id, 'site_switchboard_bind_colour', 'red' );
+			$input    = array( 'post_id' => $id, 'status' => 'publish' );
+			$approval = $this->approved_call( 'update-post', $input );
+			$modified = get_post( $id )->post_modified_gmt;
+			$change( $id );
+			$this->assertSame( $modified, get_post( $id )->post_modified_gmt, 'the modified time does not give it away' );
+
+			$result = $this->ability( 'update-post', $input );
+			if ( $holds ) {
+				$this->assertIsArray( $result, 'control' );
+				$this->assertSame( 'publish', get_post_status( $id ) );
+				continue;
+			}
+			$this->assertWPError( $result );
+			$this->assertSame( Guard::STATUS_EXPIRED, $this->status( $approval ) );
+			$this->assertSame( $status, get_post_status( $id ) );
+		}
+	}
+
+	public function test_a_live_post_keeps_its_status_approval_when_other_fields_change(): void {
+		$this->profile( 'ask' );
+		Context::set( new Context( 'live', 'app-password', $this->admin_id, 'cred' ) );
+		foreach ( array( 'draft', 'private' ) as $status ) {
+			$id = self::factory()->post->create( array( 'post_status' => 'publish' ) );
+			$this->approved_call( 'update-post', array( 'post_id' => $id, 'status' => $status ) );
+			update_post_meta( $id, 'site_switchboard_bind_views', 5 );
+			$this->assertIsArray( $this->ability( 'update-post', array( 'post_id' => $id, 'status' => $status ) ) );
+			$this->assertSame( $status, get_post_status( $id ) );
+		}
+	}
+
 	public function test_a_product_approval_covers_every_price_or_stock_field_once_one_is_touched(): void {
 		$this->assertNotNull( wp_get_ability( 'site-switchboard/update-woo-product-price' ) );
 		$product = new \WC_Product_Simple();
