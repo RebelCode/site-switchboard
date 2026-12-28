@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Abilities;
 
+use RebelCode\SiteSwitchboard\Safety\GuardException;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 
 defined( 'ABSPATH' ) || exit;
@@ -23,6 +24,11 @@ final class SiteGuide {
 	public const SECTIONS   = array( 'guide', 'change_notes' );
 	public const MAX_LENGTH = 20000;
 	public const EXCERPT    = 2000;
+
+	private const KIND = 'site-guide';
+
+	/** A control character, which mark() writes out, so neither text can hold it. */
+	private const SPLIT = "\n\x1E\n";
 
 	// Format, control and private-use characters, line separators and the blank fillers that draw nothing.
 	private const INVISIBLE = '/(?<=\p{So})[\x{FE0E}\x{FE0F}](*SKIP)(*FAIL)|[^\P{Cc}\n\r\t]|[\p{Cf}\p{Co}\p{Zl}\p{Zp}\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{2800}\x{3164}\x{FFA0}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]/u';
@@ -218,6 +224,25 @@ final class SiteGuide {
 	}
 
 	/**
+	 * Reading the resource runs get-site-guide, so the call limit, the activity
+	 * log, the profile and a turned-off tool apply to it as they do to the tool.
+	 *
+	 * @return string|\WP_Error
+	 */
+	private static function read_resource() {
+		$ability = wp_has_ability( self::GET ) ? wp_get_ability( self::GET ) : null;
+		if ( null === $ability ) {
+			return self::off_error();
+		}
+		try {
+			$result = $ability->execute( array() );
+		} catch ( GuardException $e ) {
+			return $e->to_wp_error();
+		}
+		return is_wp_error( $result ) ? $result : self::document();
+	}
+
+	/**
 	 * @return array<int,object> The guide as an MCP resource, when this connection may read it.
 	 */
 	public static function resources(): array {
@@ -231,8 +256,8 @@ final class SiteGuide {
 				'title'       => __( 'Site guide', 'site-switchboard' ),
 				'description' => __( 'How this site is built, the rules to follow and what changed, written by the site owner.', 'site-switchboard' ),
 				'mimeType'    => 'text/markdown',
-				'handler'     => static function (): string {
-					return self::document();
+				'handler'     => static function () {
+					return self::read_resource();
 				},
 				'permission'  => static function (): bool {
 					return self::delivered();
@@ -377,6 +402,21 @@ final class SiteGuide {
 	}
 
 	/**
+	 * The before and after texts of a stored approval preview, or null when it
+	 * is not one of this tool's.
+	 *
+	 * @param array<string,mixed> $preview
+	 * @return array{0:string,1:string}|null
+	 */
+	public static function preview_texts( array $preview ): ?array {
+		if ( self::KIND !== ( $preview['kind'] ?? '' ) ) {
+			return null;
+		}
+		$texts = explode( self::SPLIT, (string) ( $preview['code'] ?? '' ) );
+		return 2 === count( $texts ) ? array( $texts[0], $texts[1] ) : null;
+	}
+
+	/**
 	 * Both texts go in the code block, which stays on the approval screen and
 	 * is not sent back to the agent.
 	 *
@@ -398,13 +438,11 @@ final class SiteGuide {
 		if ( $hidden ) {
 			array_unshift( $facts, array( __( 'Hidden characters', 'site-switchboard' ), self::invisible_summary( $hidden ) ) );
 		}
-		$empty = __( '(empty)', 'site-switchboard' );
 		return array(
-			'kind'  => 'site-guide',
+			'kind'  => self::KIND,
 			'title' => __( 'Change what every connected agent is told about this site', 'site-switchboard' ),
 			'facts' => $facts,
-			'code'  => '--- ' . __( 'Before', 'site-switchboard' ) . " ---\n" . ( '' === $change['before'] ? $empty : self::mark( $change['before'] ) )
-				. "\n\n--- " . __( 'After', 'site-switchboard' ) . " ---\n" . ( '' === $change['after'] ? $empty : self::mark( $change['after'] ) ),
+			'code'  => self::mark( $change['before'] ) . self::SPLIT . self::mark( $change['after'] ),
 		);
 	}
 

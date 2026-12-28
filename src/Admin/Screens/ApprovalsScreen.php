@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Admin\Screens;
 
+use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Admin\Menu;
 use RebelCode\SiteSwitchboard\Profiles\Repository;
 use RebelCode\SiteSwitchboard\Safety\ApprovalMode;
@@ -75,7 +76,7 @@ final class ApprovalsScreen {
 		$highlight = isset( $_GET['site_switchboard_highlight'] ) ? absint( wp_unslash( $_GET['site_switchboard_highlight'] ) ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only marks a card.
 		echo '<div class="site-switchboard-cards">';
 		foreach ( $rows['items'] as $row ) {
-			echo '<div class="site-switchboard-card' . ( (int) $row['id'] === $highlight ? ' is-highlighted' : '' ) . '" id="site-switchboard-approval-' . (int) $row['id'] . '">';
+			echo '<div class="site-switchboard-card' . ( (int) $row['id'] === $highlight ? ' is-highlighted' : '' ) . ( SiteGuide::UPDATE === $row['ability'] ? ' is-wide' : '' ) . '" id="site-switchboard-approval-' . (int) $row['id'] . '">';
 			echo '<div class="site-switchboard-card-head"><strong>' . wp_kses_post( Screens::tool_html( (string) $row['ability'] ) ) . '</strong>';
 			echo '<span class="site-switchboard-muted">' . esc_html( Screens::age( (string) $row['created_at'] ) ) . '</span></div>';
 			echo '<p><span class="site-switchboard-badge site-switchboard-badge-held">' . esc_html( ApprovalMode::label( (string) $row['mode'] ) ) . '</span>';
@@ -95,7 +96,7 @@ final class ApprovalsScreen {
 			$input    = $revealed ? $shown['raw_input'] : $shown['input'];
 			$preview  = $revealed ? $shown['raw_preview'] : $shown['preview'];
 			if ( null !== $preview ) {
-				self::preview( $preview );
+				self::preview( $preview, is_array( $input ) ? $input : array() );
 			} else {
 				echo '<p class="site-switchboard-summary">' . esc_html( Screens::summarize( $input ) ) . '</p>';
 			}
@@ -166,8 +167,9 @@ final class ApprovalsScreen {
 
 	/**
 	 * @param array{kind:string,title:string,facts:array<int,array{label:string,value:string}>,lists:array<int,array{label:string,items:array<int,string>}>,code:string} $preview
+	 * @param array<string,mixed> $input
 	 */
-	private static function preview( array $preview ): void {
+	private static function preview( array $preview, array $input ): void {
 		echo '<div class="site-switchboard-preview' . ( '' !== $preview['kind'] ? ' is-' . esc_attr( $preview['kind'] ) : '' ) . '">';
 		echo '<p class="site-switchboard-preview-title"><strong>' . esc_html__( 'What it will do:', 'site-switchboard' ) . '</strong> ' . esc_html( $preview['title'] ) . '</p>';
 		if ( $preview['facts'] ) {
@@ -189,10 +191,32 @@ final class ApprovalsScreen {
 			}
 			echo '</ul>';
 		}
-		if ( '' !== $preview['code'] ) {
+		$texts = SiteGuide::preview_texts( $preview );
+		if ( null !== $texts ) {
+			$append = 'append' === ( $input['mode'] ?? '' );
+			self::text_change( $texts[0], $texts[1], $append );
+		} elseif ( '' !== $preview['code'] ) {
 			echo '<pre class="site-switchboard-preview-code">' . esc_html( $preview['code'] ) . '</pre>';
 		}
 		echo '</div>';
+	}
+
+	/**
+	 * What an approval would change in a long text: the added part of an
+	 * append, otherwise the changed lines, with both whole texts behind a
+	 * disclosure.
+	 */
+	private static function text_change( string $before, string $after, bool $append ): void {
+		$append  = $append && 0 === strpos( $after, $before );
+		$changes = $append ? LineDiff::table( '', ltrim( substr( $after, strlen( $before ) ), "\n" ) ) : LineDiff::table( $before, $after );
+		echo '<p class="site-switchboard-preview-list-label">' . ( $append ? esc_html__( 'Added text', 'site-switchboard' ) : esc_html__( 'Changes', 'site-switchboard' ) ) . '</p>';
+		echo '<div class="site-switchboard-diff site-switchboard-text-change">' . wp_kses( $changes, Diff::allowed_html() ) . '</div>';
+		echo '<details class="site-switchboard-texts"><summary>' . esc_html__( 'Complete text before and after', 'site-switchboard' ) . '</summary>';
+		foreach ( array( array( __( 'Before', 'site-switchboard' ), $before ), array( __( 'After', 'site-switchboard' ), $after ) ) as $text ) {
+			echo '<p class="site-switchboard-preview-list-label">' . esc_html( $text[0] ) . '</p>';
+			echo '<pre class="site-switchboard-preview-code">' . esc_html( '' === $text[1] ? __( '(empty)', 'site-switchboard' ) : $text[1] ) . '</pre>';
+		}
+		echo '</details>';
 	}
 
 	/**

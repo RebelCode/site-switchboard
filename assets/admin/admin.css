@@ -143,6 +143,11 @@
 .site-switchboard-guide-field h2 { font-size: 1.1em; margin: 20px 0 8px; padding: 0; }
 .site-switchboard-guide-field textarea { display: block; width: 100%; margin: 0; resize: vertical; }
 .site-switchboard-preview.is-site-guide .site-switchboard-preview-code { max-height: 70vh; }
+.site-switchboard-card.is-wide { grid-column: 1 / -1; min-width: 0; }
+.site-switchboard-text-change { max-height: 70vh; overflow: auto; margin: 2px 0 8px; }
+.site-switchboard-diff table.site-switchboard-lines td { height: 1.4em; overflow-wrap: anywhere; word-break: normal; }
+.site-switchboard-diff table.site-switchboard-lines .site-switchboard-hunk td { padding: 8px 8px 2px; color: #50575e; font-weight: 600; }
+.site-switchboard-texts summary { cursor: pointer; }
 .site-switchboard-guide-field.has-error textarea { border-color: #d63638; box-shadow: 0 0 0 1px #d63638; }
 .site-switchboard-guide-count { margin: 4px 0 0; color: #646970; text-align: right; }
 .site-switchboard-guide-count.is-over { color: #b32d2e; font-weight: 600; }

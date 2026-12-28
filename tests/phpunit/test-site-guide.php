@@ -5,10 +5,13 @@ namespace RebelCode\SiteSwitchboard\Tests;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Abilities\Write;
+use RebelCode\SiteSwitchboard\Admin\Screens\ApprovalsScreen;
+use RebelCode\SiteSwitchboard\Admin\Screens\LineDiff;
 use RebelCode\SiteSwitchboard\Admin\Screens\Diff;
 use RebelCode\SiteSwitchboard\Admin\Screens\SiteGuideScreen;
 use RebelCode\SiteSwitchboard\Approvals\Mailer;
 use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
+use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Safety\ApprovalMode;
 use RebelCode\SiteSwitchboard\Safety\Guard;
 use RebelCode\SiteSwitchboard\Safety\Journal;
@@ -127,6 +130,139 @@ class Test_Site_Guide extends AbilitiesTestCase {
 		$this->assertSame( array( SiteGuide::URI ), wp_list_pluck( $list['data']['result']['resources'], 'uri' ) );
 		$read = $this->mcp_rpc( $server, 'resources/read', array( 'uri' => SiteGuide::URI ), $session );
 		$this->assertSame( 'Built with the block editor.', $read['data']['result']['contents'][0]['text'] );
+	}
+
+	/**
+	 * A connected MCP client, ready to read the resource.
+	 *
+	 * @return array{0:\WP_REST_Server,1:string}
+	 */
+	private function connect(): array {
+		$this->on();
+		remove_action( 'deprecated_function_run', array( $this, 'deprecated_function_run' ) );
+		$server = $this->fresh_rest_server();
+		return array( $server, $this->mcp_session( $server ) );
+	}
+
+	private function read_resource( array $connection ): array {
+		return $this->mcp_rpc( $connection[0], 'resources/read', array( 'uri' => SiteGuide::URI ), $connection[1] )['data'];
+	}
+
+	private function call_tool( array $connection ): array {
+		return $this->mcp_rpc( $connection[0], 'tools/call', array( 'name' => 'site-switchboard-get-site-guide', 'arguments' => new \stdClass() ), $connection[1] )['data'];
+	}
+
+	public function test_reading_the_resource_is_logged_like_the_tool_call(): void {
+		$connection = $this->connect();
+		$before     = $this->count_rows( 'audit', "event = 'tool_call'" );
+
+		$this->assertArrayHasKey( 'result', $this->read_resource( $connection ) );
+
+		$this->assertSame( $before + 1, $this->count_rows( 'audit', "event = 'tool_call'" ) );
+	}
+
+	public function test_reading_the_resource_counts_toward_the_call_limit(): void {
+		\RebelCode\SiteSwitchboard\Settings::update( array( 'calls_per_minute' => 2 ) );
+		$connection = $this->connect();
+
+		$this->assertArrayHasKey( 'result', $this->read_resource( $connection ) );
+		$this->assertArrayHasKey( 'result', $this->read_resource( $connection ) );
+		$third = $this->read_resource( $connection );
+
+		$this->assertStringContainsString( 'Too many calls', $third['error']['message'] );
+		$this->assertStringNotContainsString( 'block editor', (string) wp_json_encode( $third ) );
+		$this->assertStringContainsString( 'Too many calls', (string) wp_json_encode( $this->call_tool( $connection ) ) );
+	}
+
+	public function test_a_paused_site_is_still_readable_by_tool_and_resource(): void {
+		$connection = $this->connect();
+		\RebelCode\SiteSwitchboard\Settings::update( array( 'kill_switch' => true ) );
+
+		$this->assertStringContainsString( 'block editor', (string) wp_json_encode( $this->call_tool( $connection ) ) );
+		$this->assertSame( 'Built with the block editor.', $this->read_resource( $connection )['result']['contents'][0]['text'] );
+	}
+
+	public function test_a_tool_turned_off_after_connecting_stops_the_resource(): void {
+		$connection = $this->connect();
+		\RebelCode\SiteSwitchboard\Settings::update( array( 'disabled_abilities' => array( SiteGuide::GET ) ) );
+
+		$read = $this->read_resource( $connection );
+
+		$this->assertArrayHasKey( 'error', $read );
+		$this->assertStringNotContainsString( 'block editor', (string) wp_json_encode( $read ) );
+	}
+
+	public function test_a_profile_without_the_tool_stops_the_resource(): void {
+		$connection = $this->connect();
+		Profiles::activate( array_merge( Profiles::legacy( 'administrator' ), array( 'deny' => array( SiteGuide::GET ) ) ) );
+		$this->assertFalse( Profiles::allows( SiteGuide::GET ) );
+
+		$read = $this->read_resource( $connection );
+
+		$this->assertArrayHasKey( 'error', $read );
+		$this->assertStringNotContainsString( 'block editor', (string) wp_json_encode( $read ) );
+		$this->assertSame( '', SiteGuide::instructions() );
+		$this->assertSame( array(), SiteGuide::resources() );
+	}
+
+	private function long_guide( string $middle ): string {
+		$lines = array();
+		for ( $i = 1; $i <= 200; $i++ ) {
+			$lines[] = 'Rule ' . $i . ' stays.';
+		}
+		array_splice( $lines, 100, 0, $middle );
+		return implode( "\n", $lines );
+	}
+
+	private function card_changes(): string {
+		ob_start();
+		ApprovalsScreen::render();
+		$page = (string) ob_get_clean();
+		$this->assertStringContainsString( 'site-switchboard-card is-wide', $page );
+		$this->assertSame( 1, preg_match( '#site-switchboard-text-change">(.*?)</div><details#s', $page, $found ) );
+		return $found[1];
+	}
+
+	public function test_the_card_for_a_replace_shows_only_the_changed_lines(): void {
+		$this->on( $this->long_guide( 'Use the old menu.' ) );
+		$this->assertWPError( $this->update( array( 'text' => $this->long_guide( 'Use the new menu.' ) ) ) );
+
+		$changes = $this->card_changes();
+
+		$this->assertStringContainsString( 'diff-deletedline', $changes );
+		$this->assertStringContainsString( 'diff-addedline', $changes );
+		$this->assertStringContainsString( 'dashicons-minus', $changes );
+		$this->assertStringContainsString( 'dashicons-plus', $changes );
+		$this->assertStringContainsString( 'From line 99', $changes );
+		$this->assertStringContainsString( 'Rule 100 stays.', $changes );
+		$this->assertStringNotContainsString( 'Rule 1 stays.', $changes );
+		$this->assertStringNotContainsString( 'Rule 200 stays.', $changes );
+	}
+
+	public function test_the_card_for_an_append_shows_only_the_added_text(): void {
+		$this->on( 'Built with the block editor.' );
+		$this->assertWPError(
+			$this->update(
+				array(
+					'mode' => 'append',
+					'text' => "Never edit\u{200B} the home page.",
+				)
+			)
+		);
+
+		$changes = $this->card_changes();
+
+		$this->assertStringContainsString( 'Never edit[U+200B] the home page.', $changes );
+		$this->assertStringNotContainsString( 'block editor', $changes );
+		$this->assertStringNotContainsString( 'diff-deletedline', $changes );
+	}
+
+	public function test_a_blank_line_change_shows_and_a_full_rewrite_skips_word_matching(): void {
+		$this->assertStringContainsString( 'diff-addedline', LineDiff::table( "One\nTwo", "One\n\nTwo" ) );
+		$this->assertStringContainsString( 'diff-deletedline', LineDiff::table( '  Indented', 'Indented' ) );
+
+		$table = LineDiff::table( implode( "\n", range( 1, 2000 ) ), implode( "\n", range( 5001, 7000 ) ) );
+		$this->assertSame( 2000, substr_count( $table, "class='diff-addedline'" ) );
 	}
 
 	public function test_a_turned_off_read_tool_stops_delivery(): void {

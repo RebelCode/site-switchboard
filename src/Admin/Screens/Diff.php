@@ -34,7 +34,7 @@ final class Diff {
 			case Journal::BRIDGED:
 				return self::bridged( $after );
 			case SiteGuide::TYPE:
-				return self::field_row( SiteGuide::label( (string) $change['object_id'] ), SiteGuide::mark( (string) ( $before['text'] ?? '' ) ), SiteGuide::mark( (string) ( $after['text'] ?? '' ) ) );
+				return self::text_change( SiteGuide::label( (string) $change['object_id'] ), SiteGuide::mark( (string) ( $before['text'] ?? '' ) ), SiteGuide::mark( (string) ( $after['text'] ?? '' ) ) );
 			default:
 				return self::field_row( __( 'Data', 'site-switchboard' ), self::pretty( $before ), self::pretty( $after ) );
 		}
@@ -220,6 +220,12 @@ final class Diff {
 			$html .= '<div class="site-switchboard-field-value">' . ( '' !== $diff ? $diff : esc_html__( 'No visible difference.', 'site-switchboard' ) ) . '</div>';
 		}
 		return $html . '</div>';
+	}
+
+	private static function text_change( string $label, string $before, string $after ): string {
+		$diff = LineDiff::table( $before, $after );
+		return '<div class="site-switchboard-field"><div class="site-switchboard-field-label">' . esc_html( $label ) . '</div><div class="site-switchboard-field-value">'
+			. ( '' !== $diff ? $diff : esc_html__( 'No visible difference.', 'site-switchboard' ) ) . '</div></div>';
 	}
 
 	private static function note( string $text ): string {
