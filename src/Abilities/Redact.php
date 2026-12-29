@@ -463,14 +463,22 @@ final class Redact {
 	/**
 	 * Where each email address starts, how long it is and how it reads with a
 	 * plain at sign and dots. They are looked for in a copy of the same length,
-	 * so the positions hold: a broken byte becomes a letter, which keeps it part
-	 * of the address it stands in. Null when the text can't be scanned.
+	 * so the positions hold. A broken byte is read as Windows-1252: a letter
+	 * becomes a digit, which belongs to an address but can't lengthen its ending
+	 * into the next one, and anything else a space. Null when the text can't be
+	 * scanned.
 	 *
 	 * @return array<int,array{0:int,1:int,2:string}>|null
 	 */
 	private static function emails( string $text ): ?array {
 		if ( 1 !== preg_match( '//u', $text ) ) {
-			$text = preg_replace( self::BAD_BYTE, 'x', $text );
+			$text = preg_replace_callback(
+				self::BAD_BYTE,
+				static function ( array $byte ): string {
+					return 1 === preg_match( '/[\x8A\x8C\x8E\x9A\x9C\x9E\x9F\xC0-\xD6\xD8-\xF6\xF8-\xFF]/', $byte[0] ) ? '0' : ' ';
+				},
+				$text
+			);
 		}
 		$copy = null === $text ? null : preg_replace_callback(
 			self::AT,
