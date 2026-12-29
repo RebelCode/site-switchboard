@@ -65,8 +65,7 @@ final class Diff {
 			case 'gravity_form':
 			case 'cf7_form':
 			case 'wpforms_form':
-				list( $before, $after ) = FormsWrites::touched( $change['object_type'], $before, $after );
-				return self::field_row( __( 'Form', 'site-switchboard' ), self::pretty( Packs::redact( $before ) ), self::pretty( Packs::redact( $after ) ) );
+				return self::form( $change, $before, $after );
 			default:
 				return self::field_row( __( 'Data', 'site-switchboard' ), self::pretty( $before ), self::pretty( $after ) );
 		}
@@ -81,6 +80,8 @@ final class Diff {
 		$class = array( 'class' => true );
 		return array(
 			'div'      => $class,
+			'details'  => $class,
+			'summary'  => array(),
 			'p'        => $class,
 			'span'     => array(
 				'class'       => true,
@@ -172,6 +173,23 @@ final class Diff {
 		}
 
 		return '' !== $html ? $html : self::note( __( 'No visible difference.', 'site-switchboard' ) );
+	}
+
+	/**
+	 * A change to a form in words, with what is stored behind a disclosure.
+	 *
+	 * @param array<string,mixed> $change
+	 * @param mixed               $before
+	 * @param mixed               $after
+	 */
+	private static function form( array $change, $before, $after ): string {
+		$html = '';
+		foreach ( FormsWrites::summary( $change['object_type'], (string) ( $change['ability'] ?? '' ), $before, $after ) as $row ) {
+			$html .= self::field_row( $row[0], $row[1], $row[2] );
+		}
+		list( $before, $after ) = FormsWrites::touched( $change['object_type'], $before, $after );
+		$stored                 = self::field_row( __( 'Form', 'site-switchboard' ), self::pretty( Packs::redact( $before ) ), self::pretty( Packs::redact( $after ) ) );
+		return '' === $html ? $stored : $html . '<details class="site-switchboard-texts"><summary>' . esc_html__( 'Stored data, before and after', 'site-switchboard' ) . '</summary>' . $stored . '</details>';
 	}
 
 	/**
