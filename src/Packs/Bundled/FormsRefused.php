@@ -20,7 +20,10 @@ final class FormsRefused extends \RuntimeException {
 		$this->reason = $reason;
 	}
 
+	/**
+	 * What the message quotes of the form can hold anything the owner typed, so all of it is masked like the reading tools do.
+	 */
 	public function error(): \WP_Error {
-		return Support::error( $this->reason, $this->getMessage() . ' ' . __( 'Nothing was changed.', 'site-switchboard' ) );
+		return Support::error( $this->reason, Forms::safe_text( $this->getMessage() ) . ' ' . __( 'Nothing was changed.', 'site-switchboard' ) );
 	}
 }
