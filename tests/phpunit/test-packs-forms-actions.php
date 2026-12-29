@@ -3,8 +3,10 @@
 namespace RebelCode\SiteSwitchboard\Tests;
 
 use RebelCode\SiteSwitchboard\Abilities\RawSave;
+use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Admin\Screens\ActivityScreen;
 use RebelCode\SiteSwitchboard\Admin\Screens\Diff;
+use RebelCode\SiteSwitchboard\Approvals\Mailer;
 use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Guard;
@@ -585,6 +587,321 @@ class Test_Packs_Forms_Actions extends AbilitiesTestCase {
 		remove_all_filters( 'pre_trash_post' );
 		$this->undo( array( 'change_id' => (int) $history[0]['id'] ) );
 		$this->assertTrue( $this->trashed( 'contact-form-7', $copy ) );
+	}
+
+	/** A form from before Gravity Forms kept confirmations apart. It adds the default one when it reads the form. */
+	private function old_gravity_form(): int {
+		global $wpdb;
+		$id = $this->form( 'gravity-forms' );
+		$wpdb->update( \GFFormsModel::get_meta_table_name(), array( 'confirmations' => '' ), array( 'form_id' => $id ) );
+		\GFFormsModel::flush_current_forms();
+		return $id;
+	}
+
+	public function test_an_old_gravity_form_is_copied(): void {
+		$id   = $this->old_gravity_form();
+		$made = $this->approved(
+			function () use ( $id ) {
+				\GFFormsModel::flush_current_forms();
+				return $this->copy( 'gravity-forms', $id );
+			}
+		);
+		$this->assertNotSame( $id, $made['form_id'] );
+		$this->assertFalse( $this->trashed( 'gravity-forms', $id ) );
+	}
+
+	public function test_a_failed_copy_of_an_old_gravity_form_leaves_the_original_alone(): void {
+		$id = $this->old_gravity_form();
+		$this->broken_copies()['stays on'][1]();
+		$asked = $this->assertRefused( 'approval_required', $this->copy( 'gravity-forms', $id ) );
+		Guard::decide( (int) $asked->get_error_data()['approval_id'], 'approved', $this->admin_id );
+		\GFFormsModel::flush_current_forms();
+		$this->assertRefused( 'create_failed', $this->copy( 'gravity-forms', $id ) );
+		$form = $this->whole( 'gravity-forms', $id );
+		$this->assertSame( array( '1', '0' ), array( $form['is_active'], $form['is_trash'] ) );
+		$this->assertTrue( $this->trashed( 'gravity-forms', $id + 1 ) );
+	}
+
+	/** @dataProvider makers */
+	public function test_only_a_form_that_was_not_there_before_counts_as_new( string $tool ): void {
+		$old  = $this->form( 'gravity-forms' );
+		$left = array();
+		$made = 0;
+		$done = Write::create(
+			'site-switchboard/' . $tool,
+			'gravity_form',
+			\GFFormsModel::get_form_table_name(),
+			static function ( int $id ): array {
+				return array( 'id' => $id );
+			},
+			function () use ( $old, $tool, &$made ) {
+				\GFFormsModel::update_form_meta( $old, array(), 'confirmations' );
+				if ( 'duplicate-form' === $tool ) {
+					$made = $this->form( 'gravity-forms', 'New' );
+				}
+				return new \WP_Error( 'site_switchboard_failed', 'Failed.' );
+			},
+			'gform_form_update_meta',
+			static function ( int $id ) use ( &$left ): ?int {
+				$left[] = $id;
+				return null;
+			}
+		);
+		$this->assertWPError( $done );
+		$this->assertSame( $made ? array( $made ) : array(), $left );
+	}
+
+	public function makers(): array {
+		return array(
+			'saved an old one, then made one' => array( 'duplicate-form' ),
+			'saved an old one, made none'     => array( 'create-form' ),
+		);
+	}
+
+	/** Like a site administrator on multisite. */
+	private function without_unfiltered_html(): void {
+		add_filter(
+			'map_meta_cap',
+			static function ( $caps, $cap ) {
+				return 'unfiltered_html' === $cap ? array( 'do_not_allow' ) : $caps;
+			},
+			10,
+			2
+		);
+		wp_set_current_user( 0 );
+		wp_set_current_user( $this->admin_id );
+		$this->assertNotFalse( has_filter( 'content_save_pre', 'wp_filter_post_kses' ) );
+	}
+
+	public function posts(): array {
+		return array_diff_key( $this->plugins(), array( 'Gravity Forms' => 1 ) );
+	}
+
+	/** @dataProvider posts */
+	public function test_a_form_keeps_its_texts_in_the_trash_whoever_puts_it_there( string $plugin ): void {
+		$id = $this->form( $plugin, 'Quotes & "more" <i>now</i>', 'Thanks <a href="https://example.com/a?b=1&c=2" target="_blank">you</a> <iframe src="https://example.com/v"></iframe>' );
+		$this->without_unfiltered_html();
+		$before = $this->whole( $plugin, $id );
+		$gone   = $this->approved(
+			function () use ( $plugin, $id ) {
+				return $this->status( $plugin, $id, 'trash' );
+			}
+		);
+		$this->assertSame( $before['post_content'], $this->whole( $plugin, $id )['post_content'] );
+		$this->undo( $gone );
+		$this->assertSame( $before, $this->whole( $plugin, $id ) );
+		foreach ( array( 'trash', 'restore' ) as $status ) {
+			$this->approved(
+				function () use ( $plugin, $id, $status ) {
+					return $this->status( $plugin, $id, $status );
+				}
+			);
+		}
+		$this->assertSame( $before, $this->whole( $plugin, $id ) );
+	}
+
+	/** @dataProvider posts */
+	public function test_a_refused_undo_leaves_the_form_in_the_trash( string $plugin ): void {
+		global $wpdb;
+		$id   = $this->form( $plugin, 'Quote', 'Thanks <iframe src="https://example.com/v"></iframe>' );
+		$gone = $this->approved(
+			function () use ( $plugin, $id ) {
+				return $this->status( $plugin, $id, 'trash' );
+			}
+		);
+		$this->as_role( 'subscriber' );
+		$this->assertFalse( Journal::undo_change( $gone['change_id'] ) );
+		$this->assertTrue( $this->trashed( $plugin, $id ), 'no right to do it' );
+
+		wp_set_current_user( $this->admin_id );
+		if ( 'wpforms' === $plugin ) {
+			$wpdb->query( $wpdb->prepare( "UPDATE %i SET post_content = REPLACE( post_content, 'iframe', 'b' ) WHERE ID = %d", $wpdb->posts, $id ) );
+			clean_post_cache( $id );
+		} else {
+			update_post_meta( $id, '_messages', array( 'mail_sent_ok' => 'Thanks' ) );
+		}
+		$this->without_unfiltered_html();
+		$this->assertFalse( Journal::undo_change( $gone['change_id'] ) );
+		$this->assertSame( Journal::ERROR_CODE_NOT_ALLOWED, Journal::last_error() );
+		$this->assertTrue( $this->trashed( $plugin, $id ), 'code this user may not write' );
+	}
+
+	public function test_a_wpforms_form_that_cannot_be_read_is_left_where_it_is(): void {
+		global $wpdb;
+		$id = $this->form( 'wpforms' );
+		$this->approved(
+			function () use ( $id ) {
+				return $this->status( 'wpforms', $id, 'trash' );
+			}
+		);
+		$wpdb->update( $wpdb->posts, array( 'post_content' => '{"broken' ), array( 'ID' => $id ) );
+		clean_post_cache( $id );
+		$this->assertRefused( 'unreadable_form', $this->status( 'wpforms', $id, 'restore' ) );
+		$this->assertTrue( $this->trashed( 'wpforms', $id ) );
+	}
+
+	/** Approves the call, changes something and expects to be asked again. */
+	private function assertExpires( callable $call, callable $change ): void {
+		$asked = $this->assertRefused( 'approval_required', $call() );
+		Guard::decide( (int) $asked->get_error_data()['approval_id'], 'approved', $this->admin_id );
+		$change();
+		$again = $this->assertRefused( 'approval_required', $call() );
+		$this->assertNotSame( $asked->get_error_data()['approval_id'], $again->get_error_data()['approval_id'] );
+		foreach ( array( $asked, $again ) as $error ) {
+			$row = wp_json_encode( Guard::get_approval( (int) $error->get_error_data()['approval_id'] ) );
+			$this->assertStringNotContainsString( 'addon-setting-value', $row );
+			$this->assertStringNotContainsString( 'answer', $row );
+		}
+	}
+
+	/** @dataProvider plugins */
+	public function test_an_approval_to_restore_ends_when_the_trashed_form_changes( string $plugin ): void {
+		$id = $this->form( $plugin );
+		$this->approved(
+			function () use ( $plugin, $id ) {
+				return $this->status( $plugin, $id, 'trash' );
+			}
+		);
+		$this->assertExpires(
+			function () use ( $plugin, $id ) {
+				return $this->status( $plugin, $id, 'restore' );
+			},
+			static function () use ( $plugin, $id ): void {
+				global $wpdb;
+				if ( 'gravity-forms' === $plugin ) {
+					$wpdb->query( $wpdb->prepare( "UPDATE %i SET display_meta = REPLACE( display_meta, 'Subject', 'Password' ) WHERE form_id = %d", \GFFormsModel::get_meta_table_name(), $id ) );
+				} elseif ( 'contact-form-7' === $plugin ) {
+					update_post_meta( $id, '_form', '[text* password] [submit "Send"]' );
+				} else {
+					$wpdb->query( $wpdb->prepare( "UPDATE %i SET post_content = REPLACE( post_content, 'Subject', 'Password' ) WHERE ID = %d", $wpdb->posts, $id ) );
+					clean_post_cache( $id );
+				}
+			}
+		);
+		$this->assertTrue( $this->trashed( $plugin, $id ) );
+	}
+
+	public function test_an_approval_to_copy_ends_when_an_add_on_connection_changes(): void {
+		$id   = $this->form( 'gravity-forms' );
+		$feed = \GFAPI::add_feed( $id, array( 'feedName' => 'List', 'token' => 'addon-setting-value' ), 'addonkept' );
+		$this->assertExpires(
+			function () use ( $id ) {
+				return $this->copy( 'gravity-forms', $id );
+			},
+			static function () use ( $id, $feed ): void {
+				\GFAPI::update_feed( $feed, array( 'feedName' => 'List', 'token' => 'addon-setting-value-2' ), $id );
+			}
+		);
+	}
+
+	public function test_an_approval_for_an_entry_ends_when_its_answers_change(): void {
+		$form = $this->form( 'gravity-forms' );
+		$this->spam_on();
+		$this->require_approval();
+		foreach ( array( 'spam', 'trash' ) as $action ) {
+			$id = $this->entry( $form );
+			$this->assertExpires(
+				function () use ( $form, $id, $action ) {
+					return $this->sort_entries( $form, array( $id ), array( $action => true ) );
+				},
+				static function () use ( $id ): void {
+					\GFAPI::update_entry_field( $id, '1', 'Another answer' );
+				}
+			);
+			$this->assertSame( 'active', $this->stored_entry( $id )['status'] );
+		}
+	}
+
+	public function test_gravity_titles_are_as_long_as_gravity_forms_keeps_them(): void {
+		$id    = $this->form( 'gravity-forms' );
+		$fits  = str_repeat( 'é', 150 );
+		$input = array( 'plugin' => 'gravity-forms', 'title' => $fits . 'a', 'fields' => array( array( 'type' => 'text', 'label' => 'Name' ) ) );
+		$this->assertRefused( 'bad_title', $this->run_ability( 'create-form', $input ) );
+		$this->assertRefused( 'bad_title', $this->copy( 'gravity-forms', $id, $fits . 'a' ) );
+		$change = array( 'plugin' => 'gravity-forms', 'form_id' => $id, 'expected' => $this->version( 'gravity-forms', $id ) );
+		$this->assertRefused( 'bad_title', $this->run_ability( 'update-form', $change + array( 'changes' => array( array( 'action' => 'form', 'title' => $fits . 'a' ) ) ) ) );
+		$this->assertSame( 0, $this->count_rows( 'approvals' ) );
+		$made = $this->approved(
+			function () use ( $id, $fits ) {
+				return $this->copy( 'gravity-forms', $id, $fits );
+			}
+		);
+		$this->assertSame( $fits, $this->whole( 'gravity-forms', $made['form_id'] )['title'] );
+		$this->assertSame( 'Quote', $this->whole( 'gravity-forms', $id )['title'] );
+	}
+
+	/** @dataProvider sharing */
+	public function test_an_approval_email_leaves_out_the_text_of_a_note( bool $shared ): void {
+		Settings::update( array( 'share_customer_contact' => $shared ) );
+		$form = $this->form( 'gravity-forms' );
+		$this->require_approval();
+		$asked = $this->assertRefused( 'approval_required', $this->sort_entries( $form, array( $this->entry( $form ) ), array( 'trash' => true, 'note' => 'Call Jane on 020 7946 0958' ) ) );
+		$this->assertStringContainsString( '020 7946 0958', wp_json_encode( $this->card( $asked )['lists'] ) );
+		$email = Mailer::email_preview( Guard::get_approval( (int) $asked->get_error_data()['approval_id'] ) );
+		$this->assertStringNotContainsString( 'Jane', $email['text'] );
+		$this->assertStringNotContainsString( '7946', $email['text'] );
+		$this->assertStringContainsString( 'Its text is on the Approvals screen', $email['text'] );
+		$this->assertFalse( $email['complete'], 'no buttons without all of it' );
+	}
+
+	public function sharing(): array {
+		return array(
+			'contact details masked' => array( false ),
+			'contact details shared' => array( true ),
+		);
+	}
+
+	public function addresses(): array {
+		$out = array();
+		foreach ( $this->sharing() as $name => $shared ) {
+			$out[ 'Gravity Forms, ' . $name ] = array( 'gravity-forms', 'c2', $shared[0] );
+			$out[ 'WPForms, ' . $name ]       = array( 'wpforms', '2', $shared[0] );
+		}
+		return $out;
+	}
+
+	/** @dataProvider addresses */
+	public function test_the_owner_reads_whole_addresses_and_the_agent_bare_ones( string $plugin, string $ending, bool $shared ): void {
+		global $wpdb;
+		Settings::update( array( 'share_customer_contact' => $shared ) );
+		$id   = $this->form( $plugin );
+		$page = self::factory()->post->create( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Done' ) );
+		$url  = 'https://elsewhere.example.org/thanks?a=1&key=first part';
+		if ( 'gravity-forms' === $plugin ) {
+			$ends = \GFAPI::get_form( $id )['confirmations'];
+
+			$ends['c2'] = array( 'url' => $url . '#top', 'queryString' => 'who={Your name:1}&token=second' ) + $ends['c2'];
+			$ends['c3'] = array( 'id' => 'c3', 'name' => 'Page', 'type' => 'page', 'pageId' => $page, 'queryString' => 'who={Your name:1}&token=third' );
+			\GFFormsModel::update_form_meta( $id, $ends, 'confirmations' );
+			$whole = array( $url . '&who={Your name:1}&token=second#top', 'who={Your name:1}&token=third' );
+		} else {
+			$data = json_decode( get_post( $id )->post_content, true );
+
+			$data['settings']['confirmations'][2]['redirect'] = $url . '&who={field_id="1"}&token=second';
+			$data['settings']['confirmations'][3]             = array( 'name' => 'Page', 'type' => 'page', 'page' => (string) $page, 'page_url_parameters' => 'who={field_id="1"}&token=third' );
+			$wpdb->update( $wpdb->posts, array( 'post_content' => wp_json_encode( $data ) ), array( 'ID' => $id ) );
+			clean_post_cache( $id );
+			$whole = array( $url . '&who={field_id="1"}&token=second', 'who={field_id="1"}&token=third' );
+		}
+		$change = array( 'action' => 'confirmation', 'confirmation' => $ending, 'url' => 'https://elsewhere.example.org/other' );
+		$cases  = array(
+			array( $this->copy( $plugin, $id ), $whole ),
+			array( $this->status( $plugin, $id, 'trash' ), $whole ),
+			array( $this->run_ability( 'update-form', array( 'plugin' => $plugin, 'form_id' => $id, 'expected' => $this->version( $plugin, $id ), 'changes' => array( $change ) ) ), array( $whole[0] . ' → "Away": sent to https://elsewhere.example.org/other' ) ),
+		);
+		foreach ( $cases as list( $asked, $addresses ) ) {
+			$this->assertRefused( 'approval_required', $asked );
+			$card  = $this->card( $asked );
+			$items = implode( "\n", array_merge( ...array_column( $card['lists'], 'items' ) ) );
+			foreach ( $addresses as $address ) {
+				$this->assertStringContainsString( $address, $items );
+			}
+			$told = $asked->get_error_message() . Mailer::preview_text( Guard::get_approval( (int) $asked->get_error_data()['approval_id'] ) );
+			$this->assertStringContainsString( 'https://elsewhere.example.org/', $told );
+			foreach ( array( 'first', 'part', 'second', 'third', 'who=' ) as $kept ) {
+				$this->assertStringNotContainsString( $kept, $told );
+			}
+		}
 	}
 
 	/** @dataProvider plugins */
