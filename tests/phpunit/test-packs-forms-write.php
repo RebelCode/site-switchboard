@@ -985,6 +985,151 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 		$this->assertOk( $this->update( $plugin, $id, array( $mail + array( 'message' => "<p>See https://example.org/help</p><p>$field</p>Email: $field, <b>{date}</b>.\nhttps://example.org/ $field" ) ) ) );
 	}
 
+	/** @dataProvider plugins */
+	public function test_only_tags_as_the_tool_writes_them_are_taken( string $plugin ): void {
+		$tags = array(
+			'gravity-forms'  => array( '{today:\h\t\t\p\s\:\/\/\o\t\h\e\r\.\e\x\a\m\p\l\e\/}', '{today:format:Y}', '{today}', '{date_created:Y}', '{date_dmy}', '{date_mdy:x}', '{Email:2:value}', '{Other:2}', '{all_fields:value}', '{form_id}' ),
+			'contact-form-7' => array( '[_format_date "\h\t\t\p\s\:\/\/\o\t\h\e\r\.\e\x\a\m\p\l\e\/"]', '[_date "Y"]', '[_time]', '[_raw_your-email]', '[your-email "x"]', '[_format_your-email "Y"]', '[_site_url]' ),
+			'wpforms'        => array( '{date format="\h\t\t\p\s\:\/\/\o\t\h\e\r\.\e\x\a\m\p\l\e\/"}', '{date format="Y"}', '{date format=""}', '{field_value_id="2"}', '{field_id="2|x"}', '{form_id}' ),
+		);
+		$own  = $this->own_tag( $plugin );
+		$last = $tags[ $plugin ][1];
+		$id   = $this->form_with_messages( $plugin, 'On ' . $last . ' we got it', 'Thanks' );
+		$mail = array( 'action' => 'notification', 'notification' => $this->id_of( $plugin, 'mail' ) );
+		$end  = array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ) );
+		foreach ( $tags[ $plugin ] as $tag ) {
+			foreach ( array( $tag, "$tag $own", $tag . $own ) as $text ) {
+				$this->assertWPError( $this->update( $plugin, $id, array( $end + array( 'message' => $text ) ) ), $text );
+				$this->assertWPError( $this->create( $plugin, array( 'notification' => array( 'message' => $text ) ) ), $text );
+			}
+			$this->assertRefused( 'tag_not_allowed', $this->update( $plugin, $id, array( $end + array( 'message' => "On $tag" ) ) ), $tag );
+			$this->assertRefused( 'tag_not_allowed', $this->update( $plugin, $id, array( $mail + array( 'subject' => "On $tag" ) ) ), $tag );
+		}
+		foreach ( array( $own, $last ) as $tag ) {
+			$inside = substr( $tag, 0, 1 ) . '{form_title}' . substr( $tag, 1 );
+			$this->assertRefused( 'tag_not_allowed', $this->update( $plugin, $id, array( $mail + array( 'message' => "On $inside" ) ) ), $inside );
+		}
+		$this->assertRefused( 'tag_not_allowed', $this->update( $plugin, $id, array( $end + array( 'message' => "[gal{$own}lery]" ) ) ), 'a shortcode when the answer is empty' );
+		$this->assertRefused( 'tag_in_address', $this->update( $plugin, $id, array( $mail + array( 'message' => $last . $own ) ) ) );
+		$this->assertOk( $this->update( $plugin, $id, array( $mail + array( 'message' => "We got it on $last from $own, {form_title}, {date}, {site_name}" ) ) ) );
+	}
+
+	/** @dataProvider plugins */
+	public function test_a_tag_does_not_touch_another_that_could_hold_an_address( string $plugin ): void {
+		$id    = $this->form( $plugin );
+		$end   = array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ) );
+		$field = '{field:' . $this->id_of( $plugin, 'email' ) . '}';
+		foreach ( array( '{form_title}' . $field, '{form_title}?e=' . $field, '{form_title}<b>/</b>' . $field ) as $text ) {
+			$this->assertRefused( 'tag_in_address', $this->update( $plugin, $id, array( $end + array( 'message' => $text ) ) ), $text );
+		}
+		$this->assertWPError( $this->create( $plugin, array( 'title' => 'https://other.example/?e=', 'notification' => array( 'message' => '{form_title}{field:2}' ) ) ) );
+		$this->assertOk( $this->update( $plugin, $id, array( $end + array( 'message' => "Name:$field, {form_title} <$field>" ) ) ) );
+	}
+
+	public function test_a_label_does_not_turn_a_field_tag_into_another_one(): void {
+		$over                       = $this->gravity();
+		$over['fields'][1]['label'] = 'User';
+		$id                         = $this->form( 'gravity-forms', $over );
+		$this->assertOk( $this->update( 'gravity-forms', $id, array( array( 'action' => 'confirmation', 'confirmation' => 'c1', 'message' => 'For {field:2}' ) ) ) );
+		$text = $this->whole( 'gravity-forms', $id );
+		$this->assertStringContainsString( 'For {:2}', wp_json_encode( $text ) );
+		$form = \GFAPI::get_form( $id );
+		$this->assertSame( 'For a@example.com', \GFCommon::replace_variables( 'For {:2}', $form, array( 'form_id' => $id, 'id' => 1, '2' => 'a@example.com' ), false, false, false, 'text' ) );
+	}
+
+	/** @dataProvider plugins */
+	public function test_an_address_of_this_site_does_not_hide_another( string $plugin ): void {
+		$id    = $this->form( $plugin );
+		$mail  = array( 'action' => 'notification', 'notification' => $this->id_of( $plugin, 'mail' ) );
+		$end   = array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ) );
+		$texts = array(
+			'https://example.org/,https://other.example/'  => 'https://other.example/',
+			'example.org:https://other.example/'           => 'https://other.example/',
+			'https://example.org/;www.other.example'       => 'www.other.example',
+			'https://example.org/|other.example/x'         => 'other.example/x',
+			'https://example.org/(other.example)'          => 'other.example',
+			'https://example.org/*other.example*'          => 'other.example',
+			'https://example.org/<b>www.other.example</b>' => 'www.other.example',
+			"https://example.org/\u{200B}www.other.example" => 'www.other.example',
+			"https://example.org/\u{3001}other.example"    => 'other.example',
+			'https://example.org/?to=https://other.example/' => 'https://other.example/',
+			'https://example.org/?to=https%3A%2F%2Fother.example' => 'other.example',
+			'https://user:password@example.org/'           => 'user:password@example.org',
+			'https://example.org:pw@other.example/'        => 'example.org:pw@other.example',
+			'https://example.org:80@other.example/'        => 'example.org:80@other.example',
+			'https://example.org@1234567/'                 => 'example.org@1234567',
+			'https://example.org,x@1234567/'               => 'example.org,x@1234567',
+			'<a href="https://example.org @1234567/">x</a>' => 'https://example.org @1234567/',
+			'https://example.org.other.example/'           => 'example.org.other.example',
+			'https://my-example.org/'                      => 'my-example.org',
+			'https://shop.example.org/'                    => 'shop.example.org',
+			'https://example.organic/'                     => 'example.organic',
+			'https:\\\\other.example\\x'                   => 'https://other.example/x',
+			'\\\\other.example\\x'                         => '//other.example/x',
+			'<a href="https:/\\other.example/">x</a>'      => 'https://other.example/',
+			'https://example.org\\@other.example/'         => 'other.example',
+			'HTTPS://OTHER.EXAMPLE/X'                      => 'HTTPS://OTHER.EXAMPLE/X',
+			'WWW.Other.Example'                            => 'WWW.Other.Example',
+			"https://other\u{FF0E}example/"                => 'https://other.example/',
+			"other\u{3002}example"                         => 'other.example',
+			"https:\u{FF0F}\u{FF0F}other/x"                => 'https://other/x',
+			"\u{FF57}\u{FF57}\u{FF57}\u{FF0E}other.example" => 'www.other.example',
+			"https://example.org\n.other.example/"         => 'other.example/',
+			"https://\nother.example/"                     => 'other.example/',
+			"<a href=\"https://example.org\n.other.example/\">x</a>" => 'https://example.org.other.example/',
+			"<a href=\"ht\ntps://other.example/\">x</a>"   => 'https://other.example/',
+			'<a href="https&#58;//other.example/">x</a>'   => 'https://other.example/',
+			'<a href="https:other.example">x</a>'          => 'https:other.example',
+			'<a href="tel:+100200">x</a>'                  => 'tel:+100200',
+			'Call tel:+100200'                             => 'tel:+100200',
+			'sms:+100200'                                  => 'sms:+100200',
+			'data:text/html,x'                             => 'data:text/html',
+			'Write to someone@other.example'               => 'someone@other.example',
+			'See 192.0.2.1/x'                              => '192.0.2.1/x',
+			'http://192.0.2.1/'                            => 'http://192.0.2.1/',
+			"\u{043F}\u{0440}\u{0438}\u{043C}\u{0435}\u{0440}.\u{0440}\u{0444}" => "\u{043F}\u{0440}\u{0438}\u{043C}\u{0435}\u{0440}.\u{0440}\u{0444}",
+		);
+		foreach ( $texts as $text => $address ) {
+			$this->assertStringContainsString( $address, implode( ' ', FormsText::outside_addresses( $text, '{' ) ), $text );
+			foreach ( array( $mail, $end ) as $change ) {
+				$asked = $this->update( $plugin, $id, array( $change + array( 'message' => $text ) ) );
+				$this->assertWPError( $asked, $text );
+				if ( 'site_switchboard_unsafe_html' === $asked->get_error_code() ) {
+					continue;
+				}
+				$this->assertAsks( $asked, $text );
+				$card = \RebelCode\SiteSwitchboard\Safety\Preview::decode( (string) Guard::get_approval( (int) $asked->get_error_data()['approval_id'] )['preview'] );
+				$list = array_column( $card['lists'], 'items', 'label' )['New outside addresses'] ?? array();
+				$this->assertStringContainsString( $address, implode( ' ', $list ), $text );
+			}
+		}
+	}
+
+	/** @dataProvider plugins */
+	public function test_ordinary_text_does_not_ask( string $plugin ): void {
+		$this->need( $plugin );
+		$mail  = array( 'action' => 'notification', 'notification' => $this->id_of( $plugin, 'mail' ) );
+		$end   = array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ) );
+		$field = '{field:' . $this->id_of( $plugin, 'name' ) . '}';
+		foreach ( array(
+			'Open 9:00-17:00, see example.org/contact',
+			'Open 9:00-17:00, see example.org/contact, or call us.',
+			"Hi $field,\n\nsee https://example.org. We answer in 1.5 days, e.g. on Monday...",
+			'(https://example.org/help/?a=1&b=2#top), <a href="https://Example.org:443/a%20b">here</a> or "http://example.org/x".',
+			"Tel: 100 200\nName:$field\nPersonal data: none. Price: 10.50/month and/or more",
+			"She said \u{201C}yes.\u{201D} Thanks! \u{1F600}",
+			"\u{540D}\u{524D}\u{306F}{$field}\u{3067}\u{3059}\u{3002}\u{3042}\u{308A}\u{304C}\u{3068}\u{3046}",
+			'<p style="color:red;font-weight:bold" title="Our hours: 9 to 5">Thanks</p><img src="https://example.org/a.png" alt="A">',
+			'<a href="/thanks?a=1">Back</a>',
+		) as $text ) {
+			$id = $this->form( $plugin );
+			foreach ( array( $mail, $end ) as $change ) {
+				$result = $this->update( $plugin, $id, array( $change + array( 'message' => $text ) ) );
+				$this->assertNotWPError( $result, $text . ( is_wp_error( $result ) ? $result->get_error_message() : '' ) );
+			}
+		}
+	}
+
 	public function test_a_text_that_could_not_be_checked_is_refused(): void {
 		$this->assertSame( '', FormsText::whole( '' ) );
 		$this->expectExceptionMessage( 'too long or too complex to check' );

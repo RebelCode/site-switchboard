@@ -582,7 +582,10 @@ final class FormsGravityWriter implements FormsWriter {
 	public function tag( string $name, string $field = '' ): string {
 		if ( 'field' === $name ) {
 			$labels = array_column( $this->fields(), 'label', 'id' );
-			return '{' . trim( str_replace( array( '{', '}', ':' ), '', FormsText::decoded( wp_strip_all_tags( $labels[ $field ] ) ) ) ) . ':' . $field . '}';
+			$label  = trim( str_replace( array( '{', '}', ':' ), '', FormsText::decoded( wp_strip_all_tags( $labels[ $field ] ) ) ) );
+			// With one of these in front, Gravity Forms would read a tag for something else.
+			$other = array( 'user', 'entry', 'custom_field', 'embed_post', 'embed_url', 'referer' );
+			return '{' . ( in_array( strtolower( $label ), $other, true ) ? '' : $label ) . ':' . $field . '}';
 		}
 		if ( 'site_name' === $name ) {
 			return str_replace( array( '{', '[' ), '', FormsText::decoded( get_bloginfo( 'name' ) ) );
@@ -594,14 +597,13 @@ final class FormsGravityWriter implements FormsWriter {
 		return '{';
 	}
 
-	public function harmless_tags(): string {
-		$ids = array();
+	public function own_tags(): array {
+		$tags = array( $this->tag( 'all_fields' ), $this->tag( 'form_title' ), $this->tag( 'date' ) );
 		foreach ( $this->fields() as $field ) {
 			if ( ! in_array( $field['own_type'], self::SECRET, true ) ) {
-				$ids[] = (int) $field['id'];
+				$tags[] = $this->tag( 'field', $field['id'] );
 			}
 		}
-		$fields = $ids ? '(?!(?:user|entry|custom_field|embed_post|embed_url|referer):)[^{}:]*:(?:' . implode( '|', $ids ) . ')(?:\.\d+)?(?::[^{}]*)?|' : '';
-		return '/\{(?:' . $fields . 'all_fields(?::[^{}]*)?|form_title|form_id|entry_id|date_mdy|date_dmy|today(?::[^{}]*)?|date_created(?::[^{}]*)?)\}/i';
+		return $tags;
 	}
 }

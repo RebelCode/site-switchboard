@@ -671,13 +671,13 @@ final class FormsContact7Writer implements FormsWriter {
 		return '[';
 	}
 
-	public function harmless_tags(): string {
-		$names = array( '_date', '_time', '_contact_form_title', '_site_title', '_site_url', '_site_domain', '_site_description', '_serial_number' );
+	public function own_tags(): array {
+		$tags = array( $this->tag( 'form_title' ), $this->tag( 'date' ), $this->tag( 'site_name' ) );
 		foreach ( \WPCF7_FormTagsManager::get_instance()->scan( (string) $this->form['form'] ) as $tag ) {
 			if ( '' !== $tag['name'] ) {
-				$names[] = preg_quote( $tag['name'], '/' );
+				$tags[] = $this->tag( 'field', $tag['name'] );
 			}
 		}
-		return '/\[(?:_raw_)?(?:' . implode( '|', $names ) . ')\]/';
+		return $tags;
 	}
 }

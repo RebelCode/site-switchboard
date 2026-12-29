@@ -560,13 +560,13 @@ final class FormsWPFormsWriter implements FormsWriter {
 		return '{';
 	}
 
-	public function harmless_tags(): string {
-		$ids = array();
+	public function own_tags(): array {
+		$tags = array( $this->tag( 'all_fields' ), $this->tag( 'form_title' ), $this->tag( 'date' ), $this->tag( 'site_name' ) );
 		foreach ( $this->fields() as $field ) {
 			if ( ! in_array( $field['own_type'], array( 'password', 'credit-card' ), true ) ) {
-				$ids[] = preg_quote( $field['id'], '/' );
+				$tags[] = $this->tag( 'field', $field['id'] );
 			}
 		}
-		return '/\{(?:' . ( $ids ? 'field_(?:value_)?id="(?:' . implode( '|', $ids ) . ')(?:\|\w+)?"|' : '' ) . 'all_fields|form_name|form_id|site_name|date format="[^"{}]*")\}/';
+		return $tags;
 	}
 }

@@ -157,6 +157,10 @@ interface FormsWriter {
 	/** The character that opens one of its tags. */
 	public function tag_mark(): string;
 
-	/** A pattern for the tags that only hold what visitors send, the form's title, a date or the site's name. */
-	public function harmless_tags(): string;
+	/**
+	 * Every tag a text may hold, as tag() writes it: the form's own fields, its title, the date and the site's name.
+	 *
+	 * @return array<int,string>
+	 */
+	public function own_tags(): array;
 }

@@ -712,7 +712,8 @@ final class FormsEdit {
 	 * Text of the form itself: no tags, which could put the data of whoever looks at it there.
 	 */
 	private function without_tags( string $text, string $old, string $what ): string {
-		$this->refuse_tags( $text, $old, $what, '' );
+		$old = $this->is_new ? '' : $old;
+		$this->refuse_tags( $text, $old, $what, array() );
 		$this->note_outside( $text, $old );
 		return $text;
 	}
@@ -721,6 +722,8 @@ final class FormsEdit {
 	 * Text of an email or a message, with the tags every plugin takes here written the plugin's way.
 	 */
 	private function with_tags( string $text, string $old, string $what ): string {
+		// A new form starts with texts of its plugin, which nobody here wrote.
+		$old = $this->is_new ? '' : $old;
 		$this->refuse_tagged_places( $text, $old, $what, '{' );
 		$text = FormsText::whole(
 			preg_replace_callback(
@@ -735,26 +738,27 @@ final class FormsEdit {
 				$text
 			)
 		);
-		$this->refuse_tags( $text, $old, $what, $this->writer->harmless_tags() );
+		$this->refuse_tags( $text, $old, $what, $this->writer->own_tags() );
 		$this->note_outside( $text, $old );
 		return $text;
 	}
 
-	private function refuse_tags( string $text, string $old, string $what, string $harmless ): void {
+	/**
+	 * @param array<int,string> $own The tags it may hold, written exactly like this.
+	 */
+	private function refuse_tags( string $text, string $old, string $what, array $own ): void {
 		$rest = FormsText::decoded( $text );
 		$tags = '/\{[^{}]*\}|\[[^\[\]]*\]/';
 		preg_match_all( $tags, FormsText::decoded( $old ), $kept );
 		preg_match_all( $tags, FormsText::decoded( Forms::safe_text( $old ) ), $seen );
 		// Only what the agent was shown: anything else it can only have guessed.
-		$rest = str_replace( array_intersect( $kept[0], $seen[0] ), '', $rest );
-		if ( '' !== $harmless ) {
-			$rest = FormsText::whole( preg_replace( $harmless, '', $rest ) );
-		}
-		$bad = false !== strpos( $rest, $this->writer->tag_mark() ) || false === preg_match_all( '/\[\/?([\w-]+)/', $rest, $codes );
+		// Something stays in its place, or the text around one tag could close up to another.
+		$rest = str_replace( array_merge( array_intersect( $kept[0], $seen[0] ), $own ), "\0", $rest );
+		$bad = false !== strpos( $rest, $this->writer->tag_mark() ) || false === preg_match_all( '/\[\/?([\w-]+)/', str_replace( "\0", '', $rest ), $codes );
 		if ( $bad || array_filter( $codes[1], 'shortcode_exists' ) ) {
 			FormsText::refuse(
 				'tag_not_allowed',
-				'' === $harmless
+				! $own
 					/* translators: %s: part of a form, such as "label" */
 					? sprintf( __( 'The %s can\'t hold tags or shortcodes, which could fill in the data of whoever opens the form.', 'site-switchboard' ), $what )
 					/* translators: %s: part of a form, such as "message" */
@@ -768,7 +772,7 @@ final class FormsEdit {
 		$places = array_intersect( FormsText::tagged_places( $old, $mark ), FormsText::tagged_places( Forms::safe_text( $old ), $mark ) );
 		if ( array_diff( FormsText::tagged_places( $text, $mark ), $places ) ) {
 			/* translators: %s: part of a form, such as "message" */
-			FormsText::refuse( 'tag_in_address', sprintf( __( 'The %s has a tag inside an HTML attribute or right next to a web address, which would send what visitors typed to that address. Put the tag in the text, with a space between it and any address.', 'site-switchboard' ), $what ) );
+			FormsText::refuse( 'tag_in_address', sprintf( __( 'The %s has a tag inside an HTML attribute, or right next to a web address or another tag, which could send what visitors typed to that address. Put each tag in the text, with a space on both sides.', 'site-switchboard' ), $what ) );
 		}
 	}
 

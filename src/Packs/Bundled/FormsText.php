@@ -118,17 +118,18 @@ final class FormsText {
 	}
 
 	/**
-	 * Every place where a form or mail tag stands in an attribute or touches a
-	 * web address. What the tag stands for would be sent to that address when
-	 * the text is opened.
+	 * Every place where a form or mail tag stands in an attribute, or in one word
+	 * with a web address or a second tag. What the tag stands for would be sent
+	 * to that address when the text is opened, and a tag can hold an address too,
+	 * such as the title of the form.
 	 *
 	 * @param string $mark The character that opens a tag.
 	 * @return array<int,string> To compare with the places in another text.
 	 */
 	public static function tagged_places( string $text, string $mark ): array {
 		$out = array();
+		$end = '{' === $mark ? '}' : ']';
 		foreach ( array_unique( array( $text, self::decoded( $text ), rawurldecode( self::decoded( $text ) ) ) ) as $read ) {
-			$read = self::with_plain_tags( self::seen( $read ), $mark );
 			$read = self::whole(
 				preg_replace_callback(
 					self::HTML_TAG,
@@ -150,7 +151,7 @@ final class FormsText {
 						}
 						return self::space_for( $html[1] );
 					},
-					$read
+					self::folded( self::with_plain_tags( $read, $mark ), '' )
 				)
 			);
 			foreach ( explode( ' ', self::whole( preg_replace( '/[\s<>]+/', ' ', $read ) ) ) as $word ) {
@@ -158,7 +159,7 @@ final class FormsText {
 					continue;
 				}
 				$bare = self::whole( preg_replace( '/' . preg_quote( $mark, '/' ) . '[0-9a-f]*[}\]]/', '', $word ) );
-				if ( 0 !== preg_match( '~//|\\\\\\\\|www\.|\b(?:mailto|tel|sms):|[a-z0-9\x80-\xFF-]\.[a-z\x80-\xFF]{2,}~i', $bare ) ) {
+				if ( self::has_address( $bare ) || 0 !== preg_match( '/' . preg_quote( $end, '/' ) . '[\x21-\x7E]*' . preg_quote( $mark, '/' ) . '/', $word ) ) {
 					$out[] = $word;
 				}
 			}
@@ -167,59 +168,82 @@ final class FormsText {
 	}
 
 	/**
-	 * Every link, image or other address in a text that leads away from this site.
+	 * Every word of a text and its attributes that still looks like an address
+	 * when the complete addresses of this site are taken out.
 	 *
 	 * @param string $mark The character that opens a tag.
 	 * @return array<int,string>
 	 */
 	public static function outside_addresses( string $text, string $mark ): array {
-		$out   = array();
-		$read  = self::with_plain_tags( self::seen( self::decoded( $text ) ), $mark );
-		$words = array();
-		$read  = self::whole(
-			preg_replace_callback(
-				self::HTML_TAG,
-				static function ( array $html ) use ( &$out, &$words ): string {
-					self::whole(
-						preg_replace_callback(
-							self::ATTRIBUTE,
-							static function ( array $attribute ) use ( &$out, &$words ): string {
-								$value = trim( $attribute[2], '"\'' );
-								// Browsers read an address without its line breaks and tabs, and a backslash as a slash.
-								$address = str_replace( '\\', '/', self::whole( preg_replace( '/[\x00-\x20]+/', '', $value ) ) );
-								if ( 0 !== preg_match( '~^(?:[a-z][a-z0-9+.-]*:|//)~i', $address ) ) {
-									$out[] = $address;
-								} else {
-									$words[] = $value;
-								}
-								return '';
-							},
-							$html[0]
-						)
-					);
-					return self::space_for( $html[1] );
-				},
-				$read
-			)
-		);
-		$read  = str_replace( '\\', '/', $read . ' ' . implode( ' ', $words ) );
-		foreach ( explode( ' ', self::whole( preg_replace( '/[\s<>"\']+/', ' ', $read ) ) ) as $word ) {
-			$word = trim( $word, '().,;:!?[]{}' );
-			if ( 0 !== preg_match( '~//|^www\.|^(?:mailto|tel|sms):|[a-z0-9\x80-\xFF-]\.[a-z\x80-\xFF]{2,}~i', $word ) ) {
-				$out[] = $word;
+		$out = array();
+		// Some programs read an address across an inline tag or a character that doesn't show, others end it there.
+		foreach ( array( '', ' ' ) as $gap ) {
+			$parts   = array();
+			$parts[] = self::whole(
+				preg_replace_callback(
+					self::HTML_TAG,
+					static function ( array $html ) use ( $gap, &$out, &$parts ): string {
+						$parts[] = self::whole(
+							preg_replace_callback(
+								self::ATTRIBUTE,
+								static function ( array $attribute ) use ( &$out, &$parts ): string {
+									// Browsers read an address without its line breaks and tabs.
+									$value = self::whole( preg_replace( '/[\x00-\x1F]+/', '', trim( $attribute[2], '"\'' ) ) );
+									if ( false !== strpos( $value, '@' ) ) {
+										$out[] = $value;
+									} else {
+										$parts[] = $value;
+									}
+									return '';
+								},
+								$html[0]
+							)
+						);
+						return '' === $gap ? self::space_for( $html[1] ) : $gap;
+					},
+					self::folded( self::with_plain_tags( self::decoded( $text ), $mark ), $gap )
+				)
+			);
+			foreach ( $parts as $part ) {
+				foreach ( explode( ' ', self::whole( preg_replace( '/[\s<>"\']+/', ' ', self::without_own_addresses( $part ) ) ) ) as $word ) {
+					$word = trim( $word, '().,;:!?[]{}' );
+					if ( self::has_address( $word ) ) {
+						$out[] = $word;
+					}
+				}
 			}
 		}
-		return array_values( array_filter( array_unique( $out ), array( __CLASS__, 'is_outside' ) ) );
+		return array_values( array_unique( $out ) );
 	}
 
-	private static function is_outside( string $address ): bool {
-		if ( 1 !== preg_match( '~^(?:(?:https?:)?//)?([^/?#:@]+)(?=[/?#:]|$)(?!:[^/?#]*@)~i', $address, $found ) ) {
-			return true;
+	/**
+	 * Without the complete addresses of this site: its exact host, with or
+	 * without http or https, a port and a path of plain characters. An address
+	 * that goes on with a login or holds another one stays.
+	 */
+	private static function without_own_addresses( string $text ): string {
+		$host = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+		$ends = '\s"\'()<>\[\],;|';
+		if ( '' === $host ) {
+			return $text;
 		}
-		$here = static function ( string $host ): string {
-			return (string) preg_replace( '/^www\./', '', strtolower( $host ) );
-		};
-		return $here( $found[1] ) !== $here( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+		return self::whole(
+			preg_replace_callback(
+				'~(?<![^' . $ends . '])(?:https?://)?(' . preg_quote( $host, '~' ) . '(?::\d{1,5})?(?![^\s/?#]*@)(?:[/?#][\w.\~%&+=:/?#-]*|(?=[.:!]*(?:[' . $ends . ']|$))))~i',
+				static function ( array $found ): string {
+					return false === strpos( rawurldecode( $found[1] ), '//' ) ? ' ' : $found[0];
+				},
+				$text
+			)
+		);
+	}
+
+	/**
+	 * Whether a text holds "//", a scheme, "www." or something shaped like a host name.
+	 */
+	private static function has_address( string $text ): bool {
+		$schemes = implode( '|', array_map( 'preg_quote', array_merge( wp_allowed_protocols(), array( 'data', 'javascript' ) ) ) );
+		return 0 !== preg_match( '~//|www\.|\b(?:' . $schemes . '):|[\p{L}\p{M}\p{N}\p{S}-]\.[\p{L}\p{M}]{2,}|\d{1,3}(?:\.\d{1,3}){3}~iu', $text );
 	}
 
 	/**
@@ -240,11 +264,21 @@ final class FormsText {
 	}
 
 	/**
-	 * Without the characters that don't show, which would part an address from what follows it.
+	 * The text as browsers read an address in it: full-width characters and
+	 * backslashes as plain ones, and what doesn't show replaced.
 	 */
-	private static function seen( string $text ): string {
-		// Decoding %XX can leave bytes that are no text, which this pattern does not take.
-		return self::whole( preg_replace( '/\p{Cf}+/u', '', str_replace( "\u{A0}", ' ', wp_scrub_utf8( $text ) ) ) );
+	private static function folded( string $text, string $gap ): string {
+		$plain = array(
+			"\u{A0}" => ' ',
+			'\\'     => '/',
+		);
+		foreach ( str_split( '/:@%?#&=-_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' ) as $character ) {
+			$plain[ html_entity_decode( '&#' . ( ord( $character ) + 0xFEE0 ) . ';', ENT_QUOTES, 'UTF-8' ) ] = $character;
+		}
+		// Decoding %XX can leave bytes that are no text, which these patterns do not take.
+		$text = self::whole( preg_replace( '/\p{Cf}+/u', $gap, strtr( wp_scrub_utf8( $text ), $plain ) ) );
+		// Elsewhere these end a sentence, in Japanese and Chinese.
+		return self::whole( preg_replace( '/(?<=[a-z0-9])[\x{3002}\x{FF0E}\x{FF61}](?=[a-z0-9])/iu', '.', $text ) );
 	}
 
 	/**
