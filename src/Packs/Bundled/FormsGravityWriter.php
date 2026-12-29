@@ -381,6 +381,9 @@ final class FormsGravityWriter implements FormsWriter {
 	private static function with_choices( array $stored, array $texts ): array {
 		$old    = is_array( $stored['choices'] ?? null ) ? array_values( $stored['choices'] ) : array();
 		$inputs = is_array( $stored['inputs'] ?? null ) ? array_values( $stored['inputs'] ) : array();
+		if ( array_filter( array_column( $old, 'key' ) ) ) {
+			FormsText::refuse( 'not_supported', __( 'The choices of this field are tied to its stored answers in a way this tool can\'t keep up. They can be changed in the form editor of Gravity Forms.', 'site-switchboard' ) );
+		}
 		$places = array_flip( array_reverse( array_map( 'strval', array_column( $old, 'text' ) ), true ) );
 		$made   = array();
 		$parts  = array();

@@ -914,6 +914,17 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 		$this->assertSame( array_column( $field['choices'], 'text' ), array_column( $field['inputs'], 'label' ) );
 	}
 
+	public function test_gravity_choices_tied_to_answers_by_a_key_are_left_alone(): void {
+		$over = $this->gravity();
+
+		$over['fields'][2]['choices'][0]['key'] = 'k1';
+		$id     = $this->form( 'gravity-forms', $over );
+		$before = $this->whole( 'gravity-forms', $id );
+		$this->assertRefused( 'not_supported', $this->update( 'gravity-forms', $id, array( array( 'action' => 'change-field', 'field' => '3', 'choices' => array( 'Help' ) ) ) ) );
+		$this->assertSame( $before, $this->whole( 'gravity-forms', $id ) );
+		$this->assertOk( $this->update( 'gravity-forms', $id, array( array( 'action' => 'change-field', 'field' => '3', 'label' => 'Group' ) ) ) );
+	}
+
 	public function test_wpforms_does_not_start_other_notifications_with_the_one_asked_for(): void {
 		$id = $this->form( 'wpforms', array( 'settings' => array( 'notification_enable' => '0', 'notifications' => array( '2' => array( 'email' => 'b@example.com', 'subject' => 'x', 'message' => 'x' ) ) ) ) );
 		$this->assertRefused( 'not_supported', $this->update( 'wpforms', $id, array( array( 'action' => 'notification', 'notification' => '1', 'active' => true ) ) ) );
