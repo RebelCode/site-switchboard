@@ -372,6 +372,10 @@ final class Forms {
 		$confirmations = array();
 		foreach ( $form['confirmations'] as $confirmation ) {
 			unset( $confirmation['query'] );
+			if ( isset( $confirmation['url'] ) ) {
+				// A form tag in it can hold a space, so this can't be left to the words safe_text() looks at.
+				$confirmation['url'] = (string) preg_replace( '/[?#].*/s', '', $confirmation['url'] );
+			}
 			foreach ( array( 'name', 'message', 'url' ) as $key ) {
 				if ( isset( $confirmation[ $key ] ) ) {
 					$confirmation[ $key ] = self::safe_text( $confirmation[ $key ] );
