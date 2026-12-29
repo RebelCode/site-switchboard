@@ -159,9 +159,23 @@ final class SiteSettings {
 		}
 		$change_ids = array();
 		foreach ( $clean as $name => $value ) {
-			$before = Journal::snapshot_option( $name );
-			update_option( $name, $value );
-			$change_ids[] = Write::record( Registry::PREFIX . 'update-settings', 'option', $name, $before, Journal::snapshot_option( $name ) );
+			$changed = Write::change(
+				Registry::PREFIX . 'update-settings',
+				'option',
+				$name,
+				static function () use ( $name ) {
+					return Journal::snapshot_option( $name );
+				},
+				static function () use ( $name, $value ) {
+					update_option( $name, $value );
+				}
+			);
+			if ( is_wp_error( $changed ) ) {
+				/* translators: %s: comma-separated change ids */
+				$earlier = $change_ids ? ' ' . sprintf( __( 'The settings before it were saved: change %s.', 'site-switchboard' ), '#' . implode( ', #', $change_ids ) ) : '';
+				return new \WP_Error( $changed->get_error_code(), $name . ': ' . $changed->get_error_message() . $earlier, $changed->get_error_data() );
+			}
+			$change_ids[] = $changed['change_id'];
 		}
 		return array_merge(
 			self::values(),

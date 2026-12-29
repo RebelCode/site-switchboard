@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Abilities;
 
+use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Guard;
 use RebelCode\SiteSwitchboard\Safety\GuardException;
 use RebelCode\SiteSwitchboard\Safety\Journal;
@@ -317,24 +318,149 @@ final class Write {
 			return $denied;
 		}
 
-		$before = ( $a['snapshot'] )();
-		$result = ( $a['mutate'] )();
-		$after  = ( $a['snapshot'] )();
-		if ( is_wp_error( $result ) ) {
-			if ( self::exact( $before ) !== self::exact( $after ) ) {
-				$data = (array) $result->get_error_data();
-				$result->add_data( array_merge( $data, array( 'change_id' => self::record( $name, $a['type'], $a['id'], $before, $after ) ) ), $result->get_error_code() );
-			}
-			return $result;
+		$changed = self::change( $name, $a['type'], $a['id'], $a['snapshot'], $a['mutate'] );
+		if ( is_wp_error( $changed ) ) {
+			return $changed;
 		}
-		$change_id = self::record( $name, $a['type'], $a['id'], $before, $after );
-
-		$out = array_merge( (array) $result, array( 'change_id' => $change_id ) );
+		$out = array_merge( (array) $changed['result'], array( 'change_id' => $changed['change_id'] ) );
 		if ( isset( $a['version'] ) ) {
 			$out['version'] = ( $a['version'] )();
 		}
-		$out['changed_fields'] = self::changed_fields( $before, $after );
+		$out['changed_fields'] = self::changed_fields( $changed['before'], $changed['after'] );
 		return $out;
+	}
+
+	/**
+	 * Changes an object and puts the change in the history, also when the save
+	 * failed or PHP stopped before it was over but something was written. The
+	 * caller holds the lock and has passed the guard.
+	 *
+	 * @param callable():mixed        $snapshot
+	 * @param callable():mixed        $mutate   Returns an error when it failed.
+	 * @param callable(int):void|null $recorded Gets the id of the entry, at shutdown too.
+	 * @return array{result:mixed,before:mixed,after:mixed,change_id:int}|\WP_Error
+	 */
+	public static function change( string $name, string $type, string $id, callable $snapshot, callable $mutate, ?callable $recorded = null ) {
+		$before = $snapshot();
+		$record = static function ( $after ) use ( $name, $type, $id, $before, $recorded ): int {
+			$change_id = self::record( $name, $type, $id, $before, $after );
+			if ( $recorded ) {
+				$recorded( $change_id );
+			}
+			return $change_id;
+		};
+		return self::watched(
+			$type,
+			static function () use ( $snapshot, $mutate, $record, $before ) {
+				$result = $mutate();
+				if ( is_wp_error( $result ) ) {
+					return $result;
+				}
+				$after = $snapshot();
+				return array(
+					'result'    => $result,
+					'before'    => $before,
+					'after'     => $after,
+					'change_id' => $record( $after ),
+				);
+			},
+			static function () use ( $snapshot, $record, $type, $id, $before ): int {
+				ObjectLock::forget( array( ObjectLock::key( $type, $id ) ) );
+				$now = $snapshot();
+				return Journal::same( $type, $before, $now ) ? 0 : $record( $now );
+			}
+		);
+	}
+
+	/**
+	 * The same for something new, whose id is only known once it is stored.
+	 *
+	 * @param string                       $kind     Its post type or taxonomy.
+	 * @param callable(int):mixed          $snapshot
+	 * @param callable():(int|\WP_Error)   $create
+	 * @return array{id:int,change_id:int}|\WP_Error
+	 */
+	public static function create( string $name, string $type, string $kind, callable $snapshot, callable $create ) {
+		global $wpdb;
+		$made    = 0;
+		$is_term = 0 === strpos( ObjectLock::key( $type, '0' ), 'term:' );
+		$hook    = $is_term ? 'create_term' : 'clean_post_cache';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$last = $is_term ? 0 : (int) $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(ID) FROM %i', $wpdb->posts ) );
+		// The first thing WordPress announces about a new post or term, before any other plugin's hooks for it.
+		$notice = $is_term
+			? static function ( $id, $tt_id, $taxonomy ) use ( &$made, $kind ): void {
+				$made = 0 === $made && $taxonomy === $kind ? (int) $id : $made;
+			}
+			: static function ( $id, $post ) use ( &$made, $kind, $last ): void {
+				$made = 0 === $made && $id > $last && $post->post_type === $kind ? (int) $id : $made;
+			};
+		add_action( $hook, $notice, PHP_INT_MIN, $is_term ? 3 : 2 );
+		try {
+			return self::watched(
+				$type,
+				static function () use ( $name, $type, $snapshot, $create ) {
+					$id = $create();
+					return is_wp_error( $id ) ? $id : array(
+						'id'        => $id,
+						'change_id' => self::record( $name, $type, (string) $id, null, $snapshot( $id ) ),
+					);
+				},
+				static function () use ( $name, $type, $snapshot, $is_term, &$made ): int {
+					ObjectLock::forget( array( ObjectLock::key( $type, (string) $made ) ) );
+					$there = $made > 0 && ( $is_term ? get_term( $made ) instanceof \WP_Term : get_post( $made ) instanceof \WP_Post );
+					return $there ? self::record( $name, $type, (string) $made, null, $snapshot( $made ) ) : 0;
+				}
+			);
+		} finally {
+			remove_action( $hook, $notice, PHP_INT_MIN );
+		}
+	}
+
+	/**
+	 * @param callable():mixed $work   Saves and records.
+	 * @param callable():int   $settle Records what a save that wasn't finished left behind. 0 when it left nothing.
+	 * @return mixed
+	 */
+	private static function watched( string $type, callable $work, callable $settle ) {
+		$watch = Unfinished::watch( $settle );
+		$none  = '';
+		try {
+			$result = $work();
+		} catch ( GuardException $e ) {
+			$settle();
+			Unfinished::done( $watch );
+			throw $e;
+		} catch ( \Throwable $e ) {
+			$none   = ' ' . __( 'Nothing was changed.', 'site-switchboard' );
+			$result = new \WP_Error(
+				'site_switchboard_save_stopped',
+				__( 'An error stopped this save.', 'site-switchboard' ),
+				array(
+					'status'            => 500,
+					'exception_message' => get_class( $e ) . ': ' . $e->getMessage(),
+				)
+			);
+		}
+		if ( is_wp_error( $result ) ) {
+			$change_id = $settle();
+			if ( $change_id ) {
+				// The adapter leaves the data of an error out of its answer, so the id has to be in the message.
+				$result = new \WP_Error( $result->get_error_code(), $result->get_error_message() . ' ' . self::left_behind( $type, $change_id ), array_merge( (array) $result->get_error_data(), array( 'change_id' => $change_id ) ) );
+			} elseif ( '' !== $none ) {
+				$result = new \WP_Error( $result->get_error_code(), $result->get_error_message() . $none, $result->get_error_data() );
+			}
+		}
+		Unfinished::done( $watch );
+		return $result;
+	}
+
+	private static function left_behind( string $type, int $change_id ): string {
+		return Packs::can_undo( $type )
+			/* translators: %d: change id */
+			? sprintf( __( 'What was saved before that is change #%d, which the site owner can undo on the Activity screen.', 'site-switchboard' ), $change_id )
+			/* translators: %d: change id */
+			: sprintf( __( 'What was saved before that is change #%d.', 'site-switchboard' ), $change_id );
 	}
 
 	/**

@@ -596,9 +596,16 @@ final class WooCommerceBulk {
 		$done   = array();
 		$failed = array();
 		$ids    = array();
+		$added  = static function ( int $change_id ) use ( &$ids ): void {
+			$ids[] = $change_id;
+		};
+		$watch  = Unfinished::watch(
+			static function () use ( $batch, &$ids ): void {
+				self::close_batch( $batch, $ids );
+			}
+		);
 		foreach ( $plan['items'] as $item ) {
 			$id     = (int) $item['id'];
-			$before = WooCommerce::product_snapshot( $id );
 			$loaded = WooCommerce::product( $id );
 			if ( null === $loaded ) {
 				$failed[] = array(
@@ -607,26 +614,40 @@ final class WooCommerceBulk {
 				);
 				continue;
 			}
-			try {
-				$item['apply']( $loaded );
-				$loaded->save();
-			} catch ( \WC_Data_Exception $e ) {
+			$changed = Write::change(
+				$name,
+				'woo_product',
+				(string) $id,
+				static function () use ( $id ) {
+					return WooCommerce::product_snapshot( $id );
+				},
+				static function () use ( $item, $loaded ) {
+					try {
+						$item['apply']( $loaded );
+						$loaded->save();
+					} catch ( \WC_Data_Exception $e ) {
+						return Support::error( 'woo_rejected', $e->getMessage() );
+					}
+					return true;
+				},
+				$added
+			);
+			if ( is_wp_error( $changed ) ) {
 				$failed[] = array(
 					'id'    => $id,
-					'error' => $e->getMessage(),
-				);
+					'error' => $changed->get_error_message(),
+				) + array_intersect_key( (array) $changed->get_error_data(), array( 'change_id' => 1 ) );
 				continue;
 			}
-			$change_id = Write::record( $name, 'woo_product', (string) $id, $before, WooCommerce::product_snapshot( $id ) );
-			$ids[]     = $change_id;
-			$done[]    = array(
+			$done[] = array(
 				'id'        => $id,
-				'change_id' => $change_id,
+				'change_id' => $changed['change_id'],
 				'changes'   => $item['changes'],
 			);
 		}
 
 		self::close_batch( $batch, $ids );
+		Unfinished::done( $watch );
 
 		$out = array(
 			'applied'       => true,

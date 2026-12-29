@@ -544,6 +544,19 @@ final class Journal {
 	}
 
 	/**
+	 * @param mixed $before
+	 * @param mixed $after
+	 */
+	public static function same( string $object_type, $before, $after ): bool {
+		if ( in_array( $object_type, self::POST_SHAPED, true ) ) {
+			$pair = self::touched( $before, $after );
+		} else {
+			$pair = self::touched_fields( $before, $after );
+		}
+		return Write::exact( $pair[0] ) === Write::exact( $pair[1] );
+	}
+
+	/**
 	 * The parts of a full post snapshot that a trimmed one holds, absent meta
 	 * keys and taxonomies as null.
 	 *
