@@ -5,6 +5,8 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Approvals;
 
 use RebelCode\SiteSwitchboard\Abilities\ChangeText;
+use RebelCode\SiteSwitchboard\Abilities\GlobalStyles;
+use RebelCode\SiteSwitchboard\Abilities\PostPreview;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Admin\Menu;
 use RebelCode\SiteSwitchboard\Admin\Screens\Screens;
@@ -185,12 +187,41 @@ final class Mailer {
 		if ( '' === $code || false !== strpos( self::preview_text( $row ), $code ) ) {
 			return true;
 		}
-		// What a WritePreview card changes is in the call's input, which the email holds, unless it also shows a text the call leaves as it is.
+		// The email holds the call's input, so a WritePreview card is covered when all it changes to is in there, and not something the site looked up from an ID.
 		if ( 0 !== strpos( (string) $request['raw_preview']['kind'], 'write_' ) ) {
 			return false;
 		}
 		$sections = ChangeText::parse( $code );
-		return null !== $sections && array() === array_column( $sections, 'kept' );
+		if ( null === $sections || array() !== array_column( $sections, 'kept' ) ) {
+			return false;
+		}
+		$sent = self::sent_texts( $request['raw_input'] );
+		foreach ( $sections as $section ) {
+			if ( ! in_array( $section['after'], $sent, true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Every value in a call's input, in the forms a card can show it.
+	 *
+	 * @param mixed $value
+	 * @return array<int,string>
+	 */
+	private static function sent_texts( $value ): array {
+		if ( is_bool( $value ) ) {
+			return array( $value ? __( 'Yes', 'site-switchboard' ) : __( 'No', 'site-switchboard' ) );
+		}
+		$texts = array( (string) GlobalStyles::whole( $value ) );
+		if ( is_string( $value ) ) {
+			$texts[] = PostPreview::status_name( $value );
+		}
+		foreach ( is_array( $value ) ? $value : array() as $item ) {
+			$texts = array_merge( $texts, self::sent_texts( $item ) );
+		}
+		return $texts;
 	}
 
 	/**

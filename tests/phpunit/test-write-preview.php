@@ -461,6 +461,15 @@ class Test_Write_Preview extends SiteBuildingTestCase {
 		$this->assertTrue( $complete( 'update-post', array( 'post_id' => $live, 'title' => 'Winter sale' ) ), 'the new text is in the call' );
 		$this->assertFalse( $complete( 'update-post', array( 'post_id' => $this->draft(), 'status' => 'publish' ) ), 'what goes live is not' );
 		$this->assertFalse( $complete( 'moderate-comment', array( 'comment_id' => $this->comment(), 'action' => 'approve' ) ) );
+		$this->assertTrue( $complete( 'update-post', array( 'post_id' => $live, 'status' => 'draft' ) ), 'a status by its name' );
+		update_post_meta( $live, 'days', array( 'Sun' ) );
+		$this->assertTrue( $complete( 'update-post', array( 'post_id' => $live, 'meta' => array( 'days' => array( 'Mon', 'Tue' ) ) ) ), 'a list the call sends' );
+		$term = self::factory()->category->create( array( 'name' => 'Clearance' ) );
+		$this->assertFalse( $complete( 'update-post', array( 'post_id' => $live, 'terms' => array( 'category' => array( $term ) ) ) ), 'the call has only the number of the term' );
+
+		$menu = wp_create_nav_menu( 'Shop' );
+		$item = wp_update_nav_menu_item( $menu, 0, array( 'menu-item-title' => 'Returns', 'menu-item-url' => 'https://example.org/returns', 'menu-item-status' => 'publish' ) );
+		$this->assertFalse( $complete( 'delete-menu-item', array( 'menu_item_id' => $item ) ), 'nor does it name the link that goes' );
 	}
 
 	public function test_the_screen_shows_a_text_that_goes_live_once(): void {

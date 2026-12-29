@@ -501,7 +501,7 @@ final class WritePreview {
 				$name  = $found ? $term->name : '';
 				$url   = $found ? (string) get_term_link( $term ) : '';
 			} else {
-				$post = Posts::allowed_post( $id );
+				$post = current_user_can( 'read_post', $id ) ? Posts::allowed_post( $id ) : null;
 				$name = $post ? $post->post_title : '';
 				$url  = $post ? (string) get_permalink( $post ) : '';
 			}
@@ -643,7 +643,7 @@ final class WritePreview {
 			}
 		}
 		if ( ! empty( $input['post_id'] ) ) {
-			$facts[] = array( __( 'Attached to', 'site-switchboard' ), self::titled( get_the_title( (int) $input['post_id'] ), (int) $input['post_id'] ) );
+			$facts[] = array( __( 'Attached to', 'site-switchboard' ), self::named_post( (int) $input['post_id'] ) );
 		}
 		return self::card( 'write_media', __( 'Add a file to the media library', 'site-switchboard' ), $facts );
 	}
