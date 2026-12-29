@@ -285,7 +285,6 @@ final class Renderer {
 			case 'wpforms_form':
 				return _n( 'form', 'forms', $count, 'site-switchboard' );
 			case 'gravity_entry':
-			case 'wpforms_entry':
 				return _n( 'form entry', 'form entries', $count, 'site-switchboard' );
 			case 'bridged':
 				return __( 'other plugins\' tools', 'site-switchboard' );

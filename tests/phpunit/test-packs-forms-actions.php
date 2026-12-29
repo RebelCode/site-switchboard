@@ -474,22 +474,117 @@ class Test_Packs_Forms_Actions extends AbilitiesTestCase {
 		$this->assertSame( 0, $this->count_rows( 'approvals' ) );
 	}
 
-	public function test_a_copy_that_sends_its_emails_elsewhere_is_reported_and_can_be_undone(): void {
-		$id   = $this->form( 'gravity-forms' );
-		$swap = static function ( $value, $form, $name ) use ( $id ) {
-			if ( 'notifications' === $name && $form !== $id ) {
-				$value['n1']['to'] = 'other@example.com';
-			}
-			return $value;
-		};
-		add_filter( 'gform_form_update_meta', $swap, 10, 3 );
-		$asked = $this->assertRefused( 'approval_required', $this->copy( 'gravity-forms', $id ) );
-		Guard::decide( (int) $asked->get_error_data()['approval_id'], 'approved', $this->admin_id );
-		$this->assertRefused( 'changed_on_save', $this->copy( 'gravity-forms', $id ) );
+	/**
+	 * Makes the copy fail as $break has it, and returns the error, the copy's ID and the history since.
+	 *
+	 * @return array{0:\WP_Error,1:int,2:array<int,array<string,mixed>>}
+	 */
+	private function failed_copy( string $plugin, string $code, callable $break ): array {
 		global $wpdb;
-		$change = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(id) FROM %i', Schema::table( 'changes' ) ) );
-		$this->undo( array( 'change_id' => $change ) );
-		$this->assertTrue( $this->trashed( 'gravity-forms', (int) Journal::get_change( $change )['object_id'] ) );
+		$id    = $this->form( $plugin );
+		$last  = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(id) FROM %i', Schema::table( 'changes' ) ) );
+		$asked = $this->assertRefused( 'approval_required', $this->copy( $plugin, $id ) );
+		Guard::decide( (int) $asked->get_error_data()['approval_id'], 'approved', $this->admin_id );
+		$break( $id );
+		$error   = $this->assertRefused( $code, $this->copy( $plugin, $id ) );
+		$history = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i WHERE id > %d', Schema::table( 'changes' ), $last ), ARRAY_A );
+		$this->assertCount( 1, $history );
+		$copy = (int) $history[0]['object_id'];
+		$this->assertNotSame( $id, $copy );
+		$this->assertFalse( $this->trashed( $plugin, $id ), 'the original stays' );
+		$this->assertStringContainsString( 'form ' . $copy . ',', $error->get_error_message() );
+		$this->assertStringContainsString( 'change #' . $history[0]['id'], $error->get_error_message() );
+		return array( $error, $copy, $history );
+	}
+
+	public function broken_copies(): array {
+		return array(
+			'stays on'            => array(
+				'create_failed',
+				static function (): void {
+					add_action(
+						'gform_post_form_deactivated',
+						static function ( $form ): void {
+							global $wpdb;
+							$wpdb->update( \GFFormsModel::get_form_table_name(), array( 'is_active' => 1 ), array( 'id' => $form ) );
+						}
+					);
+				},
+				'1',
+			),
+			'title is taken'      => array(
+				'save_failed',
+				static function (): void {
+					add_action(
+						'gform_post_form_duplicated',
+						static function (): void {
+							\GFAPI::add_form( array( 'title' => 'Quote Lisbon', 'fields' => array() ) );
+						}
+					);
+				},
+				'0',
+			),
+			'an add-on breaks'    => array(
+				'save_stopped',
+				static function (): void {
+					add_action(
+						'gform_post_form_duplicated',
+						static function (): void {
+							throw new \RuntimeException( 'Broken add-on' );
+						}
+					);
+				},
+				'1',
+			),
+			'emails go elsewhere' => array(
+				'changed_on_save',
+				static function ( int $id ): void {
+					add_filter(
+						'gform_form_update_meta',
+						static function ( $value, $form, $name ) use ( $id ) {
+							if ( 'notifications' === $name && $form !== $id ) {
+								$value['n1']['to'] = 'other@example.com';
+							}
+							return $value;
+						},
+						10,
+						3
+					);
+				},
+				'0',
+			),
+		);
+	}
+
+	/** @dataProvider broken_copies */
+	public function test_a_gravity_copy_that_fails_goes_to_the_trash_and_in_the_history( string $code, callable $break, string $active ): void {
+		list( $error, $copy, $history ) = $this->failed_copy( 'gravity-forms', $code, $break );
+		$this->assertTrue( $this->trashed( 'gravity-forms', $copy ) );
+		$this->assertStringContainsString( 'is in the trash', $error->get_error_message() );
+		$this->undo( array( 'change_id' => (int) $history[0]['id'] ) );
+		$form = $this->whole( 'gravity-forms', $copy );
+		$this->assertSame( array( '0', $active ), array( $form['is_trash'], $form['is_active'] ) );
+	}
+
+	public function test_a_failed_copy_that_cannot_be_trashed_is_reported_and_recorded(): void {
+		list( $error, $copy, $history ) = $this->failed_copy(
+			'contact-form-7',
+			'save_stopped',
+			static function (): void {
+				add_filter( 'pre_trash_post', '__return_false' );
+				add_action(
+					'wpcf7_after_create',
+					static function (): void {
+						throw new \RuntimeException( 'Broken add-on' );
+					}
+				);
+			}
+		);
+		$this->assertFalse( $this->trashed( 'contact-form-7', $copy ) );
+		$this->assertStringContainsString( 'could not be moved to the trash', $error->get_error_message() );
+		remove_all_filters( 'pre_trash_post' );
+		$this->undo( array( 'change_id' => (int) $history[0]['id'] ) );
+		$this->assertTrue( $this->trashed( 'contact-form-7', $copy ) );
 	}
 
 	/** @dataProvider plugins */
@@ -819,45 +914,24 @@ class Test_Packs_Forms_Actions extends AbilitiesTestCase {
 		}
 	}
 
-	/** Stands in for the entries of the paid WPForms, with the calls the free version makes to them. */
-	private function store( int $form ): object {
-		$store = new class( $form ) {
-			public $rows = array();
-			public function __construct( int $form ) {
-				foreach ( array( 1, 2, 3 ) as $id ) {
-					$this->rows[ $id ] = (object) array( 'entry_id' => $id, 'form_id' => $form, 'status' => 3 === $id ? 'spam' : '', 'viewed' => '0', 'starred' => '0', 'date' => '2026-03-01 12:00:00', 'fields' => '{}' );
-				}
-			}
+	public function test_entries_of_the_paid_wpforms_are_left_to_wpforms(): void {
+		$form = $this->form( 'wpforms' );
+		// Has none of the calls that change an entry, so any would end in an error.
+		$store = new class() {
 			public function get( $id, array $args = array() ) {
-				return isset( $this->rows[ $id ] ) ? clone $this->rows[ $id ] : null;
+				return null;
 			}
 			public function get_entries( array $args, bool $count = false ) {
 				return $count ? 0 : array();
 			}
-			public function update( $id, $data = array(), $where = '', $type = '', $args = array() ) {
-				foreach ( $data as $key => $value ) {
-					$this->rows[ $id ]->$key = (string) $value;
-				}
-				return true;
-			}
 		};
 		$this->forget_store();
 		wpforms()->register_instance( 'entry', $store );
-		return $store;
-	}
-
-	public function test_paid_wpforms_entries_are_marked_starred_and_trashed(): void {
-		$form   = $this->form( 'wpforms' );
-		$store  = $this->store( $form );
-		$before = array_map( 'get_object_vars', $store->rows );
-		$result = $this->assertOk( $this->sort_entries( $form, array( 1, 2, 3 ), array( 'read' => true, 'starred' => true, 'trash' => true ), 'wpforms' ) );
-		$this->assertSame( array( 'trash', '1', '1' ), array( $store->rows[3]->status, $store->rows[3]->viewed, $store->rows[3]->starred ) );
-		$this->undo( array( 'change_id' => $result['batch_id'] ) );
-		$this->assertSame( $before, array_map( 'get_object_vars', $store->rows ) );
-		foreach ( array( array( 'spam' => true ), array( 'spam' => false ), array( 'trash' => false ), array( 'note' => 'Hi' ) ) as $change ) {
+		foreach ( array( array( 'read' => true ), array( 'starred' => true ), array( 'spam' => true ), array( 'trash' => true ), array( 'note' => 'Hi' ) ) as $change ) {
 			$refused = $this->assertRefused( 'not_supported', $this->sort_entries( $form, array( 1 ), $change, 'wpforms' ) );
-			$this->assertStringContainsString( 'entries screen of WPForms', $refused->get_error_message() );
+			$this->assertStringContainsString( 'sorted on the entries screen of WPForms', $refused->get_error_message() );
 		}
+		$this->assertSame( array( 0, 0 ), array( $this->count_rows( 'changes' ), $this->count_rows( 'approvals' ) ) );
 		$this->assertDeniedFor( 'author', 'update-form-entry', array( 'plugin' => 'wpforms', 'form_id' => $form, 'entry_ids' => array( 1 ), 'read' => true ) );
 	}
 

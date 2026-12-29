@@ -9,6 +9,7 @@ use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Abilities\TermSeo;
 use RebelCode\SiteSwitchboard\Migration\Importer;
 use RebelCode\SiteSwitchboard\Packs\Bundled\FormsEntries;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsGravityEntries;
 use RebelCode\SiteSwitchboard\Packs\Bundled\FormsWrites;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Journal;
@@ -310,7 +311,7 @@ final class ActivityScreen {
 			/* translators: 1: form id, 2: form title */
 			return '' !== $name ? sprintf( __( 'on form #%1$s "%2$s"', 'site-switchboard' ), $id, $name ) : sprintf( __( 'on form #%s', 'site-switchboard' ), $id );
 		}
-		if ( in_array( $change['object_type'], array( 'gravity_entry', 'wpforms_entry' ), true ) ) {
+		if ( FormsGravityEntries::TYPE === $change['object_type'] ) {
 			/* translators: %s: entry id */
 			return sprintf( __( 'on form entry #%s', 'site-switchboard' ), $id );
 		}

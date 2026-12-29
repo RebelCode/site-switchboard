@@ -6,7 +6,14 @@ namespace RebelCode\SiteSwitchboard\Packs\Bundled;
 
 defined( 'ABSPATH' ) || exit;
 
-final class FormsGravityEntries implements FormsEntryWriter {
+/**
+ * Entries of Gravity Forms as update-form-entry sees them. Nothing here reads
+ * or changes an answer.
+ */
+final class FormsGravityEntries {
+
+	/** Their object type in the change history. */
+	public const TYPE = 'gravity_entry';
 
 	private const CAPS = array(
 		'read'    => 'gravityforms_edit_entries',
@@ -19,20 +26,27 @@ final class FormsGravityEntries implements FormsEntryWriter {
 	/** Where Gravity Forms keeps the status it restores an entry to. */
 	private const RESTORES_TO = 'previous_status';
 
-	public function type(): string {
-		return 'gravity_entry';
-	}
-
+	/**
+	 * @param string $action read, starred, spam, trash or note.
+	 */
 	public function allows( string $action, int $form_id ): bool {
 		return \GFCommon::current_user_can_any( self::CAPS[ $action ] ) || FormsGravity::is_administrator_under_ceiling();
 	}
 
+	/**
+	 * Why Gravity Forms can't do this with the entries of a form. Null when it can.
+	 *
+	 * @param mixed $value
+	 */
 	public function lacks( string $action, $value, int $form_id ): ?string {
 		return 'spam' === $action && $value && ! \GFCommon::spam_enabled( $form_id )
 			? __( 'Gravity Forms has no spam folder for this form, because no spam filter such as Akismet is turned on for it. Use trash instead.', 'site-switchboard' )
 			: null;
 	}
 
+	/**
+	 * @return array<string,mixed>|null
+	 */
 	public function state( int $entry_id ): ?array {
 		$entry = \GFAPI::get_entry( $entry_id );
 		if ( ! is_array( $entry ) ) {
@@ -49,6 +63,9 @@ final class FormsGravityEntries implements FormsEntryWriter {
 		);
 	}
 
+	/**
+	 * @param array<string,mixed> $state Any of status, read, starred and restores_to.
+	 */
 	public function set( int $entry_id, array $state ): bool {
 		$now = $this->state( $entry_id );
 		if ( null === $now || gf_upgrade()->get_submissions_block() ) {
@@ -83,6 +100,9 @@ final class FormsGravityEntries implements FormsEntryWriter {
 		return true;
 	}
 
+	/**
+	 * @param int $note_id Gets the ID as soon as there is one.
+	 */
 	public function add_note( int $entry_id, string $note, int &$note_id ): void {
 		$user = wp_get_current_user();
 		$made = static function ( $id ) use ( &$note_id ): void {

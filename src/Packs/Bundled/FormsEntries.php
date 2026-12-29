@@ -21,53 +21,34 @@ final class FormsEntries {
 
 	public const BATCH_TYPE = 'form_entries';
 
+	/** The only plugin whose entries this tool changes. */
+	private const PLUGIN = 'gravity-forms';
+
 	private const MAX_ITEMS = 50;
 
 	private const ACTIONS = array( 'read', 'starred', 'spam', 'trash', 'note' );
 
 	/**
-	 * @return array<string,FormsEntryWriter>
-	 */
-	private static function writers(): array {
-		return array(
-			'gravity-forms' => new FormsGravityEntries(),
-			'wpforms'       => new FormsWPFormsEntries(),
-		);
-	}
-
-	private static function writer_of( string $type ): ?FormsEntryWriter {
-		foreach ( self::writers() as $plugin => $writer ) {
-			if ( $type === $writer->type() ) {
-				return Forms::named( array( 'plugin' => $plugin ) ) ? $writer : null;
-			}
-		}
-		return null;
-	}
-
-	/**
 	 * @return array<string,array{restore:callable,snapshot:callable}>
 	 */
 	public static function restore_handlers(): array {
-		$out = array(
-			self::BATCH_TYPE => array(
+		$active = static function (): bool {
+			return null !== Forms::named( array( 'plugin' => self::PLUGIN ) );
+		};
+		return array(
+			self::BATCH_TYPE          => array(
 				'restore'  => array( WooCommerceBulk::class, 'restore_batch' ),
 				'snapshot' => array( WooCommerceBulk::class, 'batch_snapshot' ),
 			),
+			FormsGravityEntries::TYPE => array(
+				'restore'  => static function ( string $id, $before, $after ) use ( $active ): bool {
+					return $active() && is_array( $before ) && is_array( $after ) && self::restore( new FormsGravityEntries(), (int) $id, $before, $after );
+				},
+				'snapshot' => static function ( string $id, array $change ) use ( $active ) {
+					return $active() ? self::snapshot( new FormsGravityEntries(), (int) $id, (array) json_decode( (string) $change['after'], true ) ) : false;
+				},
+			),
 		);
-		foreach ( self::writers() as $writer ) {
-			$type         = $writer->type();
-			$out[ $type ] = array(
-				'restore'  => static function ( string $id, $before, $after ) use ( $type ): bool {
-					$writer = self::writer_of( $type );
-					return $writer && is_array( $before ) && is_array( $after ) && self::restore( $writer, (int) $id, $before, $after );
-				},
-				'snapshot' => static function ( string $id, array $change ) use ( $type ) {
-					$writer = self::writer_of( $type );
-					return $writer ? self::snapshot( $writer, (int) $id, (array) json_decode( (string) $change['after'], true ) ) : false;
-				},
-			);
-		}
-		return $out;
 	}
 
 	/**
@@ -83,7 +64,7 @@ final class FormsEntries {
 		return array(
 			'update-form-entry' => array(
 				'label'         => __( 'Sort form entries', 'site-switchboard' ),
-				'description'   => __( 'Mark up to 50 entries of one form as read or unread, star them, put them in spam or the trash, take them out again, or add the same note to each. Pass only what should change. Answers can\'t be changed and nothing is deleted for good. Contact Form 7 and WPForms Lite keep no entries. In WPForms only read, starred and moving to the trash work. Putting entries in spam or taking them out here tells no spam filter and starts no add-on. The change is recorded and the site owner can undo it.', 'site-switchboard' ) . ' ' . $covers,
+				'description'   => __( 'Mark up to 50 entries of one Gravity Forms form as read or unread, star them, put them in spam or the trash, take them out again, or add the same note to each. Pass only what should change. Answers can\'t be changed and nothing is deleted for good. Entries of WPForms can only be read, and Contact Form 7 keeps none. Putting entries in spam or taking them out here tells no spam filter and starts no add-on. The change is recorded and the site owner can undo it.', 'site-switchboard' ) . ' ' . $covers,
 				'input'         => array(
 					'plugin'    => array(
 						'type' => 'string',
@@ -118,7 +99,7 @@ final class FormsEntries {
 				'preview'       => array( __CLASS__, 'preview' ),
 				'state_version' => array( __CLASS__, 'state' ),
 				'risk'          => 'write',
-				'object_type'   => 'gravity_entry',
+				'object_type'   => FormsGravityEntries::TYPE,
 				'self_guarded'  => true,
 				'versioned'     => true,
 			),
@@ -151,11 +132,11 @@ final class FormsEntries {
 	public static function can_update( $input = null ): bool {
 		$input  = Support::arr( $input );
 		$source = Forms::named( $input );
-		if ( ! $source || ! $source->keeps_entries() ) {
+		if ( ! $source || self::PLUGIN !== $input['plugin'] ) {
 			return Forms::can_list_entries( $input );
 		}
 		$form   = (int) ( $input['form_id'] ?? 0 );
-		$writer = self::writers()[ $input['plugin'] ];
+		$writer = new FormsGravityEntries();
 		if ( ! $source->allows( FormsSource::READ_ENTRIES, $form ) ) {
 			return false;
 		}
@@ -180,11 +161,14 @@ final class FormsEntries {
 		if ( ! $source->keeps_entries() ) {
 			return Forms::no_entries_error( $source );
 		}
+		if ( self::PLUGIN !== $input['plugin'] ) {
+			return Support::error( 'not_supported', __( 'Entries of WPForms can be read here, but they are sorted on the entries screen of WPForms. Nothing was changed.', 'site-switchboard' ) );
+		}
 		if ( ! self::can_update( $input ) ) {
 			return Support::error( 'forbidden', __( 'You may not do this with the entries of this form.', 'site-switchboard' ), 403 );
 		}
 		$form   = (int) $input['form_id'];
-		$writer = self::writers()[ $input['plugin'] ];
+		$writer = new FormsGravityEntries();
 		if ( null === FormsWrites::writer( $input )->stored( $form ) ) {
 			return Support::not_found( 'form' );
 		}
@@ -206,8 +190,8 @@ final class FormsEntries {
 		}
 		return ObjectLock::hold(
 			array_map(
-				static function ( int $id ) use ( $writer ): string {
-					return ObjectLock::key( $writer->type(), (string) $id );
+				static function ( int $id ): string {
+					return ObjectLock::key( FormsGravityEntries::TYPE, (string) $id );
 				},
 				self::ids( $input )
 			),
@@ -222,7 +206,7 @@ final class FormsEntries {
 	 * @param array<string,mixed> $asked
 	 * @return array<string,mixed>|\WP_Error
 	 */
-	private static function update_locked( FormsEntryWriter $writer, array $input, array $asked ) {
+	private static function update_locked( FormsGravityEntries $writer, array $input, array $asked ) {
 		$form    = (int) $input['form_id'];
 		$version = static function () use ( $input ): string {
 			return self::version( $input );
@@ -343,11 +327,11 @@ final class FormsEntries {
 	 * @param array<int,int>      $ids Gets the ID of the entry in the change history.
 	 * @return array<string,mixed>|\WP_Error
 	 */
-	private static function change( string $name, FormsEntryWriter $writer, int $id, array $new, string $note, array &$ids ) {
+	private static function change( string $name, FormsGravityEntries $writer, int $id, array $new, string $note, array &$ids ) {
 		$note_id = 0;
 		return Write::change(
 			$name,
-			$writer->type(),
+			FormsGravityEntries::TYPE,
 			(string) $id,
 			static function () use ( $writer, $id, $new, $note, &$note_id ): ?array {
 				return self::snapshot( $writer, $id, $new + ( '' === $note ? array() : array( 'note' => $note_id ) ) );
@@ -374,7 +358,7 @@ final class FormsEntries {
 	 * @param array<string,mixed> $touched
 	 * @return array<string,mixed>|null
 	 */
-	private static function snapshot( FormsEntryWriter $writer, int $id, array $touched ): ?array {
+	private static function snapshot( FormsGravityEntries $writer, int $id, array $touched ): ?array {
 		$state = $writer->state( $id );
 		if ( null === $state ) {
 			return null;
@@ -389,7 +373,7 @@ final class FormsEntries {
 	 * @param array<string,mixed> $before
 	 * @param array<string,mixed> $after
 	 */
-	private static function restore( FormsEntryWriter $writer, int $id, array $before, array $after ): bool {
+	private static function restore( FormsGravityEntries $writer, int $id, array $before, array $after ): bool {
 		$state = array_diff_key( $before, array( 'note' => 0 ) );
 		if ( $state && ! $writer->set( $id, $state ) ) {
 			return false;
@@ -416,9 +400,9 @@ final class FormsEntries {
 	 * @return array<int,array<string,mixed>|null>
 	 */
 	private static function states( array $input ): array {
-		$writer = Forms::named( $input ) ? self::writers()[ $input['plugin'] ] ?? null : null;
+		$writer = new FormsGravityEntries();
 		$out    = array();
-		foreach ( $writer ? self::ids( $input ) : array() as $id ) {
+		foreach ( self::PLUGIN === ( $input['plugin'] ?? '' ) && Forms::named( $input ) ? self::ids( $input ) : array() as $id ) {
 			$out[ $id ] = $writer->state( $id );
 		}
 		return $out;
