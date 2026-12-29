@@ -90,6 +90,13 @@ final class FormsText {
 			/* translators: %s: part of a form, such as "subject" */
 			self::refuse( 'bad_text', sprintf( __( 'The %s holds a line break or a character that doesn\'t show, which can\'t be used there.', 'site-switchboard' ), $what ) );
 		}
+		// Browsers and mail programs read these without a semicolon too, and PHP doesn't.
+		for ( $read = $text, $i = 0; $i < 4; ++$i, $read = html_entity_decode( $read, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) {
+			if ( 0 !== preg_match( '/&(?:#|(?:lt|gt|quot|amp)(?!;))/i', $read ) ) {
+				/* translators: %s: part of a form, such as "message" */
+				self::refuse( 'character_code', sprintf( __( 'The %s holds a character written as a code that starts with &#, or one such as &lt without its semicolon. Type the character itself.', 'site-switchboard' ), $what ) );
+			}
+		}
 		self::not_masked( $text, $old, $what );
 	}
 
@@ -117,7 +124,7 @@ final class FormsText {
 	public static function url( string $url ): string {
 		self::not_masked( $url, '', 'url' );
 		$parts = 1 === preg_match( '~^https?://[^\s\\\\"\'<>{}\[\]|^\x60\x00-\x20\x7F-\xFF]+$~Di', $url ) ? wp_parse_url( $url ) : false;
-		if ( ! is_array( $parts ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || 1 !== preg_match( '/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*$/D', $parts['host'] ?? '' ) || esc_url_raw( $url, array( 'http', 'https' ) ) !== $url || false !== strpbrk( rawurldecode( $url ), '{}[]' ) ) {
+		if ( ! is_array( $parts ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || 1 !== preg_match( '/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*$/D', $parts['host'] ?? '' ) || esc_url_raw( $url, array( 'http', 'https' ) ) !== $url || false !== strpos( $url, '&#' ) || false !== strpbrk( rawurldecode( $url ), '{}[]' ) ) {
 			self::refuse( 'bad_url', __( 'The url has to be a full web address that starts with https:// or http://, without a login, tags or spaces.', 'site-switchboard' ) );
 		}
 		return $url;
@@ -125,8 +132,7 @@ final class FormsText {
 
 	/**
 	 * Every place where a form or mail tag stands in one word with a web address
-	 * or a second tag, or inside square brackets. What the tag stands for would
-	 * be sent to that address, or choose a shortcode.
+	 * or a second tag. What the tag stands for would be sent to that address.
 	 *
 	 * @param string $mark The character that opens a tag.
 	 * @return array<int,string> To compare with the places in another text.
@@ -135,11 +141,8 @@ final class FormsText {
 		$out = array();
 		$end = '{' === $mark ? '}' : ']';
 		foreach ( array_unique( array( $text, self::decoded( $text ), rawurldecode( self::decoded( $text ) ) ) ) as $read ) {
-			$read = self::without_markup( self::folded( self::with_plain_tags( $read, $mark ), '' ), '' );
-			// Where tags are brackets themselves, one inside another is no tag the tool writes.
-			if ( '{' === $mark && false !== preg_match_all( '/\[[^\]]*/', $read, $brackets ) ) {
-				array_push( $out, ...preg_grep( '/\{/', $brackets[0] ) );
-			}
+			$read = self::folded( self::with_plain_tags( $read, $mark ), '' );
+			$read = self::without_markup( $read, '' ) . ' ' . self::without_markup( $read, '', '' );
 			foreach ( explode( ' ', self::whole( preg_replace( '/[\s<>]+/', ' ', $read ) ) ) as $word ) {
 				if ( false === strpos( $word, $mark ) ) {
 					continue;
@@ -165,8 +168,9 @@ final class FormsText {
 		$text  = self::with_plain_tags( self::decoded( $text ), $mark );
 		$links = implode( ' ', (array) preg_replace( self::LINK, '$2', preg_grep( self::LINK, self::markup( $text ) ) ) );
 		// Some programs read an address across an inline tag or a character that doesn't show, others end it there.
-		foreach ( array( '', ' ' ) as $gap ) {
-			$read = self::without_own_addresses( self::without_markup( self::folded( $text, $gap ), $gap ) . ' ' . $links );
+		// A plain text version loses the tags of blocks too.
+		foreach ( array( array( '', ' ' ), array( ' ', ' ' ), array( '', '' ) ) as list( $gap, $between ) ) {
+			$read = self::without_own_addresses( self::without_markup( self::folded( $text, $gap ), $gap, $between ) . ' ' . $links );
 			foreach ( explode( ' ', self::whole( preg_replace( '/[\s<>"\']+/', ' ', $read ) ) ) as $word ) {
 				$word = trim( $word, '().,;:!?[]{}' );
 				if ( self::has_address( $word ) ) {
@@ -185,10 +189,12 @@ final class FormsText {
 	}
 
 	/**
-	 * The text a reader sees, where only some elements part two words.
+	 * The text a reader sees.
+	 *
+	 * @param string $between What stands in the place of a block's tags.
 	 */
-	private static function without_markup( string $text, string $gap ): string {
-		return self::whole( preg_replace( self::MARKUP, $gap, self::whole( preg_replace( '~</?(?:' . self::BLOCKS . ')\s*/?>~i', ' ', $text ) ) ) );
+	private static function without_markup( string $text, string $gap, string $between = ' ' ): string {
+		return self::whole( preg_replace( self::MARKUP, $gap, self::whole( preg_replace( '~</?(?:' . self::BLOCKS . ')\s*/?>~i', $between, $text ) ) ) );
 	}
 
 	/**
