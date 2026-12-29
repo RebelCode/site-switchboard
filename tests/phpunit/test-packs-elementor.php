@@ -616,6 +616,84 @@ class Test_Packs_Elementor extends AbilitiesTestCase {
 		$this->assertRefused( 'elementor_save_failed', $result, $id, $state );
 	}
 
+	/**
+	 * Blocks writes of post meta, as another plugin's filter can.
+	 *
+	 * @param array<string,int> $allowed Meta key => writes that still work.
+	 */
+	private static function block_meta( array $allowed ): callable {
+		$block = static function ( $check, $post_id, $key ) use ( &$allowed ) {
+			return array_key_exists( $key, $allowed ) && --$allowed[ $key ] < 0 ? true : $check;
+		};
+		foreach ( array( 'add', 'update', 'delete' ) as $what ) {
+			add_filter( $what . '_post_metadata', $block, 10, 3 );
+		}
+		return static function () use ( $block ): void {
+			foreach ( array( 'add', 'update', 'delete' ) as $what ) {
+				remove_filter( $what . '_post_metadata', $block, 10 );
+			}
+		};
+	}
+
+	public function test_a_page_that_cannot_be_put_back_is_reported_as_changed(): void {
+		$this->grant_network_power();
+		$id   = $this->classic();
+		$tree = $this->tree( $id );
+		$drop = static function ( $data ) {
+			unset( $data['elements'][0]['elements'][1] );
+			return $data;
+		};
+		add_filter( 'elementor/document/save/data', $drop );
+		$unblock = self::block_meta( array( '_elementor_data' => 1 ) );
+		$result  = $this->change( $id, array( array( 'op' => 'update', 'id' => 'head001', 'settings' => array( 'title' => 'B' ) ) ) );
+		$unblock();
+		remove_filter( 'elementor/document/save/data', $drop );
+
+		$this->assertWPError( $result );
+		$this->assertNotSame( $tree, $this->tree( $id ), 'control: the page is not as it was' );
+		$this->assertStringNotContainsString( 'othing was changed', $result->get_error_message() );
+		$this->assertStringContainsString( 'left partly changed', $result->get_error_message() );
+		$change = (int) $result->get_error_data()['change_id'];
+		$this->assertStringContainsString( '#' . $change, $result->get_error_message() );
+		$this->assertTrue( Journal::undo_change( $change ), Journal::last_error() );
+		$this->assertSame( $tree, $this->tree( $id ) );
+	}
+
+	public function test_page_settings_that_were_not_stored_are_not_reported_as_saved(): void {
+		$id      = $this->classic();
+		$state   = $this->state( $id );
+		$unblock = self::block_meta( array( '_elementor_page_settings' => 0 ) );
+		$result  = $this->run_ability( 'update-elementor-page-settings', array( 'post_id' => $id, 'hide_title' => true ) );
+		$unblock();
+		$this->assertRefused( 'elementor_save_failed', $result, $id, $state );
+		$this->assertStringContainsString( 'Nothing was changed', $result->get_error_message() );
+	}
+
+	public function test_page_settings_that_were_stored_differently_are_put_back(): void {
+		$id    = $this->classic();
+		$state = $this->state( $id );
+		$alter = static function ( $value ) {
+			return is_array( $value ) ? array( 'hide_title' => 'maybe' ) : $value;
+		};
+		add_filter( 'sanitize_post_meta__elementor_page_settings', $alter );
+		$result = $this->run_ability( 'update-elementor-page-settings', array( 'post_id' => $id, 'hide_title' => true ) );
+		remove_filter( 'sanitize_post_meta__elementor_page_settings', $alter );
+		$this->assertRefused( 'elementor_save_failed', $result, $id, $state );
+	}
+
+	public function test_a_site_style_that_was_not_stored_is_not_reported_as_saved(): void {
+		$id     = (int) Plugin::$instance->kits_manager->get_active_id();
+		$before = get_post_meta( $id, '_elementor_page_settings', true );
+		$input  = array( 'colors' => array( array( 'id' => 'primary', 'color' => '#123456' ) ) );
+		$this->approve( $this->run_ability( 'update-elementor-kit', $input ) );
+		$unblock = self::block_meta( array( '_elementor_page_settings' => 0 ) );
+		$result  = $this->run_ability( 'update-elementor-kit', $input );
+		$unblock();
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_elementor_save_failed', $result->get_error_code(), $result->get_error_message() );
+		$this->assertSame( $before, get_post_meta( $id, '_elementor_page_settings', true ) );
+	}
+
 	public function test_a_stale_version_is_refused(): void {
 		$id      = $this->classic();
 		$version = $this->outline( $id )['version'];

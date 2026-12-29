@@ -4,13 +4,19 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Abilities;
 
+use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Guard;
 use RebelCode\SiteSwitchboard\Safety\GuardException;
 use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Safety\ObjectLock;
+use RebelCode\SiteSwitchboard\Safety\Unfinished;
 
 defined( 'ABSPATH' ) || exit;
 
 final class Write {
+
+	/** Result field that says a saved change is missing from the history. */
+	public const HISTORY_NOTE = 'history_note';
 
 	private const LIST_OPS = array( 'add', 'remove', 'set' );
 
@@ -250,12 +256,46 @@ final class Write {
 	}
 
 	/**
-	 * Guard, check the caller's version, snapshot, change, journal.
+	 * Check the caller's version, guard, snapshot, change, journal, with the
+	 * object locked. What the call worked out before it got here came from the
+	 * object as it was then, so it is refused when the object is different now.
 	 *
-	 * @param array{ability:string,type:string,id:string,input:array<string,mixed>,destructive:bool,always_approve?:bool,snapshot:callable,mutate:callable,version?:callable,current?:callable,holds?:callable} $a
+	 * @param array{ability:string,type:string,id:string,input:array<string,mixed>,destructive:bool,always_approve?:bool,snapshot:callable,mutate:callable,version?:callable,current?:callable,holds?:callable,seen?:string} $a
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function run( array $a ) {
+		$state = $a['version'] ?? static function () use ( $a ): string {
+			return self::hash( ( $a['snapshot'] )() );
+		};
+		$seen  = $a['seen'] ?? self::read_state( $state );
+		if ( null === $seen ) {
+			return self::unreadable();
+		}
+		return ObjectLock::hold(
+			array( ObjectLock::key( $a['type'], $a['id'] ) ),
+			static function () use ( $a, $state, $seen ) {
+				return self::run_locked( $a, $state, $seen );
+			}
+		);
+	}
+
+	private static function read_state( callable $state ): ?string {
+		try {
+			return (string) $state();
+		} catch ( \Throwable $e ) {
+			return null;
+		}
+	}
+
+	private static function unreadable(): \WP_Error {
+		return Support::error( 'forbidden', __( 'What this call would change could not be read, so it was refused and nothing was changed. Try again, and tell the site owner if it keeps happening.', 'site-switchboard' ), 403 );
+	}
+
+	/**
+	 * @param array<string,mixed> $a
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	private static function run_locked( array $a, callable $state, string $seen ) {
 		$name  = Registry::PREFIX . $a['ability'];
 		$input = $a['input'];
 
@@ -265,29 +305,205 @@ final class Write {
 				return $conflict;
 			}
 		}
+		$now = self::read_state( $state );
+		if ( null === $now ) {
+			return self::unreadable();
+		}
+		if ( isset( $a['holds'] ) ? ! $a['holds']( $seen ) : ! hash_equals( $seen, $now ) ) {
+			return self::conflict(
+				__( 'Another change was saved here while this one was being prepared, so nothing was written. Read it again and repeat the change on top of the current version.', 'site-switchboard' ),
+				isset( $a['version'] ) ? ( $a['version'] )() : null,
+				$a['current'] ?? null
+			);
+		}
 		$denied = self::guard( $name, $input, $a['destructive'], ! empty( $a['always_approve'] ) );
 		if ( $denied ) {
 			return $denied;
 		}
 
-		$before = ( $a['snapshot'] )();
-		$result = ( $a['mutate'] )();
-		$after  = ( $a['snapshot'] )();
-		if ( is_wp_error( $result ) ) {
-			if ( self::exact( $before ) !== self::exact( $after ) ) {
-				$data = (array) $result->get_error_data();
-				$result->add_data( array_merge( $data, array( 'change_id' => self::record( $name, $a['type'], $a['id'], $before, $after ) ) ), $result->get_error_code() );
-			}
-			return $result;
+		$changed = self::change( $name, $a['type'], $a['id'], $a['snapshot'], $a['mutate'] );
+		if ( is_wp_error( $changed ) ) {
+			return $changed;
 		}
-		$change_id = self::record( $name, $a['type'], $a['id'], $before, $after );
-
-		$out = array_merge( (array) $result, array( 'change_id' => $change_id ) );
+		$out = array_merge( (array) $changed['result'], array( 'change_id' => $changed['change_id'] ) );
 		if ( isset( $a['version'] ) ) {
 			$out['version'] = ( $a['version'] )();
 		}
-		$out['changed_fields'] = self::changed_fields( $before, $after );
+		$out['changed_fields'] = self::changed_fields( $changed['before'], $changed['after'] );
 		return $out;
+	}
+
+	/**
+	 * Changes an object and puts the change in the history, also when the save
+	 * failed or PHP stopped before it was over but something was written. The
+	 * caller holds the lock and has passed the guard.
+	 *
+	 * @param callable():mixed        $snapshot
+	 * @param callable():mixed        $mutate   Returns an error when it failed.
+	 * @param callable(int):void|null $recorded Gets the id of the entry, at shutdown too.
+	 * @return array{result:mixed,before:mixed,after:mixed,change_id:int}|\WP_Error
+	 */
+	public static function change( string $name, string $type, string $id, callable $snapshot, callable $mutate, ?callable $recorded = null ) {
+		$before = $snapshot();
+		$record = static function ( $after ) use ( $name, $type, $id, $before, $recorded ): int {
+			$change_id = self::record( $name, $type, $id, $before, $after );
+			if ( $recorded ) {
+				$recorded( $change_id );
+			}
+			return $change_id;
+		};
+		return self::watched(
+			$type,
+			static function () use ( $snapshot, $mutate, $record, $before ) {
+				$result = $mutate();
+				if ( is_wp_error( $result ) ) {
+					return $result;
+				}
+				$after = $snapshot();
+				return array(
+					'result'    => $result,
+					'before'    => $before,
+					'after'     => $after,
+					'change_id' => $record( $after ),
+				);
+			},
+			static function () use ( $snapshot, $record, $type, $id, $before ): ?int {
+				ObjectLock::forget( array( ObjectLock::key( $type, $id ) ) );
+				$now = $snapshot();
+				return Journal::same( $type, $before, $now ) ? null : $record( $now );
+			}
+		);
+	}
+
+	/**
+	 * The same for something new, whose id is only known once it is stored.
+	 *
+	 * @param string                       $kind     Its post type or taxonomy.
+	 * @param callable(int):mixed          $snapshot
+	 * @param callable():(int|\WP_Error)   $create
+	 * @return array{id:int,change_id:int}|\WP_Error
+	 */
+	public static function create( string $name, string $type, string $kind, callable $snapshot, callable $create ) {
+		global $wpdb;
+		$made    = 0;
+		$is_term = 0 === strpos( ObjectLock::key( $type, '0' ), 'term:' );
+		$hook    = $is_term ? 'create_term' : 'clean_post_cache';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$last = $is_term ? 0 : (int) $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(ID) FROM %i', $wpdb->posts ) );
+		// The first thing WordPress announces about a new post or term, before any other plugin's hooks for it.
+		$notice = $is_term
+			? static function ( $id, $tt_id, $taxonomy ) use ( &$made, $kind ): void {
+				$made = 0 === $made && $taxonomy === $kind ? (int) $id : $made;
+			}
+			: static function ( $id, $post ) use ( &$made, $kind, $last ): void {
+				$made = 0 === $made && $id > $last && $post->post_type === $kind ? (int) $id : $made;
+			};
+		add_action( $hook, $notice, PHP_INT_MIN, $is_term ? 3 : 2 );
+		try {
+			return self::watched(
+				$type,
+				static function () use ( $name, $type, $snapshot, $create ) {
+					$id = $create();
+					return is_wp_error( $id ) ? $id : array(
+						'id'        => $id,
+						'change_id' => self::record( $name, $type, (string) $id, null, $snapshot( $id ) ),
+					);
+				},
+				static function () use ( $name, $type, $snapshot, $is_term, &$made ): ?int {
+					ObjectLock::forget( array( ObjectLock::key( $type, (string) $made ) ) );
+					$there = $made > 0 && ( $is_term ? get_term( $made ) instanceof \WP_Term : get_post( $made ) instanceof \WP_Post );
+					return $there ? self::record( $name, $type, (string) $made, null, $snapshot( $made ) ) : null;
+				}
+			);
+		} finally {
+			remove_action( $hook, $notice, PHP_INT_MIN );
+		}
+	}
+
+	/**
+	 * @param callable():mixed $work   Saves and records.
+	 * @param callable():?int  $settle Records what a save that wasn't finished left behind. Null when it left nothing, 0 when the entry failed.
+	 * @return mixed
+	 */
+	private static function watched( string $type, callable $work, callable $settle ) {
+		$watch = Unfinished::watch( $settle );
+		$none  = '';
+		try {
+			$result = $work();
+		} catch ( GuardException $e ) {
+			$settle();
+			Unfinished::done( $watch );
+			throw $e;
+		} catch ( \Throwable $e ) {
+			$none   = ' ' . __( 'It changed nothing.', 'site-switchboard' );
+			$result = new \WP_Error(
+				'site_switchboard_save_stopped',
+				__( 'An error stopped this save.', 'site-switchboard' ),
+				array(
+					'status'            => 500,
+					'exception_message' => get_class( $e ) . ': ' . $e->getMessage(),
+				)
+			);
+		}
+		if ( is_wp_error( $result ) ) {
+			$change_id = $settle();
+			if ( null !== $change_id ) {
+				// The adapter leaves the data of an error out of its answer, so the id has to be in the message.
+				$result = new \WP_Error( $result->get_error_code(), $result->get_error_message() . ' ' . self::left_behind( $type, $change_id ), array_merge( (array) $result->get_error_data(), array( 'change_id' => $change_id ) ) );
+			} elseif ( '' !== $none ) {
+				$result = new \WP_Error( $result->get_error_code(), $result->get_error_message() . $none, $result->get_error_data() );
+			}
+		}
+		Unfinished::done( $watch );
+		return $result;
+	}
+
+	private static function left_behind( string $type, int $change_id ): string {
+		if ( $change_id <= 0 ) {
+			return self::not_in_history();
+		}
+		return Packs::can_undo( $type )
+			/* translators: %d: change id */
+			? sprintf( __( 'What was saved before that is change #%d, which the site owner can undo on the Activity screen.', 'site-switchboard' ), $change_id )
+			/* translators: %d: change id */
+			: sprintf( __( 'What was saved before that is change #%d.', 'site-switchboard' ), $change_id );
+	}
+
+	private static function not_in_history(): string {
+		return __( 'What was saved before that could not be added to the change history, so it can\'t be undone there. Read it again before you repeat the call.', 'site-switchboard' );
+	}
+
+	/**
+	 * Runs a call, and has its result say so when something it saved is
+	 * missing from the change history.
+	 *
+	 * @return mixed What the call returned.
+	 */
+	public static function with_history_note( callable $call ) {
+		$before  = Journal::unrecorded();
+		$result  = $call();
+		$missing = Journal::unrecorded() - $before;
+		if ( 0 === $missing ) {
+			return $result;
+		}
+		if ( is_wp_error( $result ) ) {
+			$message = $result->get_error_message();
+			$note    = self::not_in_history();
+			return false !== strpos( $message, $note ) ? $result : new \WP_Error( $result->get_error_code(), $message . ' ' . $note, $result->get_error_data() );
+		}
+		if ( is_array( $result ) && self::is_map( $result ) ) {
+			$result[ self::HISTORY_NOTE ] = sprintf(
+				/* translators: %d: number of changes */
+				_n(
+					'This call saved %d change that could not be added to the change history (its change_id is 0). It is in place, so don\'t repeat it, but it can\'t be undone there.',
+					'This call saved %d changes that could not be added to the change history (their change_id is 0). They are in place, so don\'t repeat them, but they can\'t be undone there.',
+					$missing,
+					'site-switchboard'
+				),
+				$missing
+			);
+		}
+		return $result;
 	}
 
 	/**
@@ -351,23 +567,34 @@ final class Write {
 	 * @param array<string,mixed>                $input
 	 * @param callable():string                  $version
 	 * @param callable():array<string,mixed>|null $current
-	 * @param callable():bool|null              $holds   Decides whether the expected version still counts, when it doesn't have to match in full.
+	 * @param callable(string):bool|null        $holds   Decides whether a version read earlier still counts, when it doesn't have to match in full.
 	 */
 	public static function check_expected( array $input, callable $version, ?callable $current = null, ?callable $holds = null ): ?\WP_Error {
 		if ( ! isset( $input['expected'] ) ) {
 			return null;
 		}
 		$now = $version();
-		if ( $holds ? $holds() : hash_equals( $now, (string) $input['expected'] ) ) {
+		if ( $holds ? $holds( (string) $input['expected'] ) : hash_equals( $now, (string) $input['expected'] ) ) {
 			return null;
 		}
+		return self::conflict(
+			__( 'This has changed since you read it, so nothing was written. Read it again and repeat the change on top of the current version.', 'site-switchboard' ),
+			$now,
+			$current,
+			array( 'expected' => (string) $input['expected'] )
+		);
+	}
+
+	/**
+	 * @param callable():array<string,mixed>|null $current
+	 * @param array<string,mixed>                 $data
+	 */
+	private static function conflict( string $message, ?string $version, ?callable $current, array $data = array() ): \WP_Error {
 		return new \WP_Error(
 			'site_switchboard_conflict',
-			__( 'This has changed since you read it, so nothing was written. Read it again and repeat the change on top of the current version.', 'site-switchboard' ),
-			array(
-				'status'          => 409,
-				'expected'        => (string) $input['expected'],
-				'current_version' => $now,
+			$message,
+			array( 'status' => 409 ) + $data + array(
+				'current_version' => $version,
 				'current'         => $current ? $current() : null,
 			)
 		);

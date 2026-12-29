@@ -321,15 +321,29 @@ final class Menus {
 		if ( $denied ) {
 			return $denied;
 		}
-		$id = wp_create_nav_menu( wp_slash( $name ) );
-		if ( is_wp_error( $id ) ) {
-			return $id;
+		$made = Write::create(
+			Registry::PREFIX . 'create-menu',
+			'nav_menu',
+			'nav_menu',
+			static function ( int $id ): ?array {
+				return self::menu_snapshot( $id );
+			},
+			static function () use ( $name ) {
+				$id = wp_create_nav_menu( wp_slash( $name ) );
+				if ( is_wp_error( $id ) ) {
+					return $id;
+				}
+				add_term_meta( (int) $id, self::CREATED_META, time(), true );
+				return (int) $id;
+			}
+		);
+		if ( is_wp_error( $made ) ) {
+			return $made;
 		}
-		add_term_meta( (int) $id, self::CREATED_META, time(), true );
 		return array(
-			'id'        => (int) $id,
+			'id'        => $made['id'],
 			'name'      => $name,
-			'change_id' => Write::record( Registry::PREFIX . 'create-menu', 'nav_menu', (string) $id, null, self::menu_snapshot( (int) $id ) ),
+			'change_id' => $made['change_id'],
 		);
 	}
 
@@ -620,15 +634,22 @@ final class Menus {
 		if ( $denied ) {
 			return $denied;
 		}
-		$id = wp_update_nav_menu_item( $menu_id, 0, $args );
-		if ( is_wp_error( $id ) ) {
-			return $id;
+		$made = Write::create(
+			Registry::PREFIX . 'add-menu-item',
+			'menu_item',
+			'nav_menu_item',
+			array( Journal::class, 'snapshot_post' ),
+			static function () use ( $menu_id, $args ) {
+				return wp_update_nav_menu_item( $menu_id, 0, $args );
+			}
+		);
+		if ( is_wp_error( $made ) ) {
+			return $made;
 		}
-		$change_id = Write::record( Registry::PREFIX . 'add-menu-item', 'menu_item', (string) $id, null, Journal::snapshot_post( $id ) );
 		return array(
-			'id'        => $id,
+			'id'        => $made['id'],
 			'menu_id'   => $menu_id,
-			'change_id' => $change_id,
+			'change_id' => $made['change_id'],
 		);
 	}
 

@@ -5,12 +5,13 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Abilities;
 
 use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Safety\ObjectLock;
 
 defined( 'ABSPATH' ) || exit;
 
 final class SiteSettings {
 
-	private const WRITABLE = array( 'blogname', 'blogdescription', 'timezone_string', 'date_format', 'posts_per_page', 'default_comment_status' );
+	public const WRITABLE = array( 'blogname', 'blogdescription', 'timezone_string', 'date_format', 'posts_per_page', 'default_comment_status' );
 
 	/**
 	 * @return array<int,string>
@@ -134,6 +135,20 @@ final class SiteSettings {
 		if ( ! $clean ) {
 			return Support::error( 'nothing_to_change', __( 'Pass at least one setting to change.', 'site-switchboard' ) );
 		}
+		return ObjectLock::hold(
+			array( ObjectLock::key( 'option', key( $clean ) ) ),
+			static function () use ( $input, $clean ) {
+				return self::save( $input, $clean );
+			}
+		);
+	}
+
+	/**
+	 * @param array<string,mixed> $input
+	 * @param array<string,mixed> $clean Setting name => checked value.
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	private static function save( array $input, array $clean ) {
 		$conflict = Write::check_expected( $input, array( __CLASS__, 'version' ), array( __CLASS__, 'values' ) );
 		if ( $conflict ) {
 			return $conflict;
@@ -144,9 +159,24 @@ final class SiteSettings {
 		}
 		$change_ids = array();
 		foreach ( $clean as $name => $value ) {
-			$before = Journal::snapshot_option( $name );
-			update_option( $name, $value );
-			$change_ids[] = Write::record( Registry::PREFIX . 'update-settings', 'option', $name, $before, Journal::snapshot_option( $name ) );
+			$changed = Write::change(
+				Registry::PREFIX . 'update-settings',
+				'option',
+				$name,
+				static function () use ( $name ) {
+					return Journal::snapshot_option( $name );
+				},
+				static function () use ( $name, $value ) {
+					update_option( $name, $value );
+				}
+			);
+			if ( is_wp_error( $changed ) ) {
+				$change_ids = array_filter( $change_ids );
+				/* translators: %s: comma-separated change ids */
+				$earlier = $change_ids ? ' ' . sprintf( __( 'The settings before it were saved: change %s.', 'site-switchboard' ), '#' . implode( ', #', $change_ids ) ) : '';
+				return new \WP_Error( $changed->get_error_code(), $name . ': ' . $changed->get_error_message() . $earlier, $changed->get_error_data() );
+			}
+			$change_ids[] = $changed['change_id'];
 		}
 		return array_merge(
 			self::values(),

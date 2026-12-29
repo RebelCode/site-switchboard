@@ -7,6 +7,7 @@ namespace RebelCode\SiteSwitchboard\Safety;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Migration\Importer;
+use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerceBulk;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Schema;
 
@@ -74,6 +75,9 @@ final class Journal {
 	/** WordPress deletes for good where it would trash, so what an agent created can't be undone. */
 	public const ERROR_TRASH_OFF = 'trash_off';
 
+	/** Another call is changing the object right now. */
+	public const ERROR_BUSY = 'busy';
+
 	/**
 	 * Object type of a call to another plugin's ability. Kept as a record of
 	 * what ran; there is nothing to restore it from.
@@ -96,6 +100,8 @@ final class Journal {
 	public const HASHED = 'site-switchboard-hashed:';
 
 	private static string $last_error = '';
+
+	private static int $unrecorded = 0;
 
 	/** @var array<int,array<string,mixed>> */
 	private static array $skipped = array();
@@ -120,6 +126,7 @@ final class Journal {
 	/**
 	 * @param mixed $before Snapshot before the change, null when the object was created.
 	 * @param mixed $after  Snapshot after the change, null when the object was deleted.
+	 * @return int 0 when the database did not take the entry, for example because it is too large.
 	 */
 	public static function record( string $ability, string $object_type, string $object_id, $before, $after ): int {
 		global $wpdb;
@@ -148,8 +155,23 @@ final class Journal {
 			array( '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%d', '%s' )
 		);
 		$change_id = (int) $wpdb->insert_id;
-		if ( ! ( self::BRIDGED === $object_type && is_array( $after ) && ! empty( $after['failed'] ) ) ) {
+		$changed   = ! ( self::BRIDGED === $object_type && is_array( $after ) && ! empty( $after['failed'] ) );
+		if ( $changed ) {
 			Guard::writes_done();
+		}
+		if ( $change_id <= 0 ) {
+			// The row of a batch only groups its items, which have entries of their own.
+			self::$unrecorded += $changed && WooCommerceBulk::BATCH_TYPE !== $object_type ? 1 : 0;
+			Audit::log(
+				'change_not_recorded',
+				array(
+					'ability'     => $ability,
+					'object_type' => $object_type,
+					'object_id'   => $object_id,
+					'reason'      => 'insert_failed',
+				)
+			);
+			return 0;
 		}
 
 		Audit::log(
@@ -163,6 +185,13 @@ final class Journal {
 		);
 
 		return $change_id;
+	}
+
+	/**
+	 * How many changes this request saved that have no entry.
+	 */
+	public static function unrecorded(): int {
+		return self::$unrecorded;
 	}
 
 	/**
@@ -306,9 +335,28 @@ final class Journal {
 	 * @param bool $force Undo even when the object changed after this change.
 	 */
 	public static function undo_change( int $change_id, bool $force = false ): bool {
-		global $wpdb;
 		self::$last_error = '';
 		$change           = self::get_change( $change_id );
+		if ( null === $change ) {
+			return false;
+		}
+		$type = (string) $change['object_type'];
+		$done = ObjectLock::hold(
+			WooCommerceBulk::BATCH_TYPE === $type ? WooCommerceBulk::batch_keys( $change ) : array( ObjectLock::key( $type, (string) $change['object_id'] ) ),
+			static function () use ( $change_id, $force ): bool {
+				return self::undo_locked( $change_id, $force );
+			}
+		);
+		if ( is_wp_error( $done ) ) {
+			return self::refuse( 'site_switchboard_busy' === $done->get_error_code() ? self::ERROR_BUSY : self::ERROR_RESTORE_FAILED );
+		}
+		return $done;
+	}
+
+	private static function undo_locked( int $change_id, bool $force ): bool {
+		global $wpdb;
+		// Read again: another undo may have finished while this one waited.
+		$change = self::get_change( $change_id );
 		if ( null === $change || null !== $change['undone_at'] || Importer::READ_ONLY === $change['object_type'] ) {
 			return false;
 		}
@@ -518,6 +566,19 @@ final class Journal {
 			$now[ $key ] = $new;
 		}
 		return array( $was, $now );
+	}
+
+	/**
+	 * @param mixed $before
+	 * @param mixed $after
+	 */
+	public static function same( string $object_type, $before, $after ): bool {
+		if ( in_array( $object_type, self::POST_SHAPED, true ) ) {
+			$pair = self::touched( $before, $after );
+		} else {
+			$pair = self::touched_fields( $before, $after );
+		}
+		return Write::exact( $pair[0] ) === Write::exact( $pair[1] );
 	}
 
 	/**

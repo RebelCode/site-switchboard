@@ -906,18 +906,26 @@ final class WooCommerceWrites {
 			return $denied;
 		}
 
-		try {
-			$changes['apply']( $product );
-			$product->save();
-		} catch ( \WC_Data_Exception $e ) {
-			return Support::error( 'woo_rejected', $e->getMessage() );
+		$made = Write::create(
+			Registry::PREFIX . 'create-woo-product',
+			'woo_product',
+			'product',
+			array( WooCommerce::class, 'product_snapshot' ),
+			static function () use ( $changes, $product ) {
+				try {
+					$changes['apply']( $product );
+					$product->save();
+				} catch ( \WC_Data_Exception $e ) {
+					return Support::error( 'woo_rejected', $e->getMessage() );
+				}
+				$id = (int) $product->get_id();
+				return $id > 0 ? $id : Support::error( 'create_failed', __( 'WooCommerce did not save the product.', 'site-switchboard' ), 500 );
+			}
+		);
+		if ( is_wp_error( $made ) ) {
+			return $made;
 		}
-		$id = $product->get_id();
-		if ( $id <= 0 ) {
-			return Support::error( 'create_failed', __( 'WooCommerce did not save the product.', 'site-switchboard' ), 500 );
-		}
-		$change_id = Write::record( Registry::PREFIX . 'create-woo-product', 'woo_product', (string) $id, null, WooCommerce::product_snapshot( $id ) );
-		return array_merge( WooCommerce::product_row( WooCommerce::product( $id ), true ), array( 'change_id' => $change_id ) );
+		return array_merge( WooCommerce::product_row( WooCommerce::product( $made['id'] ), true ), array( 'change_id' => $made['change_id'] ) );
 	}
 
 	/**
@@ -1963,9 +1971,30 @@ final class WooCommerceWrites {
 			return $denied;
 		}
 
+		$made = Write::create(
+			Registry::PREFIX . 'create-woo-coupon',
+			'woo_coupon',
+			'shop_coupon',
+			static function ( int $id ) {
+				return self::coupon_snapshot( $id );
+			},
+			static function () use ( $coupon, $changes, $status ) {
+				return self::save_new_coupon( $coupon, $changes['apply'], $status );
+			}
+		);
+		if ( is_wp_error( $made ) ) {
+			return $made;
+		}
+		return array_merge( self::coupon_row( $made['id'] ), array( 'change_id' => $made['change_id'] ) );
+	}
+
+	/**
+	 * @return int|\WP_Error
+	 */
+	private static function save_new_coupon( \WC_Coupon $coupon, callable $apply, string $status ) {
 		$failed = null;
 		try {
-			$changes['apply']( $coupon );
+			$apply( $coupon );
 			$now = self::save_coupon( $coupon );
 		} catch ( \Throwable $e ) {
 			$failed = $e;
@@ -1992,11 +2021,7 @@ final class WooCommerceWrites {
 			$now     = self::unpublish_coupon( 'create-woo-coupon', $id, array( 'post_status' => 'trash' ) );
 			$message = self::unapproved_coupon_message( $was, 'trash', $now );
 		}
-		$change_id = Write::record( Registry::PREFIX . 'create-woo-coupon', 'woo_coupon', (string) $id, null, self::coupon_snapshot( $id ) );
-		if ( null !== $failed || $now !== $status ) {
-			return self::coupon_status_error( $id, $status, $now, $message, array( 'change_id' => $change_id ) + $data );
-		}
-		return array_merge( self::coupon_row( $id ), array( 'change_id' => $change_id ) );
+		return null !== $failed || $now !== $status ? self::coupon_status_error( $id, $status, $now, $message, $data ) : $id;
 	}
 
 	/**

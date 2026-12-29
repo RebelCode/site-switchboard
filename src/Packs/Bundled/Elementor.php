@@ -18,6 +18,7 @@ use RebelCode\SiteSwitchboard\Abilities\UpdatePost;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
 use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Safety\ObjectLock;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -53,6 +54,8 @@ final class Elementor {
 	private const RECORDS        = array( '_elementor_version', '_elementor_pro_version', '_elementor_controls_usage' );
 	/** Counts visitors' clicks on a floating button. */
 	private const CLICKS         = '_elementor_click_tracking';
+	/** Settings names Elementor keeps elsewhere, in the post itself, and takes out of the stored settings. */
+	private const STORED_APART   = array( 'id', 'post_title', 'post_status', 'template', 'post_excerpt', 'post_featured_image', 'menu_order', 'comment_status' );
 	private const MAX_OPERATIONS = 50;
 	private const LONG_TEXT      = 1500;
 	private const NAMED_TEXT     = 20000;
@@ -1021,9 +1024,10 @@ final class Elementor {
 	 * Works out an update without saving it.
 	 *
 	 * @param array<string,mixed> $input
-	 * @return array{document:Document,tree:ElementorTree,post:\WP_Post}|\WP_Error
+	 * @return array{document:Document,tree:ElementorTree,post:\WP_Post,seen:string}|\WP_Error
 	 */
 	private static function prepare( array $input ) {
+		$seen     = self::version( (int) ( $input['post_id'] ?? 0 ) );
 		$document = self::document( (int) ( $input['post_id'] ?? 0 ) );
 		if ( is_wp_error( $document ) ) {
 			return $document;
@@ -1046,6 +1050,7 @@ final class Elementor {
 			'document' => $document,
 			'tree'     => $tree,
 			'post'     => $document->get_main_post(),
+			'seen'     => $seen,
 		);
 	}
 
@@ -1061,6 +1066,7 @@ final class Elementor {
 		}
 		return self::plan(
 			$prepared['post'],
+			$prepared['seen'],
 			static function ( int $id ) use ( $prepared ) {
 				$tree   = $prepared['tree'];
 				$before = Journal::snapshot_post( $id );
@@ -1074,6 +1080,10 @@ final class Elementor {
 				$whole    = $tree->keep_untouched( $stored );
 				if ( Write::exact( $whole ) !== Write::exact( $stored ) ) {
 					$fresh->update_json_meta( Document::ELEMENTOR_DATA_META_KEY, $whole );
+					self::forget( $id );
+					if ( Write::exact( json_decode( (string) wp_json_encode( $whole ), true ) ) !== Write::exact( $fresh->get_json_meta( Document::ELEMENTOR_DATA_META_KEY ) ) ) {
+						return self::put_back( $id, $before );
+					}
 				}
 				$out = array(
 					'id'      => $id,
@@ -1091,13 +1101,15 @@ final class Elementor {
 	}
 
 	/**
+	 * @param string                                        $seen   The page's version when the change was prepared.
 	 * @param callable(int):(array<string,mixed>|\WP_Error) $mutate
 	 * @return array<string,mixed>
 	 */
-	private static function plan( \WP_Post $post, callable $mutate ): array {
+	private static function plan( \WP_Post $post, string $seen, callable $mutate ): array {
 		$id = $post->ID;
 		return array(
 			'id'          => (string) $id,
+			'seen'        => $seen,
 			'destructive' => UpdatePost::is_destructive( $post, array() ),
 			'snapshot'    => static function () use ( $id ) {
 				return Journal::snapshot_post( $id );
@@ -1128,23 +1140,39 @@ final class Elementor {
 		}
 	}
 
+	private static function forget( int $id ): void {
+		ObjectLock::forget( array( ObjectLock::key( 'elementor_page', (string) $id ) ) );
+	}
+
 	/**
+	 * Restores the page after a save that went wrong, and says whether that worked.
+	 *
 	 * @param array<string,mixed>|null $before
 	 */
 	public static function put_back( int $id, ?array $before ): \WP_Error {
-		list( $before ) = Journal::touched( $before, Journal::snapshot_post( $id ) );
-		if ( is_array( $before ) ) {
-			self::write_back( $id, $before );
+		self::forget( $id );
+		list( $was ) = Journal::touched( $before, Journal::snapshot_post( $id ) );
+		if ( is_array( $was ) ) {
+			try {
+				self::write_back( $id, $was );
+			} catch ( \Throwable $e ) {
+				unset( $e ); // Whether it worked shows in the comparison.
+			}
+		}
+		self::forget( $id );
+		if ( ! Journal::same( 'elementor_page', $before, Journal::snapshot_post( $id ) ) ) {
+			return Support::error( 'elementor_save_failed', __( 'Elementor did not save this the way it was asked to, and it could not be put back as it was, so it was left partly changed.', 'site-switchboard' ), 500 );
 		}
 		return Support::error( 'elementor_save_failed', __( 'Elementor did not save this the way it was asked to, so it was put back as it was. Nothing was changed.', 'site-switchboard' ), 500 );
 	}
 
 	/**
 	 * @param array<string,mixed> $input
-	 * @return array{document:Document,template:string|null,settings:array<string,mixed>,lines:array<int,string>}|\WP_Error
+	 * @return array{document:Document,template:string|null,settings:array<string,mixed>,lines:array<int,string>,seen:string}|\WP_Error
 	 */
 	private static function prepare_settings( array $input ) {
 		$id       = (int) ( $input['post_id'] ?? 0 );
+		$seen     = self::version( $id );
 		$document = self::document( $id );
 		if ( is_wp_error( $document ) ) {
 			return $document;
@@ -1192,6 +1220,7 @@ final class Elementor {
 			'template' => $template,
 			'settings' => $settings,
 			'lines'    => $lines,
+			'seen'     => $seen,
 		);
 	}
 
@@ -1206,13 +1235,13 @@ final class Elementor {
 		}
 		return self::plan(
 			$prepared['document']->get_main_post(),
+			$prepared['seen'],
 			static function ( int $id ) use ( $prepared ) {
 				$before = Journal::snapshot_post( $id );
 				// Elementor skips an empty set of settings, so the template always goes along.
 				$data  = array_merge( $prepared['settings'], array( 'template' => $prepared['template'] ?? self::template( $id ) ) );
 				$saved = self::save( $prepared['document'], array( 'settings' => $data ) );
-				self::keep_settings( $id, $prepared['settings'] );
-				if ( ! $saved || self::template( $id ) !== $data['template'] ) {
+				if ( ! self::keep_settings( $id, $prepared['settings'] ) || ! $saved || self::template( $id ) !== $data['template'] ) {
 					return self::put_back( $id, $before );
 				}
 				Plugin::$instance->documents->get( $id, false );
@@ -1231,11 +1260,20 @@ final class Elementor {
 	 * unfiltered_html would alter the ones that weren't part of the change.
 	 *
 	 * @param array<string,mixed> $settings
+	 * @return bool Whether the stored settings are the ones asked for.
 	 */
-	public static function keep_settings( int $id, array $settings ): void {
-		if ( Write::exact( self::page_settings( $id ) ) !== Write::exact( $settings ) ) {
-			SettingsManager::get_settings_managers( 'page' )->save_settings( $settings, $id );
+	public static function keep_settings( int $id, array $settings ): bool {
+		if ( Write::exact( self::page_settings( $id ) ) === Write::exact( $settings ) ) {
+			return true;
 		}
+		try {
+			SettingsManager::get_settings_managers( 'page' )->save_settings( $settings, $id );
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+		self::forget( $id );
+		$apart = array_flip( self::STORED_APART );
+		return Write::exact( array_diff_key( self::page_settings( $id ), $apart ) ) === Write::exact( array_diff_key( $settings, $apart ) );
 	}
 
 	/**
