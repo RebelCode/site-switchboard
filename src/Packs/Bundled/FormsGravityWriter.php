@@ -57,11 +57,15 @@ final class FormsGravityWriter implements FormsWriter {
 		return \GFCommon::current_user_can_any( 'gravityforms_edit_forms' ) || FormsGravity::is_administrator_under_ceiling();
 	}
 
-	public function stored( int $form_id ): ?array {
+	public function can_trash( int $form_id ): bool {
+		return \GFCommon::current_user_can_any( 'gravityforms_delete_forms' ) || FormsGravity::is_administrator_under_ceiling();
+	}
+
+	public function stored( int $form_id, bool $trashed = false ): ?array {
 		global $wpdb;
 		// Gravity Forms has no function that returns a form as stored.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT f.title, f.is_active, m.display_meta, m.confirmations, m.notifications FROM %i f INNER JOIN %i m ON m.form_id = f.id WHERE f.id = %d AND f.is_trash = 0', \GFFormsModel::get_form_table_name(), \GFFormsModel::get_meta_table_name(), $form_id ), ARRAY_A );
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT f.title, f.is_active, m.display_meta, m.confirmations, m.notifications FROM %i f INNER JOIN %i m ON m.form_id = f.id WHERE f.id = %d AND f.is_trash = %d', \GFFormsModel::get_form_table_name(), \GFFormsModel::get_meta_table_name(), $form_id, $trashed ? 1 : 0 ), ARRAY_A );
 		if ( ! is_array( $row ) ) {
 			return null;
 		}
@@ -110,6 +114,31 @@ final class FormsGravityWriter implements FormsWriter {
 	public function trash( int $form_id ): bool {
 		\GFFormsModel::trash_form( $form_id );
 		return null === $this->stored( $form_id );
+	}
+
+	public function untrash( int $form_id ): bool {
+		\GFFormsModel::restore_form( $form_id );
+		return null !== $this->stored( $form_id );
+	}
+
+	/** Only Gravity Forms can turn a form off. */
+	public function turn( int $form_id, bool $on ): bool {
+		\GFFormsModel::update_form_active( $form_id, $on );
+		$form = $this->stored( $form_id );
+		return null !== $form && (bool) $form['is_active'] === $on;
+	}
+
+	public function copy( int $form_id ) {
+		$id = \GFAPI::duplicate_form( $form_id );
+		if ( is_wp_error( $id ) ) {
+			return $id;
+		}
+		return $this->turn( (int) $id, false ) ? (int) $id : new \WP_Error( 'site_switchboard_create_failed', __( 'Gravity Forms did not make a whole copy of the form.', 'site-switchboard' ), array( 'status' => 500 ) );
+	}
+
+	public function addons( int $form_id ): array {
+		$feeds = \GFAPI::get_feeds( null, $form_id, null, null );
+		return is_wp_error( $feeds ) ? array() : array_column( $feeds, 'addon_slug' );
 	}
 
 	public function readable( array $form ): array {

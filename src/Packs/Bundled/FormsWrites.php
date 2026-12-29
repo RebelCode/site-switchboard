@@ -19,7 +19,7 @@ defined( 'ABSPATH' ) || exit;
  */
 final class FormsWrites {
 
-	private const POST_TYPES = array(
+	public const POST_TYPES = array(
 		'cf7_form'     => 'wpcf7_contact_form',
 		'wpforms_form' => 'wpforms',
 	);
@@ -38,7 +38,7 @@ final class FormsWrites {
 	/**
 	 * @param mixed $input
 	 */
-	private static function writer( $input ): ?FormsWriter {
+	public static function writer( $input ): ?FormsWriter {
 		return Forms::named( $input ) ? self::writers()[ $input['plugin'] ] : null;
 	}
 
@@ -61,8 +61,8 @@ final class FormsWrites {
 		foreach ( self::writers() as $writer ) {
 			$type         = $writer->type();
 			$out[ $type ] = array(
-				'restore'  => static function ( string $id, $before ) use ( $type ): bool {
-					return self::restore( $type, (int) $id, $before );
+				'restore'  => static function ( string $id, $before, $after ) use ( $type ): bool {
+					return self::restore( $type, (int) $id, $before, $after );
 				},
 				'snapshot' => static function ( string $id ) use ( $type ) {
 					$writer = self::writer_of( $type );
@@ -246,7 +246,7 @@ final class FormsWrites {
 	 * @param mixed                       $input
 	 * @param callable(FormsWriter):bool $check
 	 */
-	private static function allowed( $input, callable $check ): bool {
+	public static function allowed( $input, callable $check ): bool {
 		$input  = Support::arr( $input );
 		$writer = self::writer( $input );
 		if ( $writer ) {
@@ -261,7 +261,7 @@ final class FormsWrites {
 		return false;
 	}
 
-	private static function forbidden(): \WP_Error {
+	public static function forbidden(): \WP_Error {
 		return Support::error( 'forbidden', __( 'You may not change this form.', 'site-switchboard' ), 403 );
 	}
 
@@ -284,7 +284,7 @@ final class FormsWrites {
 	 * @param array<int,array<string,mixed>> $changes
 	 * @return FormsEdit|\WP_Error
 	 */
-	private static function edited( FormsWriter $writer, array $stored, array $changes ) {
+	public static function edited( FormsWriter $writer, array $stored, array $changes ) {
 		$at = 0;
 		try {
 			$edit = new FormsEdit( $writer, $stored );
@@ -428,7 +428,7 @@ final class FormsWrites {
 	 *
 	 * @param array<string,mixed> $routes
 	 */
-	private static function changed_on_save( FormsWriter $writer, int $id, array $routes ): ?\WP_Error {
+	public static function changed_on_save( FormsWriter $writer, int $id, array $routes ): ?\WP_Error {
 		$now = $writer->stored( $id );
 		if ( null !== $now ) {
 			$writer->open( $now );
@@ -507,7 +507,7 @@ final class FormsWrites {
 	 * @param mixed                    $input
 	 * @param array<string,mixed>|null $stored
 	 */
-	private static function state( callable $preview, $input, ?array $stored ): string {
+	public static function state( callable $preview, $input, ?array $stored ): string {
 		$card = Redact::unmasked(
 			static function () use ( $preview, $input ): ?array {
 				return $preview( $input );
@@ -518,10 +518,15 @@ final class FormsWrites {
 
 	/**
 	 * @param mixed $before
+	 * @param mixed $after
 	 */
-	private static function restore( string $type, int $id, $before ): bool {
+	private static function restore( string $type, int $id, $before, $after ): bool {
 		$writer = self::writer_of( $type );
-		$now    = $writer ? $writer->stored( $id ) : null;
+		// Only a form this change moved to the trash is taken out of it.
+		if ( $writer && null === $after && is_array( $before ) && null !== $writer->stored( $id, true ) ) {
+			$writer->untrash( $id );
+		}
+		$now = $writer ? $writer->stored( $id ) : null;
 		if ( null === $now ) {
 			return false;
 		}
@@ -530,6 +535,9 @@ final class FormsWrites {
 		}
 		if ( ! is_array( $before ) ) {
 			return false;
+		}
+		if ( Write::exact( $now ) === Write::exact( $before ) ) {
+			return true;
 		}
 		if ( ! current_user_can( 'unfiltered_html' ) ) {
 			$kept = self::texts( $writer->readable( $now ) );
@@ -564,11 +572,11 @@ final class FormsWrites {
 	}
 
 	/**
-	 * The title of a form in the change history, empty when it is gone.
+	 * The title of a form in the change history, also when it is in the trash. Empty when it is gone.
 	 */
 	public static function title( string $type, int $id ): string {
 		$writer = self::writer_of( $type );
-		$form   = $writer ? $writer->stored( $id ) : null;
+		$form   = $writer ? $writer->stored( $id ) ?? $writer->stored( $id, true ) : null;
 		return Support::text( (string) ( $form['title'] ?? '' ) );
 	}
 

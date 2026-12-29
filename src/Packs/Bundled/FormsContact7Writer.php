@@ -31,6 +31,9 @@ final class FormsContact7Writer implements FormsWriter {
 
 	private const WITH_PLACEHOLDER = array( 'text', 'paragraph', 'email', 'phone', 'number', 'website', 'date' );
 
+	/** What stored() returns that no add-on brought. */
+	private const OWN_PROPERTIES = array( 'title', 'form', 'mail', 'mail_2', 'messages', 'additional_settings' );
+
 	private const VALUES = '/"[^"]*"|\'[^\']*\'/';
 
 	/** @var array<string,mixed> */
@@ -52,9 +55,13 @@ final class FormsContact7Writer implements FormsWriter {
 		return $form_id > 0 ? current_user_can( 'wpcf7_edit_contact_form', $form_id ) : current_user_can( 'wpcf7_edit_contact_forms' );
 	}
 
-	public function stored( int $form_id ): ?array {
+	public function can_trash( int $form_id ): bool {
+		return $form_id > 0 ? current_user_can( 'wpcf7_delete_contact_form', $form_id ) : current_user_can( 'wpcf7_delete_contact_forms' );
+	}
+
+	public function stored( int $form_id, bool $trashed = false ): ?array {
 		$post = get_post( $form_id );
-		$form = $post && 'trash' !== $post->post_status ? wpcf7_contact_form( $post ) : null;
+		$form = $post && ( 'trash' === $post->post_status ) === $trashed ? wpcf7_contact_form( $post ) : null;
 		if ( ! $form ) {
 			return null;
 		}
@@ -105,6 +112,25 @@ final class FormsContact7Writer implements FormsWriter {
 
 	public function trash( int $form_id ): bool {
 		return EMPTY_TRASH_DAYS ? (bool) wp_trash_post( $form_id ) : Journal::refuse( Journal::ERROR_TRASH_OFF );
+	}
+
+	public function untrash( int $form_id ): bool {
+		// WordPress makes it a draft otherwise.
+		add_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10, 3 );
+		try {
+			return (bool) wp_untrash_post( $form_id );
+		} finally {
+			remove_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10 );
+		}
+	}
+
+	public function copy( int $form_id ) {
+		$id = (int) wpcf7_contact_form( $form_id )->copy()->save();
+		return $id > 0 ? $id : new \WP_Error( 'site_switchboard_create_failed', __( 'Contact Form 7 did not save the copy.', 'site-switchboard' ), array( 'status' => 500 ) );
+	}
+
+	public function addons( int $form_id ): array {
+		return array_keys( array_filter( array_diff_key( (array) $this->stored( $form_id ), array_flip( self::OWN_PROPERTIES ) ) ) );
 	}
 
 	public function readable( array $form ): array {

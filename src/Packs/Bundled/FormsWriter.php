@@ -31,10 +31,14 @@ interface FormsWriter {
 
 	public function can_edit( int $form_id ): bool;
 
+	/** Whether the user may move the form to the trash and take it out again. */
+	public function can_trash( int $form_id ): bool;
+
 	/**
+	 * @param bool $trashed Look in the trash instead.
 	 * @return array<string,mixed>|null Null when there is no such form, or it is in the trash.
 	 */
-	public function stored( int $form_id ): ?array;
+	public function stored( int $form_id, bool $trashed = false ): ?array;
 
 	/**
 	 * @param array<string,mixed> $form From stored() or form().
@@ -49,6 +53,20 @@ interface FormsWriter {
 	public function insert();
 
 	public function trash( int $form_id ): bool;
+
+	public function untrash( int $form_id ): bool;
+
+	/**
+	 * Copies a form with the plugin's own function, inactive where the plugin has that.
+	 *
+	 * @return int|\WP_Error
+	 */
+	public function copy( int $form_id );
+
+	/**
+	 * @return array<int,string> The add-ons the form is connected to, once for each connection.
+	 */
+	public function addons( int $form_id ): array;
 
 	/**
 	 * A stored form with everything in it readable, for comparing its parts.

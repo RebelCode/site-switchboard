@@ -269,7 +269,7 @@ final class FormsEdit {
 	/**
 	 * @param array<string,mixed> $mail
 	 */
-	private static function mail_line( array $mail ): string {
+	public static function mail_line( array $mail ): string {
 		$parts = array();
 		foreach ( array(
 			/* translators: %s: email addresses */
@@ -291,7 +291,7 @@ final class FormsEdit {
 	/**
 	 * @param array<string,mixed> $ending
 	 */
-	private static function ending_line( array $ending ): string {
+	public static function ending_line( array $ending ): string {
 		$name = '"' . $ending['name'] . '": ';
 		if ( 'redirect' === $ending['type'] ) {
 			/* translators: %s: web address */

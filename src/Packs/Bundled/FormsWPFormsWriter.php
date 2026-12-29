@@ -61,9 +61,13 @@ final class FormsWPFormsWriter implements FormsWriter {
 		return wpforms_current_user_can( $form_id > 0 ? 'edit_form_single' : 'edit_forms', $form_id );
 	}
 
-	public function stored( int $form_id ): ?array {
+	public function can_trash( int $form_id ): bool {
+		return wpforms_current_user_can( $form_id > 0 ? 'delete_form_single' : 'delete_forms', $form_id );
+	}
+
+	public function stored( int $form_id, bool $trashed = false ): ?array {
 		$post = get_post( $form_id );
-		return $post && 'wpforms' === $post->post_type && 'trash' !== $post->post_status ? array(
+		return $post && 'wpforms' === $post->post_type && ( 'trash' === $post->post_status ) === $trashed ? array(
 			'title'   => $post->post_title,
 			'excerpt' => $post->post_excerpt,
 			'content' => $post->post_content,
@@ -130,6 +134,26 @@ final class FormsWPFormsWriter implements FormsWriter {
 
 	public function trash( int $form_id ): bool {
 		return wpforms()->obj( 'form' )->update_status( $form_id, 'trash' ) && null === $this->stored( $form_id );
+	}
+
+	public function untrash( int $form_id ): bool {
+		return wpforms()->obj( 'form' )->update_status( $form_id, 'publish' ) && null !== $this->stored( $form_id );
+	}
+
+	public function copy( int $form_id ) {
+		$ids = wpforms()->obj( 'form' )->duplicate( $form_id );
+		return $ids ? (int) $ids[0] : new \WP_Error( 'site_switchboard_create_failed', __( 'WPForms did not make a whole copy of the form.', 'site-switchboard' ), array( 'status' => 500 ) );
+	}
+
+	public function addons( int $form_id ): array {
+		$data = json_decode( $this->stored( $form_id )['content'] ?? '', true );
+		$paid = array_filter(
+			(array) ( $data['payments'] ?? array() ),
+			static function ( $settings ): bool {
+				return is_array( $settings ) && array() !== array_filter( array_intersect_key( $settings, array_flip( array( 'enable', 'enable_one_time', 'enable_recurring' ) ) ) );
+			}
+		);
+		return array_map( 'strval', array_keys( array_filter( (array) ( $data['providers'] ?? array() ) ) + $paid ) );
 	}
 
 	public function readable( array $form ): array {
