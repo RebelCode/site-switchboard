@@ -25,7 +25,7 @@ final class Packs {
 
 	private const SUPPORTED_API_VERSIONS = array( 1 );
 	private const RISKS                  = array( self::RISK_READ, self::RISK_WRITE, self::RISK_DESTRUCTIVE );
-	private const RESERVED_IDS           = array( 'site-guide', 'acf', 'yoast', 'yoast-premium', 'swapline', 'woocommerce', 'block-templates', 'global-styles', 'menu-setup', 'yoast-terms', 'elementor' );
+	private const RESERVED_IDS           = array( 'site-guide', 'acf', 'yoast', 'yoast-premium', 'swapline', 'woocommerce', 'block-templates', 'global-styles', 'menu-setup', 'yoast-terms', 'elementor', 'forms' );
 	private const OWN_TYPES              = array( 'post', 'option', 'term', 'menu_item', 'comment', 'attachment', Importer::READ_ONLY );
 	private const MAX_SKILL_LENGTH       = 1500;
 	private const REDACTED               = '[redacted]';
