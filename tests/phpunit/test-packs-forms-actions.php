@@ -904,6 +904,51 @@ class Test_Packs_Forms_Actions extends AbilitiesTestCase {
 		}
 	}
 
+	public function test_an_approval_email_leaves_out_what_a_new_redirect_passes_on(): void {
+		$id    = $this->form( 'gravity-forms' );
+		$asked = $this->assertRefused( 'approval_required', $this->run_ability( 'update-form', array( 'plugin' => 'gravity-forms', 'form_id' => $id, 'expected' => $this->version( 'gravity-forms', $id ), 'changes' => array( array( 'action' => 'confirmation', 'confirmation' => 'c2', 'url' => 'https://elsewhere.example.org/other?secret=1#mark' ) ) ) ) );
+		$this->assertStringContainsString( 'other?secret=1#mark', wp_json_encode( $this->card( $asked )['lists'], JSON_UNESCAPED_SLASHES ) );
+		$email = Mailer::email_preview( Guard::get_approval( (int) $asked->get_error_data()['approval_id'] ) );
+		$this->assertStringContainsString( '"url": "https://elsewhere.example.org/other"', $email['text'] );
+		$this->assertStringNotContainsString( 'secret=', $email['text'] . ( $email['html'] ?? '' ) );
+		$this->assertStringNotContainsString( '#mark', $email['text'] . ( $email['html'] ?? '' ) );
+		$this->assertFalse( $email['complete'], 'no buttons without all of it' );
+	}
+
+	public function test_an_empty_form_an_add_on_left_behind_is_named(): void {
+		$id    = $this->form( 'gravity-forms' );
+		$break = static function ( $value, $form ) use ( $id ) {
+			if ( $form > $id ) {
+				throw new \RuntimeException( 'Broken add-on' );
+			}
+			return $value;
+		};
+		$calls = array(
+			function () use ( $id ) {
+				return $this->copy( 'gravity-forms', $id );
+			},
+			function () {
+				return $this->run_ability( 'create-form', array( 'plugin' => 'gravity-forms', 'title' => 'Half', 'fields' => array( array( 'type' => 'text', 'label' => 'Name' ) ) ) );
+			},
+		);
+		foreach ( $calls as $call ) {
+			add_filter( 'gform_form_update_meta', $break, 10, 2 );
+			$result = $call();
+			if ( isset( $result->get_error_data()['approval_id'] ) ) {
+				Guard::decide( (int) $result->get_error_data()['approval_id'], 'approved', $this->admin_id );
+				$result = $call();
+			}
+			$message = $this->assertRefused( 'save_stopped', $result )->get_error_message();
+			remove_filter( 'gform_form_update_meta', $break, 10 );
+			global $wpdb;
+			$left = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(id) FROM %i', \GFFormsModel::get_form_table_name() ) );
+			$this->assertGreaterThan( $id, $left );
+			$this->assertStringContainsString( "has the ID $left.", $message );
+			$this->assertStringNotContainsString( 'changed nothing', $message );
+		}
+		$this->assertSame( '0', $this->whole( 'gravity-forms', $id )['is_trash'] );
+	}
+
 	/** @dataProvider plugins */
 	public function test_a_copy_can_be_kept_from_whoever_may_not_make_forms( string $plugin ): void {
 		$id = $this->form( $plugin );

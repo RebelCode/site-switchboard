@@ -388,6 +388,7 @@ final class Write {
 	public static function create( string $name, string $type, string $kind, callable $snapshot, callable $create, string $filter = '', ?callable $discard = null ) {
 		global $wpdb;
 		$made    = 0;
+		$empty   = false;
 		$is_term = 0 === strpos( ObjectLock::key( $type, '0' ), 'term:' );
 		$hook    = $is_term ? 'create_term' : 'clean_post_cache';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
@@ -410,7 +411,7 @@ final class Write {
 		}
 		add_action( $hook, $notice, PHP_INT_MIN, $is_term ? 3 : 2 );
 		try {
-			return self::watched(
+			$result = self::watched(
 				$type,
 				static function () use ( $name, $type, $snapshot, $create ) {
 					$id = $create();
@@ -419,22 +420,37 @@ final class Write {
 						'change_id' => self::record( $name, $type, (string) $id, null, $snapshot( $id ) ),
 					);
 				},
-				static function () use ( $name, $type, $snapshot, $is_term, $filter, $discard, &$made ): ?int {
+				static function () use ( $name, $type, $kind, $snapshot, $is_term, $filter, $discard, &$made, &$empty ): ?int {
 					ObjectLock::forget( array( ObjectLock::key( $type, (string) $made ) ) );
 					if ( '' !== $filter ) {
 						$there = $made > 0 && null !== $snapshot( $made );
+						$empty = $made > 0 && ! $there && self::has_row( $kind, $made );
 					} else {
 						$there = $made > 0 && ( $is_term ? get_term( $made ) instanceof \WP_Term : get_post( $made ) instanceof \WP_Post );
 					}
 					if ( $there && $discard ) {
 						return $discard( $made );
 					}
+					if ( $empty ) {
+						return 0;
+					}
 					return $there ? self::record( $name, $type, (string) $made, null, $snapshot( $made ) ) : null;
 				}
 			);
+			if ( $empty && is_wp_error( $result ) ) {
+				/* translators: %d: ID of a form */
+				$result = new \WP_Error( $result->get_error_code(), $result->get_error_message() . ' ' . sprintf( __( 'It is unfinished and has the ID %d. Tell the site owner.', 'site-switchboard' ), $made ), $result->get_error_data() );
+			}
+			return $result;
 		} finally {
 			remove_action( $hook, $notice, PHP_INT_MIN );
 		}
+	}
+
+	private static function has_row( string $table, int $id ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		return null !== $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE id = %d', $table, $id ) );
 	}
 
 	/**

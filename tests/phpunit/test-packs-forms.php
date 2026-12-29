@@ -814,7 +814,7 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 						'to'      => '{admin_email}',
 						'toType'  => 'email',
 						'subject' => 'New',
-						'message' => 'Open https://example.com/x?who=ann%40example.org',
+						'message' => 'Open https://example.com/x?who=ann%40example.org or https://example.com/y?n={Your name:1}&who=left or https://example.com/z?n={field_id="1"}&who=over or https://{Your name:1}:bob@example.com/a now',
 					),
 				),
 			)

@@ -815,12 +815,13 @@ final class Forms {
 		// Over the whole text first: a password may hold characters that end an address.
 		$text = (string) preg_replace( '~//[^/\s]*@~', '//', str_replace( '&nbsp;', ' ', $text ) );
 		$text = (string) preg_replace_callback(
-			'~[^\s"\'<>]++~',
+			// A form tag in an address can hold spaces and quotes.
+			'~(?:\{[^{}<>\r\n]{0,200}\}|[^\s"\'<>])++~',
 			static function ( array $found ): string {
 				if ( false === strpbrk( $found[0], '%&?#/' ) ) {
 					return $found[0];
 				}
-				$word = (string) preg_replace( '~//[^/\s]*@~', '//', self::decoded( $found[0] ) );
+				$word = (string) preg_replace( '~//[^/]*@~', '//', self::decoded( $found[0] ) );
 				if ( 1 === preg_match( '~gf-download=|/(?:gravity_forms|wpforms)/~', $word ) ) {
 					return self::file_note();
 				}

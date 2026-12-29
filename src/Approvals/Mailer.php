@@ -8,8 +8,10 @@ use RebelCode\SiteSwitchboard\Abilities\ChangeText;
 use RebelCode\SiteSwitchboard\Abilities\GlobalStyles;
 use RebelCode\SiteSwitchboard\Abilities\PostPreview;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
+use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Admin\Menu;
 use RebelCode\SiteSwitchboard\Admin\Screens\Screens;
+use RebelCode\SiteSwitchboard\Packs\Bundled\Forms;
 use RebelCode\SiteSwitchboard\Packs\Bundled\FormsEntries;
 use RebelCode\SiteSwitchboard\Profiles\Repository;
 use RebelCode\SiteSwitchboard\Safety\Guard;
@@ -314,6 +316,14 @@ final class Mailer {
 		$clean = Redact::personal( Shown::request( $row )['input'], array(), true );
 		if ( FormsEntries::TOOL === ( $row['ability'] ?? '' ) && isset( $clean['note'] ) ) {
 			$clean['note'] = __( '[on the Approvals screen]', 'site-switchboard' );
+		}
+		if ( Registry::PREFIX . 'update-form' === ( $row['ability'] ?? '' ) && is_array( $clean['changes'] ?? null ) ) {
+			foreach ( $clean['changes'] as $at => $change ) {
+				if ( is_string( $change['url'] ?? null ) ) {
+					// As on the card: what an address passes on is on the Approvals screen only.
+					$clean['changes'][ $at ]['url'] = Forms::bare_address( $change['url'] );
+				}
+			}
 		}
 		return is_string( $clean ) ? $clean : (string) wp_json_encode( $clean, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 	}
