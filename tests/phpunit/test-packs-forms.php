@@ -1088,15 +1088,109 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 		}
 		list( $form, $entry ) = $this->gravity( $fields, $answers );
 		$values               = $this->values( $entry );
-		foreach ( array( 'code', 'slash', 'dotted', 'long' ) as $label ) {
-			$this->assertSame( '[redacted]', trim( $values[ $label ] ), $label );
+		foreach ( array( 'code', 'slash', 'before', 'dotted', 'spaced', 'long' ) as $label ) {
+			$this->assertStringContainsString( '[redacted]', $values[ $label ], $label );
+			$this->assertDoesNotMatchRegularExpression( '/[0-9]/', $values[ $label ], $label );
 		}
-		$this->assertSame( 'ref [redacted]', $values['before'] );
-		$this->assertSame( '[redacted]', $values['spaced'] );
 		$this->assertSame( 'order 1122 1122 1122 1122', $values['order'] );
 		foreach ( array( '1111', '10005', '12/27', '9876' ) as $term ) {
 			$this->assertSame( 0, $this->found( $form, $term ), $term );
 		}
+	}
+
+	public function test_a_card_takes_every_digit_of_its_text_wherever_they_stand(): void {
+		$this->need( 'gravity' );
+		$typed = array();
+		foreach ( array( ',', ';', ':', '|', '/', "\n" ) as $i => $separator ) {
+			$typed[ 'after ' . $i ] = '0035679123456' . $separator . ' 4111 1111 1111 1111';
+		}
+		$typed['apart']   = 'exp 12/27, cvv 987, then 4111 1111 1111 1111';
+		$typed['unknown'] = 'number 1234 5678 1234 5670';
+		$typed['mir']     = '2200 0000 0000 0004 then 9';
+		$typed['failing'] = 'order 1122 1122 1122 1122';
+		$typed['normal']  = 'Booked for 12/03/2027, the price was 1,250.00 EUR.';
+		$fields           = array();
+		$answers          = array();
+		$id               = 0;
+		foreach ( $typed as $label => $value ) {
+			++$id;
+			$fields[]                = array(
+				'id'    => $id,
+				'type'  => 'textarea',
+				'label' => $label,
+			);
+			$answers[ (string) $id ] = $value;
+		}
+		list( , $entry ) = $this->gravity( $fields, $answers );
+		$values          = $this->values( $entry );
+		foreach ( $values as $label => $value ) {
+			if ( 'failing' === $label || 'normal' === $label ) {
+				$this->assertSame( $typed[ $label ], $value, $label );
+				continue;
+			}
+			$this->assertDoesNotMatchRegularExpression( '/[0-9]/', $value, $label );
+		}
+	}
+
+	public function test_a_card_split_over_the_parts_of_one_field_is_a_card(): void {
+		$this->need( 'gravity' );
+		$columns = array();
+		foreach ( array( 'One', 'Two', 'Three', 'Four' ) as $column ) {
+			$columns[] = array(
+				'text'  => $column,
+				'value' => $column,
+			);
+		}
+		list( $form, $entry ) = $this->gravity(
+			array(
+				array(
+					'id'    => 1,
+					'type'  => 'list',
+					'label' => 'Digits',
+				),
+				array(
+					'id'            => 2,
+					'type'          => 'list',
+					'label'         => 'Columns',
+					'enableColumns' => true,
+					'choices'       => $columns,
+				),
+			),
+			array(
+				'1' => serialize( array( '4111', '1111', '1111', '1111' ) ),
+				'2' => serialize(
+					array(
+						array(
+							'One'   => '4111',
+							'Two'   => '1111',
+							'Three' => '1111',
+							'Four'  => '1111',
+						),
+					)
+				),
+			)
+		);
+		$values = $this->values( $entry );
+		$this->assertSame( array_fill( 0, 4, '[redacted]' ), $values['Digits'] );
+		$this->assertSame( array_fill( 0, 4, '[redacted]' ), array_column( $values['Columns'][0], 'value' ) );
+		$this->assertSame( 0, $this->found( $form, '4111' ) );
+	}
+
+	public function test_a_secret_tag_is_withheld_in_any_language_even_when_contacts_are_shared(): void {
+		$this->need( 'gravity' );
+		list( , $entry ) = $this->gravity(
+			array(
+				array(
+					'id'           => 1,
+					'type'         => 'hidden',
+					'label'        => 'Ref',
+					'defaultValue' => '{user:contraseña}',
+				),
+			),
+			array( '1' => 'plainword' )
+		);
+		$this->share_contacts();
+		$this->assertSame( '[not shared]', $this->values( $entry )['Ref'] );
 	}
 
 	public function test_a_login_never_survives_in_a_web_address(): void {
