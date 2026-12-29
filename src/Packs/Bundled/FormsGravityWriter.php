@@ -582,7 +582,7 @@ final class FormsGravityWriter implements FormsWriter {
 	public function tag( string $name, string $field = '' ): string {
 		if ( 'field' === $name ) {
 			$labels = array_column( $this->fields(), 'label', 'id' );
-			$label  = trim( str_replace( array( '{', '}', ':' ), '', FormsText::decoded( wp_strip_all_tags( $labels[ $field ] ) ) ) );
+			$label  = trim( str_replace( array( '{', '}', ':', '[', ']' ), '', FormsText::decoded( wp_strip_all_tags( $labels[ $field ] ) ) ) );
 			// With one of these in front, Gravity Forms would read a tag for something else.
 			$other = array( 'user', 'entry', 'custom_field', 'embed_post', 'embed_url', 'referer' );
 			return '{' . ( in_array( strtolower( $label ), $other, true ) ? '' : $label ) . ':' . $field . '}';
