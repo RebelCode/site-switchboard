@@ -53,6 +53,12 @@ final class FormsEdit {
 	 */
 	private array $told = array();
 
+	/** @var array<int,string> What decides who gets an email, read before the other lines. */
+	private array $first = array();
+
+	/** @var array<int,string> */
+	private array $first_told = array();
+
 	/** @var array<string,array<string,string>> For the agent, by part and ID: only what the call gave, not what it changes. */
 	private array $given = array();
 
@@ -222,6 +228,14 @@ final class FormsEdit {
 			$facts[] = array( __( 'Form', 'site-switchboard' ), sprintf( '#%d', $form_id ) );
 		}
 		$facts[] = array( __( 'Visitors can send it', 'site-switchboard' ), $this->writer->is_live() ? __( 'Yes, wherever it is on a page', 'site-switchboard' ) : __( 'No, it is inactive', 'site-switchboard' ) );
+		$outside = array_unique( $full ? $this->outside : $this->outside_told );
+		// A mail link whose text is its address is found twice.
+		$outside = array_filter(
+			$outside,
+			static function ( string $address ) use ( $outside ): bool {
+				return 0 !== strpos( $address, 'mailto:' ) || ! in_array( substr( $address, 7 ), $outside, true );
+			}
+		);
 		return array(
 			'kind'  => 'form',
 			/* translators: %s: form title */
@@ -230,10 +244,10 @@ final class FormsEdit {
 			'lists' => array_values(
 				array_filter(
 					array(
+						array( __( 'New outside addresses', 'site-switchboard' ), array_map( $show, array_values( $outside ) ) ),
 						array( __( 'Who gets the emails', 'site-switchboard' ), array_map( $show, $mails ) ),
 						array( __( 'What visitors get after sending', 'site-switchboard' ), array_map( $show, $ends ) ),
-						array( __( 'New outside addresses', 'site-switchboard' ), array_map( $show, array_values( array_unique( $full ? $this->outside : $this->outside_told ) ) ) ),
-						array( __( 'Changes', 'site-switchboard' ), array_map( $show, $full ? $this->lines : $this->told ) ),
+						array( __( 'Changes', 'site-switchboard' ), array_map( $show, $full ? array_merge( $this->first, $this->lines ) : array_merge( $this->first_told, $this->told ) ) ),
 					),
 					static function ( array $row ): bool {
 						return array() !== $row[1];
@@ -263,7 +277,8 @@ final class FormsEdit {
 			$now = $line( $item );
 			$was = $old[ $item['id'] ] ?? null;
 			if ( $now !== $was ) {
-				$out[] = null === $was ? $now : $was . ' → ' . $now;
+				// On two lines, so the old and the new can be told apart.
+				$out[] = null === $was ? $now : $was . "\n→ " . $now;
 			}
 		}
 		return $out;
@@ -285,10 +300,32 @@ final class FormsEdit {
 			'reply_to' => __( 'replies go to %s', 'site-switchboard' ),
 		) as $key => $text ) {
 			if ( '' !== $mail[ $key ] ) {
-				$parts[] = sprintf( $text, $mail[ $key ] );
+				$parts[] = sprintf( $text, self::in_words( $mail[ $key ] ) );
 			}
 		}
 		return sprintf( '"%1$s" (%2$s): %3$s', $mail['name'], $mail['active'] ? __( 'on', 'site-switchboard' ) : __( 'off', 'site-switchboard' ), implode( ', ', $parts ) );
+	}
+
+	/**
+	 * A list of addresses as a person reads it, with the tags of the form
+	 * plugin said in words.
+	 */
+	private static function in_words( string $addresses ): string {
+		return (string) preg_replace_callback(
+			'/\{(?<label>[^{}]*):(?<id>[\d.]+)\}|\{field_id="(?<number>[\d.]+)"\}|(?<admin>\{admin_email\}|\[_site_admin_email\])|\[(?<name>[a-zA-Z][\w-]*)\]/',
+			static function ( array $tag ): string {
+				if ( ! empty( $tag['admin'] ) ) {
+					return __( 'the site\'s admin address', 'site-switchboard' );
+				}
+				if ( isset( $tag['id'] ) && '' !== $tag['id'] ) {
+					/* translators: 1: field label, 2: field ID */
+					return sprintf( __( 'the address from the field "%1$s" (field %2$s)', 'site-switchboard' ), $tag['label'], $tag['id'] );
+				}
+				/* translators: %s: name or ID of a field */
+				return sprintf( __( 'the address from the field "%s"', 'site-switchboard' ), ! empty( $tag['name'] ) ? $tag['name'] : $tag['number'] );
+			},
+			(string) preg_replace( '/\s*,\s*/', ', ', $addresses )
+		);
 	}
 
 	/**
@@ -415,11 +452,11 @@ final class FormsEdit {
 			$this->asks = true;
 			foreach ( array_intersect_key( $use['addresses'] ?? array(), array_flip( $gone ) ) as $choice => $addresses ) {
 				/* translators: 1: text of a choice, 2: such as: the notification "Admin", 3: email addresses */
-				$this->lines[] = sprintf( __( 'The choice "%1$s" decides who gets %2$s. This change affects %3$s.', 'site-switchboard' ), $choice, $use['place'], implode( ', ', $addresses ) );
+				$this->first[] = sprintf( __( 'The choice "%1$s" decides who gets %2$s. This change affects %3$s.', 'site-switchboard' ), $choice, $use['place'], implode( ', ', $addresses ) );
 				if ( ! $this->is_hidden( $field['choices'] ) ) {
 					// What stands behind a choice is not always an address, so masking could miss it.
 					/* translators: 1: text of a choice, 2: such as: the notification "Admin" */
-					$this->told[] = sprintf( __( 'The choice "%1$s" decides who gets %2$s.', 'site-switchboard' ), $choice, $use['place'] );
+					$this->first_told[] = sprintf( __( 'The choice "%1$s" decides who gets %2$s.', 'site-switchboard' ), $choice, $use['place'] );
 				}
 			}
 		}
@@ -839,6 +876,22 @@ final class FormsEdit {
 			return '"' . implode( '", "', (array) $value ) . '"';
 		};
 		$line   = $name . ': ' . ( null === $old ? '' : $text( $old ) . ' → ' ) . $text( $new );
+		if ( is_array( $old ) && is_array( $new ) ) {
+			// In a long list nobody finds the one choice that differs between two copies of it.
+			$parts = array();
+			if ( array_diff( $old, $new ) ) {
+				/* translators: %s: texts of choices */
+				$parts[] = sprintf( __( 'removed %s', 'site-switchboard' ), $text( array_diff( $old, $new ) ) );
+			}
+			if ( array_diff( $new, $old ) ) {
+				/* translators: %s: texts of choices */
+				$parts[] = sprintf( __( 'added %s', 'site-switchboard' ), $text( array_diff( $new, $old ) ) );
+			}
+			if ( $parts ) {
+				/* translators: 1: name of a setting, 2: what was removed and added, 3: the whole new list */
+				$line = sprintf( __( '%1$s: %2$s. The list is now %3$s', 'site-switchboard' ), $name, implode( ', ', $parts ), $text( $new ) );
+			}
+		}
 		$hidden = $this->is_hidden( $old );
 		if ( $old !== $new ) {
 			$this->lines[] = $line;
@@ -862,7 +915,7 @@ final class FormsEdit {
 			/* translators: %s: which message */
 			: sprintf( __( 'New text of the %s', 'site-switchboard' ), $name );
 		if ( $text !== $old['message'] ) {
-			$this->texts[] = ChangeText::section( $name, $this->is_new ? null : $old['message'], $text );
+			$this->texts[] = ChangeText::section( ucfirst( $name ), $this->is_new ? null : $old['message'], $text );
 			$this->lines[] = $line;
 		}
 		if ( $hidden || $text !== $old['message'] ) {

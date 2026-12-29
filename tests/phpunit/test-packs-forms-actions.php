@@ -887,7 +887,7 @@ class Test_Packs_Forms_Actions extends AbilitiesTestCase {
 		$cases  = array(
 			array( $this->copy( $plugin, $id ), $whole ),
 			array( $this->status( $plugin, $id, 'trash' ), $whole ),
-			array( $this->run_ability( 'update-form', array( 'plugin' => $plugin, 'form_id' => $id, 'expected' => $this->version( $plugin, $id ), 'changes' => array( $change ) ) ), array( $whole[0] . ' → "Away": sent to https://elsewhere.example.org/other' ) ),
+			array( $this->run_ability( 'update-form', array( 'plugin' => $plugin, 'form_id' => $id, 'expected' => $this->version( $plugin, $id ), 'changes' => array( $change ) ) ), array( $whole[0] . "\n→ \"Away\": sent to https://elsewhere.example.org/other" ) ),
 		);
 		foreach ( $cases as list( $asked, $addresses ) ) {
 			$this->assertRefused( 'approval_required', $asked );

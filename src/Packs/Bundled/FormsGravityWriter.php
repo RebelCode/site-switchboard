@@ -140,7 +140,21 @@ final class FormsGravityWriter implements FormsWriter {
 	}
 
 	public function addons( int $form_id ): array {
-		return array_column( $this->feeds( $form_id ), 'addon_slug' );
+		$names = array();
+		foreach ( array_column( $this->feeds( $form_id ), 'addon_slug' ) as $slug ) {
+			$names[] = self::addon_name( (string) $slug );
+		}
+		return $names;
+	}
+
+	/** The name of an add-on, or for one that is not running its ID in words. */
+	private static function addon_name( string $slug ): string {
+		foreach ( class_exists( 'GFAddOn' ) ? \GFAddOn::get_registered_addons( true ) : array() as $addon ) {
+			if ( $addon->get_slug() === $slug ) {
+				return (string) $addon->get_short_title();
+			}
+		}
+		return ucwords( str_replace( array( '-', '_' ), ' ', (string) preg_replace( '/^gravityforms/', '', $slug ) ) );
 	}
 
 	/**
