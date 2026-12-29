@@ -65,7 +65,7 @@ final class FormsEntries {
 		};
 		return array(
 			'update-form-entry' => array(
-				'label'         => __( 'Sort form entries', 'site-switchboard' ),
+				'label'         => __( 'Update form entries', 'site-switchboard' ),
 				'description'   => __( 'Mark up to 50 entries of one Gravity Forms form as read or unread, star them, put them in spam or the trash, take them out again, or add the same note to each. Pass only what should change. Answers can\'t be changed and nothing is deleted for good. Entries of WPForms can only be read, and Contact Form 7 keeps none. Putting entries in spam or taking them out here tells no spam filter and starts no add-on. The change is recorded and the site owner can undo it.', 'site-switchboard' ) . ' ' . $covers,
 				'input'         => array(
 					'plugin'    => array(
@@ -466,7 +466,7 @@ final class FormsEntries {
 		return array(
 			'kind'  => 'form_entries',
 			/* translators: %d: number of entries */
-			'title' => sprintf( _n( 'Sort %d form entry', 'Sort %d form entries', count( $states ), 'site-switchboard' ), count( $states ) ),
+			'title' => sprintf( _n( 'Change %d form entry', 'Change %d form entries', count( $states ), 'site-switchboard' ), count( $states ) ),
 			'facts' => $facts,
 			'lists' => array(
 				array( __( 'Changes', 'site-switchboard' ), $changes ),
