@@ -18,7 +18,7 @@ tests_add_filter(
 	'muplugins_loaded',
 	static function () {
 		require dirname( __DIR__, 2 ) . '/site-switchboard.php';
-		foreach ( array( 'advanced-custom-fields/acf.php', 'wordpress-seo/wp-seo.php', 'woocommerce/woocommerce.php' ) as $integration ) {
+		foreach ( array( 'advanced-custom-fields/acf.php', 'wordpress-seo/wp-seo.php', 'woocommerce/woocommerce.php', 'gravityforms/gravityforms.php', 'contact-form-7/wp-contact-form-7.php', 'wpforms-lite/wpforms.php' ) as $integration ) {
 			if ( file_exists( WP_PLUGIN_DIR . '/' . $integration ) ) {
 				require_once WP_PLUGIN_DIR . '/' . $integration;
 			}
@@ -93,6 +93,14 @@ if ( class_exists( 'WC_Install' ) ) {
 	if ( getenv( 'SITE_SWITCHBOARD_WC_STORAGE' ) && 'posts' !== getenv( 'SITE_SWITCHBOARD_WC_STORAGE' ) && function_exists( 'wc_get_container' ) ) {
 		wc_get_container()->get( \Automattic\WooCommerce\Internal\DataStores\Orders\DataSynchronizer::class )->create_database_tables();
 	}
+}
+
+// The form plugins create their tables on activation, which doesn't happen here.
+if ( function_exists( 'gf_upgrade' ) ) {
+	gf_upgrade()->install();
+}
+if ( class_exists( '\WPForms\Helpers\DB' ) ) {
+	\WPForms\Helpers\DB::create_custom_tables( true );
 }
 
 require_once __DIR__ . '/class-testcase.php';
