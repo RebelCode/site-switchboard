@@ -244,16 +244,18 @@ final class FormsContact7Writer implements FormsWriter {
 	}
 
 	/**
-	 * A block that can be taken out: nothing else stands in it.
+	 * A block that holds only the field and its label in plain text, so that nothing else of the owner's goes with it.
 	 *
 	 * @return array{start:int,end:int,label:?array{0:int,1:int}}
 	 */
 	private function own_block( string $name ): array {
-		$block = $this->block( $this->tag_of( $name ) );
-		foreach ( $this->tags() as $tag ) {
-			if ( $tag['name'] !== $name && $tag['start'] >= $block['start'] && $tag['start'] < $block['end'] ) {
-				$this->unclear();
-			}
+		$template = (string) $this->form['form'];
+		$tag      = $this->tag_of( $name );
+		$block    = $this->block( $tag );
+		$around   = substr( $template, $block['start'], $tag['start'] - $block['start'] ) . '[]' . substr( $template, $tag['end'], $block['end'] - $tag['end'] );
+		$is_plain = 1 === preg_match( '~^(?:<label\b[^<>]*>[^<>\[\]]*\[\]\s*</label>|<fieldset\b[^<>]*>\s*<legend\b[^<>]*>[^<>\[\]]*</legend>\s*\[\]\s*</fieldset>|\[\])$~iD', $around );
+		if ( ! $is_plain || ( $tag['content'] && false !== strpbrk( substr( $template, ...$tag['content'] ), '<>' ) ) ) {
+			$this->unclear();
 		}
 		return $block;
 	}
@@ -465,7 +467,7 @@ final class FormsContact7Writer implements FormsWriter {
 	public function change_field( string $id, array $field ): void {
 		$own = rtrim( $this->tag_of( $id )['type'], '*' );
 		if ( isset( $field['label'] ) ) {
-			$label = $this->block( $this->tag_of( $id ) )['label'];
+			$label = $this->own_block( $id )['label'];
 			if ( null === $label ) {
 				$this->unclear();
 			}
