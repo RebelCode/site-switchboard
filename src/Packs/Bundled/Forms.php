@@ -581,6 +581,10 @@ final class Forms {
 			} else {
 				$value = self::answer( $kind, $value, $own, $shaped );
 			}
+			// A card typed across the parts of one field shows in none of them alone.
+			if ( 'file' !== $kind && is_array( $field['value'] ) && self::holds_card( implode( ' ', self::typed( $field['value'] ) ) ) ) {
+				$value = self::scrubbed( $value );
+			}
 			if ( $searching && self::NOT_SHARED === $value ) {
 				$value = '';
 			}
@@ -592,6 +596,42 @@ final class Forms {
 			);
 		}
 		return $out;
+	}
+
+	/**
+	 * Everything typed into a field with parts, rows or a list, in order.
+	 *
+	 * @param mixed $value
+	 * @return array<int,string>
+	 */
+	private static function typed( $value ): array {
+		if ( ! is_array( $value ) ) {
+			return is_scalar( $value ) ? array( (string) $value ) : array();
+		}
+		$out = array();
+		foreach ( $value as $item ) {
+			// A row's cell is a field of its own, of which only the value was typed.
+			$out = array_merge( $out, self::typed( is_array( $item ) && array_key_exists( 'value', $item ) ? $item['value'] : $item ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * A shown value with every digit taken out, its cells' names left alone.
+	 *
+	 * @param mixed $value
+	 * @return mixed
+	 */
+	private static function scrubbed( $value ) {
+		if ( ! is_array( $value ) ) {
+			return is_string( $value ) ? self::without_digits( $value ) : $value;
+		}
+		foreach ( $value as $key => $item ) {
+			if ( ! in_array( $key, array( 'id', 'label', 'type' ), true ) ) {
+				$value[ $key ] = self::scrubbed( $item );
+			}
+		}
+		return $value;
 	}
 
 	/**
@@ -632,7 +672,8 @@ final class Forms {
 		if ( ! Redact::shares_contact_details() ) {
 			return ! empty( $field['opaque'] );
 		}
-		return 1 === preg_match( self::SECRET_LABEL, str_replace( '_', ' ', (string) ( $field['default'] ?? '' ) ) );
+		$tags = self::plain_name( (string) ( $field['default'] ?? '' ) );
+		return null === $tags || 1 === preg_match( self::SECRET_LABEL, $tags );
 	}
 
 	/**
@@ -794,40 +835,74 @@ final class Forms {
 	}
 
 	/**
-	 * Credentials, and card numbers typed into an ordinary box. A run of digits
-	 * holding a card number goes whole, with a code or expiry right after it.
+	 * Credentials, and card numbers typed into an ordinary box. A text holding
+	 * a card loses every digit, so its code and expiry go wherever they stand.
 	 */
 	private static function without_secrets( string $text ): string {
 		$text = Redact::mask( $text );
-		$gap  = '[\s\p{Z}\p{Pd}.]*+';
-		$tail = '(?:[\s\p{Z},;:|\/]{1,3}+(?:(?:cvv2?|cvc|exp(?:iry)?)[\s:.]{0,3}+)?[0-9]{1,4}+(?![0-9])){0,3}+';
-		$out  = preg_replace_callback(
-			'/(?<![0-9])([0-9](?:' . $gap . '[0-9]){12,}+)' . $tail . '/iu',
-			static function ( array $found ): string {
-				return self::holds_card( (string) preg_replace( '/[^0-9]/', '', $found[1] ) ) ? '[redacted]' : $found[0];
-			},
-			$text
-		);
-		// The pattern engine gave up, so nothing is known about the text.
-		return $out ?? '[redacted]';
+		return self::holds_card( $text ) ? self::without_digits( $text ) : $text;
+	}
+
+	private static function without_digits( string $text ): string {
+		return (string) preg_replace( '/\p{Nd}+/u', '[redacted]', $text );
 	}
 
 	/**
-	 * Whether any stretch of the digits has a card brand's start and length and
-	 * passes the Luhn check. Very long runs are taken to hold one.
+	 * Digits joined by spaces, dots and dashes make one run. Runs are also
+	 * read line by line, so a number on the line before doesn't hide a card.
 	 */
-	private static function holds_card( string $digits ): bool {
-		$length = strlen( $digits );
-		if ( $length > 200 ) {
+	private static function holds_card( string $text ): bool {
+		$lines = preg_split( '/\R/u', $text );
+		// The pattern engine gave up, so nothing is known about the text.
+		if ( false === $lines ) {
 			return true;
 		}
-		$brands = '/^(?:4(?:[0-9]{12}|[0-9]{15}|[0-9]{18})|(?:5[1-5]|222[1-9]|22[3-9][0-9]|2[3-6][0-9]{2}|27[01][0-9]|2720)[0-9]+|3[47][0-9]{13}|3[0689][0-9]{12}|6[0-9]{15,18}|35[0-9]{14})$/';
+		foreach ( array_merge( array( $text ), $lines ) as $line ) {
+			if ( false === preg_match_all( '/[0-9](?:[\s\p{Z}\p{Pd}.]*+[0-9])*+/u', $line, $runs ) ) {
+				return true;
+			}
+			foreach ( $runs[0] as $run ) {
+				if ( self::is_card_run( (string) preg_replace( '/[^0-9]/', '', $run ) ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A run of a card's length that passes the Luhn check, or one holding a
+	 * known brand's number. Very long runs are taken to hold one.
+	 */
+	private static function is_card_run( string $digits ): bool {
+		$length = strlen( $digits );
+		if ( $length > 200 || ( $length >= 13 && $length <= 19 && self::passes_luhn( $digits ) ) ) {
+			return true;
+		}
 		for ( $start = 0; $start <= $length - 13; ++$start ) {
 			for ( $size = 13; $size <= 19 && $start + $size <= $length; ++$size ) {
 				$number = substr( $digits, $start, $size );
-				if ( 1 === preg_match( $brands, $number ) && ( ! preg_match( '/^[25]/', $number ) || 16 === $size ) && self::passes_luhn( $number ) ) {
+				if ( self::is_brand_length( $number ) && self::passes_luhn( $number ) ) {
 					return true;
 				}
+			}
+		}
+		return false;
+	}
+
+	private static function is_brand_length( string $number ): bool {
+		$lengths = array(
+			'/^4/'                                          => array( 13, 16, 19 ),
+			'/^(?:5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720)/' => array( 16 ),
+			'/^3[47]/'                                      => array( 15 ),
+			'/^3[0689]/'                                    => array( 14 ),
+			'/^35/'                                         => array( 16 ),
+			'/^9792/'                                       => array( 16 ),
+			'/^(?:220[0-4]|50|5[6-8]|6)/'                   => range( 13, 19 ),
+		);
+		foreach ( $lengths as $start => $allowed ) {
+			if ( 1 === preg_match( $start, $number ) && in_array( strlen( $number ), $allowed, true ) ) {
+				return true;
 			}
 		}
 		return false;
