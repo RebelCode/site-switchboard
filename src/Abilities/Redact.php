@@ -26,11 +26,19 @@ final class Redact {
 
 	private const KEY_BLOCK_MAX = 65536;
 
-	private const EMAIL_TEXT = '/[A-Za-z0-9._%+\'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/';
+	/** An at sign as it is typed, in full width or encoded for HTML. */
+	private const AT = '(?:[@\x{FF20}\x{FE6B}]|&(?:amp;)*(?:commat|#0*64|#x0*40);)';
+
+	/** A match starts where a run of its characters does, or where the last one ended, so a long run is read once. */
+	private const EMAIL_TEXT = '/(?:\G|(?<![\p{L}\p{M}\p{N}._%+\'-]))[\p{L}\p{M}\p{N}._%+\'-]++' . self::AT . '[\p{L}\p{M}\p{N}.-]{1,253}\.(?:[A-Za-z]{2,}|\p{L}[\p{L}\p{M}]+)/iu';
+
+	/** The same for text that is not valid UTF-8. */
+	private const EMAIL_BYTES = '/(?:\G|(?<![A-Za-z0-9._%+\'-]))[A-Za-z0-9._%+\'-]++@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}/';
+
 	private const IPV4_TEXT  = '/(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)/';
 	private const IPV6_TEXT  = '/(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])/';
 
-	private const MASKED = '/[^\s*]\*\*\*@[^\s*]\*\*\*(?:\.[A-Za-z0-9-]+)?|(?<![\d.])\d{1,3}\.\d{1,3}\.x\.x(?!\w)|\b[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}::x\b/';
+	private const MASKED = '/[^\s*]\*\*\*@[^\s*]{1,6}\*\*\*(?:\.[A-Za-z0-9-]+)?|(?<![\d.])\d{1,3}\.\d{1,3}\.x\.x(?!\w)|\b[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}::x\b/';
 
 	private static bool $as_stored = false;
 
@@ -180,6 +188,7 @@ final class Redact {
 			return false;
 		}
 		return false !== strpos( $term, '@' )
+			|| 1 === preg_match( '/' . self::AT . '/iu', $term )
 			|| 1 === preg_match( '/\d{1,3}\.\d{1,3}/', $term )
 			|| false !== strpos( $term, '::' )
 			|| 1 === preg_match( '/[0-9a-f]{1,4}:[0-9a-f]{1,4}/i', $term );
@@ -193,7 +202,7 @@ final class Redact {
 	 */
 	public static function contact_spans( string $text ): ?array {
 		$spans = array();
-		foreach ( array( array( self::EMAIL_TEXT, 0 ), array( self::IPV4_TEXT, FILTER_FLAG_IPV4 ), array( self::IPV6_TEXT, FILTER_FLAG_IPV6 ) ) as list( $pattern, $flag ) ) {
+		foreach ( array( array( self::email_pattern( $text ), 0 ), array( self::IPV4_TEXT, FILTER_FLAG_IPV4 ), array( self::IPV6_TEXT, FILTER_FLAG_IPV6 ) ) as list( $pattern, $flag ) ) {
 			$found = preg_match_all( $pattern, $text, $matches, PREG_OFFSET_CAPTURE );
 			if ( false === $found ) {
 				return null;
@@ -443,11 +452,15 @@ final class Redact {
 		return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 1 ) : substr( $text, 0, 1 );
 	}
 
+	private static function email_pattern( string $text ): string {
+		return 1 === preg_match( '//u', $text ) ? self::EMAIL_TEXT : self::EMAIL_BYTES;
+	}
+
 	private static function text( string $text ): string {
 		$text = (string) preg_replace_callback(
-			self::EMAIL_TEXT,
+			self::email_pattern( $text ),
 			static function ( array $match ): string {
-				return self::email( $match[0] );
+				return self::email( preg_replace( '/' . self::AT . '/iu', '@', $match[0] ) ?? $match[0] );
 			},
 			$text
 		);
