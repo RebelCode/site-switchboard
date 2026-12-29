@@ -478,6 +478,8 @@ final class FormsEdit {
 		}
 		$labels = array_column( $this->writer->fields(), 'label', 'id' );
 		$this->writer->move_field( $field['id'], $after );
+		// A condition can hide it in its new place, and with it what depends on its answer.
+		$this->asks = true;
 		$this->note(
 			FormsWriter::AT_START === $after
 				/* translators: %s: field label */
