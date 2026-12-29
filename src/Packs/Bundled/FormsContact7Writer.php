@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Packs\Bundled;
 
+use RebelCode\SiteSwitchboard\Abilities\RawSave;
 use RebelCode\SiteSwitchboard\Safety\Journal;
 
 defined( 'ABSPATH' ) || exit;
@@ -111,14 +112,27 @@ final class FormsContact7Writer implements FormsWriter {
 	}
 
 	public function trash( int $form_id ): bool {
-		return EMPTY_TRASH_DAYS ? (bool) wp_trash_post( $form_id ) : Journal::refuse( Journal::ERROR_TRASH_OFF );
+		if ( ! EMPTY_TRASH_DAYS ) {
+			return Journal::refuse( Journal::ERROR_TRASH_OFF );
+		}
+		return (bool) RawSave::keeping_texts(
+			$form_id,
+			static function () use ( $form_id ) {
+				return wp_trash_post( $form_id );
+			}
+		);
 	}
 
 	public function untrash( int $form_id ): bool {
 		// WordPress makes it a draft otherwise.
 		add_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10, 3 );
 		try {
-			return (bool) wp_untrash_post( $form_id );
+			return (bool) RawSave::keeping_texts(
+				$form_id,
+				static function () use ( $form_id ) {
+					return wp_untrash_post( $form_id );
+				}
+			);
 		} finally {
 			remove_filter( 'wp_untrash_post_status', 'wp_untrash_post_set_previous_status', 10 );
 		}

@@ -325,7 +325,7 @@ final class FormsWrites {
 		$made   = Write::create(
 			$name,
 			$writer->type(),
-			self::POST_TYPES[ $writer->type() ] ?? '',
+			self::POST_TYPES[ $writer->type() ] ?? \GFFormsModel::get_form_table_name(),
 			static function ( int $id ) use ( $writer ) {
 				return $writer->stored( $id );
 			},
@@ -504,8 +504,10 @@ final class FormsWrites {
 	}
 
 	/**
-	 * @param mixed                    $input
-	 * @param array<string,mixed>|null $stored
+	 * What an approval is bound to. Only a hash of it is kept.
+	 *
+	 * @param mixed                        $input
+	 * @param array<int|string,mixed>|null $stored
 	 */
 	public static function state( callable $preview, $input, ?array $stored ): string {
 		$card = Redact::unmasked(
@@ -523,10 +525,8 @@ final class FormsWrites {
 	private static function restore( string $type, int $id, $before, $after ): bool {
 		$writer = self::writer_of( $type );
 		// Only a form this change moved to the trash is taken out of it.
-		if ( $writer && null === $after && is_array( $before ) && null !== $writer->stored( $id, true ) ) {
-			$writer->untrash( $id );
-		}
-		$now = $writer ? $writer->stored( $id ) : null;
+		$trashed = $writer && null === $after && is_array( $before ) ? $writer->stored( $id, true ) : null;
+		$now     = $writer ? $trashed ?? $writer->stored( $id ) : null;
 		if ( null === $now ) {
 			return false;
 		}
@@ -536,10 +536,11 @@ final class FormsWrites {
 		if ( ! is_array( $before ) ) {
 			return false;
 		}
-		if ( Write::exact( $now ) === Write::exact( $before ) ) {
+		$same = Write::exact( $now ) === Write::exact( $before );
+		if ( $same && null === $trashed ) {
 			return true;
 		}
-		if ( ! current_user_can( 'unfiltered_html' ) ) {
+		if ( ! $same && ! current_user_can( 'unfiltered_html' ) ) {
 			$kept = self::texts( $writer->readable( $now ) );
 			foreach ( array_diff( self::texts( $writer->readable( $before ) ), $kept ) as $text ) {
 				if ( 1 === preg_match( '/<\s*\/?\s*(?:script|iframe|object|embed|svg|style)\b|\bon[a-z]+\s*=|javascript:/i', FormsText::decoded( $text ) ) ) {
@@ -547,7 +548,15 @@ final class FormsWrites {
 				}
 			}
 		}
-		return $writer->save( $id, $before ) && Write::exact( $writer->stored( $id ) ) === Write::exact( $before );
+		if ( null !== $trashed && ( ! $writer->can_trash( $id ) || ( ! $same && ! $writer->can_edit( $id ) ) || is_wp_error( self::edited( $writer, $before, array() ) ) || ! $writer->untrash( $id ) ) ) {
+			return false;
+		}
+		$done = Write::exact( $writer->stored( $id ) ) === Write::exact( $before )
+			|| ( $writer->save( $id, $before ) && Write::exact( $writer->stored( $id ) ) === Write::exact( $before ) );
+		if ( ! $done && null !== $trashed ) {
+			$writer->trash( $id );
+		}
+		return $done;
 	}
 
 	/**

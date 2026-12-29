@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Packs\Bundled;
 
+use RebelCode\SiteSwitchboard\Abilities\Write;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -61,6 +63,14 @@ final class FormsGravityEntries {
 			'read'        => (bool) $entry['is_read'],
 			'starred'     => (bool) $entry['is_starred'],
 		);
+	}
+
+	/**
+	 * A hash of what the visitor sent, to tell whether it changed.
+	 */
+	public function answers( int $entry_id ): string {
+		$entry = \GFAPI::get_entry( $entry_id );
+		return is_array( $entry ) ? Write::hash( array_filter( $entry, 'is_numeric', ARRAY_FILTER_USE_KEY ) ) : '';
 	}
 
 	/**

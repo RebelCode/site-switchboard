@@ -10,6 +10,7 @@ use RebelCode\SiteSwitchboard\Abilities\PostPreview;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Admin\Menu;
 use RebelCode\SiteSwitchboard\Admin\Screens\Screens;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsEntries;
 use RebelCode\SiteSwitchboard\Profiles\Repository;
 use RebelCode\SiteSwitchboard\Safety\Guard;
 use RebelCode\SiteSwitchboard\Safety\Preview;
@@ -311,6 +312,9 @@ final class Mailer {
 			return '';
 		}
 		$clean = Redact::personal( Shown::request( $row )['input'], array(), true );
+		if ( FormsEntries::TOOL === ( $row['ability'] ?? '' ) && isset( $clean['note'] ) ) {
+			$clean['note'] = __( '[on the Approvals screen]', 'site-switchboard' );
+		}
 		return is_string( $clean ) ? $clean : (string) wp_json_encode( $clean, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 	}
 

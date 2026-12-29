@@ -21,6 +21,8 @@ final class FormsEntries {
 
 	public const BATCH_TYPE = 'form_entries';
 
+	public const TOOL = Registry::PREFIX . 'update-form-entry';
+
 	/** The only plugin whose entries this tool changes. */
 	private const PLUGIN = 'gravity-forms';
 
@@ -239,7 +241,7 @@ final class FormsEntries {
 		if ( ! $plan ) {
 			return Support::error( 'no_change', __( 'The entries are like that already, so nothing was changed.', 'site-switchboard' ) );
 		}
-		$name   = Registry::PREFIX . 'update-form-entry';
+		$name   = self::TOOL;
 		$many   = count( $plan ) > 1;
 		$denied = Write::guard( $name, $input, ! empty( $asked['spam'] ) || ! empty( $asked['trash'] ), false, count( $plan ) + ( $many ? 1 : 0 ) );
 		if ( $denied ) {
@@ -412,8 +414,9 @@ final class FormsEntries {
 	 * @param mixed $input
 	 */
 	public static function state( $input = null ): string {
-		$input = Support::arr( $input );
-		return FormsWrites::state( array( __CLASS__, 'preview' ), $input, self::states( $input ) );
+		$input  = Support::arr( $input );
+		$states = self::states( $input );
+		return FormsWrites::state( array( __CLASS__, 'preview' ), $input, array( $states, array_map( array( new FormsGravityEntries(), 'answers' ), array_keys( $states ) ) ) );
 	}
 
 	/**
@@ -444,11 +447,11 @@ final class FormsEntries {
 		}
 		if ( isset( $asked['note'] ) ) {
 			// Masked for the site owner too: a card is kept, and a note can quote an answer.
-			$changes[] = __( 'Add a note:', 'site-switchboard' ) . ' ' . Redact::masked(
+			$changes[] = Redact::is_unmasked() ? __( 'Add a note:', 'site-switchboard' ) . ' ' . Redact::masked(
 				static function () use ( $asked ): string {
 					return Forms::safe_text( $asked['note'] );
 				}
-			);
+			) : __( 'Add a note. Its text is on the Approvals screen.', 'site-switchboard' );
 		}
 		$entries = array();
 		foreach ( $states as $id => $state ) {

@@ -131,7 +131,10 @@ final class FormsActions {
 		if ( $refused ) {
 			return $refused;
 		}
-		$writer->open( $stored );
+		$opened = FormsWrites::edited( $writer, $stored, array() );
+		if ( is_wp_error( $opened ) ) {
+			return $opened;
+		}
 		return Write::run(
 			array(
 				'ability'        => 'set-form-status',
@@ -246,7 +249,11 @@ final class FormsActions {
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	private static function copied( FormsWriter $writer, array $input ) {
-		$id   = (int) $input['form_id'];
+		$id = (int) $input['form_id'];
+		if ( $writer instanceof FormsGravityWriter ) {
+			// Gravity Forms stores what an old form lacks once it reads it, and the copy gets that too.
+			\GFAPI::get_form( $id );
+		}
 		$form = $writer->stored( $id );
 		if ( null === $form ) {
 			return Support::not_found( 'form' );
@@ -273,7 +280,7 @@ final class FormsActions {
 		$made   = Write::create(
 			$name,
 			$writer->type(),
-			FormsWrites::POST_TYPES[ $writer->type() ] ?? '',
+			FormsWrites::POST_TYPES[ $writer->type() ] ?? \GFFormsModel::get_form_table_name(),
 			static function ( int $copy ) use ( $writer ) {
 				return $writer->stored( $copy );
 			},
@@ -297,7 +304,10 @@ final class FormsActions {
 				return FormsWrites::changed_on_save( $writer, $copy, $routes ) ?? $copy;
 			},
 			'gravity_form' === $writer->type() ? 'gform_form_update_meta' : '',
-			static function ( int $copy ) use ( $name, $writer, &$left ): int {
+			static function ( int $copy ) use ( $name, $writer, $id, &$left ): ?int {
+				if ( $copy === $id ) {
+					return null;
+				}
 				$left     = $copy;
 				$snapshot = static function () use ( $writer, $copy ): ?array {
 					return $writer->stored( $copy );
@@ -526,7 +536,8 @@ final class FormsActions {
 	public static function status_state( $input = null ): string {
 		$input  = Support::arr( $input );
 		$writer = FormsWrites::writer( $input );
-		return FormsWrites::state( array( __CLASS__, 'preview_status' ), $input, $writer ? $writer->stored( (int) ( $input['form_id'] ?? 0 ) ) : null );
+		$id     = (int) ( $input['form_id'] ?? 0 );
+		return FormsWrites::state( array( __CLASS__, 'preview_status' ), $input, $writer ? array( $writer->stored( $id ), $writer->stored( $id, true ) ) : null );
 	}
 
 	/**
@@ -535,6 +546,7 @@ final class FormsActions {
 	public static function duplicate_state( $input = null ): string {
 		$input  = Support::arr( $input );
 		$writer = FormsWrites::writer( $input );
-		return FormsWrites::state( array( __CLASS__, 'preview_duplicate' ), $input, $writer ? $writer->stored( (int) ( $input['form_id'] ?? 0 ) ) : null );
+		$id     = (int) ( $input['form_id'] ?? 0 );
+		return FormsWrites::state( array( __CLASS__, 'preview_duplicate' ), $input, $writer ? array( $writer->stored( $id ), $writer instanceof FormsGravityWriter ? $writer->feeds( $id ) : null ) : null );
 	}
 }

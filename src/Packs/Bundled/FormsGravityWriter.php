@@ -35,6 +35,9 @@ final class FormsGravityWriter implements FormsWriter {
 
 	private const WITH_PLACEHOLDER = array( 'text', 'paragraph', 'email', 'phone', 'number', 'website', 'date', 'dropdown' );
 
+	/** Longer ones are cut when they are stored. */
+	private const TITLE_MAX = 150;
+
 	/** Fields whose answers never go into an email. */
 	private const SECRET = array( 'password', 'creditcard' );
 
@@ -137,8 +140,17 @@ final class FormsGravityWriter implements FormsWriter {
 	}
 
 	public function addons( int $form_id ): array {
+		return array_column( $this->feeds( $form_id ), 'addon_slug' );
+	}
+
+	/**
+	 * What connects the form to add-ons, with all their settings.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	public function feeds( int $form_id ): array {
 		$feeds = \GFAPI::get_feeds( null, $form_id, null, null );
-		return is_wp_error( $feeds ) ? array() : array_column( $feeds, 'addon_slug' );
+		return is_wp_error( $feeds ) ? array() : $feeds;
 	}
 
 	public function readable( array $form ): array {
@@ -207,6 +219,10 @@ final class FormsGravityWriter implements FormsWriter {
 			return;
 		}
 		if ( 'title' === $key ) {
+			if ( mb_strlen( $value ) > self::TITLE_MAX ) {
+				/* translators: %d: number of characters */
+				FormsText::refuse( 'bad_title', sprintf( __( 'Gravity Forms can\'t take a title of more than %d characters.', 'site-switchboard' ), self::TITLE_MAX ) );
+			}
 			// Gravity Forms stores a title that is a number as that number, without its zeros.
 			// Told apart, "taken" would confirm an address guessed in the title of another form.
 			if ( is_numeric( $value ) || Forms::hides( $value ) || ! \GFFormsModel::is_unique_title( $value, (int) ( $this->form['display_meta']['id'] ?? 0 ) ) ) {

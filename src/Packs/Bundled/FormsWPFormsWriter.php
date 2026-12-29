@@ -133,11 +133,21 @@ final class FormsWPFormsWriter implements FormsWriter {
 	}
 
 	public function trash( int $form_id ): bool {
-		return wpforms()->obj( 'form' )->update_status( $form_id, 'trash' ) && null === $this->stored( $form_id );
+		return $this->moved( $form_id, 'trash' ) && null === $this->stored( $form_id );
 	}
 
 	public function untrash( int $form_id ): bool {
-		return wpforms()->obj( 'form' )->update_status( $form_id, 'publish' ) && null !== $this->stored( $form_id );
+		return $this->moved( $form_id, 'publish' ) && null !== $this->stored( $form_id );
+	}
+
+	/** The HTML filters of WordPress would break the JSON of a user without unfiltered_html. */
+	private function moved( int $form_id, string $status ): bool {
+		return RawSave::keeping_texts(
+			$form_id,
+			static function () use ( $form_id, $status ): bool {
+				return wpforms()->obj( 'form' )->update_status( $form_id, $status );
+			}
+		);
 	}
 
 	public function copy( int $form_id ) {
