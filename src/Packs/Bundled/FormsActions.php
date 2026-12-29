@@ -269,6 +269,7 @@ final class FormsActions {
 		$title  = $writer->settings()['title'];
 		$routes = $writer->routes();
 		$addons = $writer->addons( $id );
+		$left   = 0;
 		$made   = Write::create(
 			$name,
 			$writer->type(),
@@ -282,15 +283,46 @@ final class FormsActions {
 					return $copy;
 				}
 				$writer->open( (array) $writer->stored( $copy ) );
-				$writer->set( 'title', $title );
-				if ( ! $writer->save( $copy, $writer->form() ) ) {
+				try {
+					$writer->set( 'title', $title );
+					$saved = $writer->save( $copy, $writer->form() );
+				} catch ( FormsRefused $refused ) {
+					// Another form got the title in the meantime.
+					$saved = false;
+				}
+				if ( ! $saved ) {
 					/* translators: %s: form plugin name */
 					return Support::error( 'save_failed', sprintf( __( '%s copied the form but did not save its new title.', 'site-switchboard' ), $writer->label() ), 500 );
 				}
 				return FormsWrites::changed_on_save( $writer, $copy, $routes ) ?? $copy;
 			},
-			'gravity_form' === $writer->type() ? 'gform_form_update_meta' : ''
+			'gravity_form' === $writer->type() ? 'gform_form_update_meta' : '',
+			static function ( int $copy ) use ( $name, $writer, &$left ): int {
+				$left     = $copy;
+				$snapshot = static function () use ( $writer, $copy ): ?array {
+					return $writer->stored( $copy );
+				};
+				$trashed  = Write::change(
+					$name,
+					$writer->type(),
+					(string) $copy,
+					$snapshot,
+					static function () use ( $writer, $copy ) {
+						return $writer->trash( $copy ) ? true : Support::error( 'save_failed', '', 500 );
+					}
+				);
+				$recorded = is_wp_error( $trashed ) ? $trashed->get_error_data() : $trashed;
+				return $recorded['change_id'] ?? Write::record( $name, $writer->type(), (string) $copy, null, $snapshot() );
+			}
 		);
+		if ( is_wp_error( $made ) && $left > 0 ) {
+			$where = null === $writer->stored( $left )
+				/* translators: %d: form id */
+				? __( 'The unfinished copy, form %d, is in the trash. Undoing that change takes it out again.', 'site-switchboard' )
+				/* translators: %d: form id */
+				: __( 'The unfinished copy, form %d, could not be moved to the trash, and visitors may be able to use it. Tell the site owner.', 'site-switchboard' );
+			return new \WP_Error( $made->get_error_code(), $made->get_error_message() . ' ' . sprintf( $where, $left ), $made->get_error_data() );
+		}
 		if ( is_wp_error( $made ) ) {
 			return $made;
 		}

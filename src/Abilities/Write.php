@@ -382,9 +382,10 @@ final class Write {
 	 * @param callable(int):mixed          $snapshot
 	 * @param callable():(int|\WP_Error)   $create
 	 * @param string                       $filter   For what is neither: the first filter its plugin runs with the new id as the second argument.
+	 * @param callable(int):int|null       $discard  Clears away what a failed save left, and returns the id of its entry in the history. Without it what is left is only recorded.
 	 * @return array{id:int,change_id:int}|\WP_Error
 	 */
-	public static function create( string $name, string $type, string $kind, callable $snapshot, callable $create, string $filter = '' ) {
+	public static function create( string $name, string $type, string $kind, callable $snapshot, callable $create, string $filter = '', ?callable $discard = null ) {
 		global $wpdb;
 		$made    = 0;
 		$is_term = 0 === strpos( ObjectLock::key( $type, '0' ), 'term:' );
@@ -417,12 +418,15 @@ final class Write {
 						'change_id' => self::record( $name, $type, (string) $id, null, $snapshot( $id ) ),
 					);
 				},
-				static function () use ( $name, $type, $snapshot, $is_term, $filter, &$made ): ?int {
+				static function () use ( $name, $type, $snapshot, $is_term, $filter, $discard, &$made ): ?int {
 					ObjectLock::forget( array( ObjectLock::key( $type, (string) $made ) ) );
 					if ( '' !== $filter ) {
 						$there = $made > 0 && null !== $snapshot( $made );
 					} else {
 						$there = $made > 0 && ( $is_term ? get_term( $made ) instanceof \WP_Term : get_post( $made ) instanceof \WP_Post );
+					}
+					if ( $there && $discard ) {
+						return $discard( $made );
 					}
 					return $there ? self::record( $name, $type, (string) $made, null, $snapshot( $made ) ) : null;
 				}
