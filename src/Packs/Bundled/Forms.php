@@ -371,6 +371,7 @@ final class Forms {
 		}
 		$confirmations = array();
 		foreach ( $form['confirmations'] as $confirmation ) {
+			unset( $confirmation['query'] );
 			foreach ( array( 'name', 'message', 'url' ) as $key ) {
 				if ( isset( $confirmation[ $key ] ) ) {
 					$confirmation[ $key ] = self::safe_text( $confirmation[ $key ] );

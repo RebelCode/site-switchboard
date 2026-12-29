@@ -148,7 +148,7 @@ interface FormsWriter {
 	public function set_notification( string $id, array $values ): void;
 
 	/**
-	 * @return array<int,array<string,mixed>> id, name, active, type, message, page_id and url.
+	 * @return array<int,array<string,mixed>> id, name, active, type, message, page_id, url and query, which the plugin adds to the address of either.
 	 */
 	public function confirmations(): array;
 

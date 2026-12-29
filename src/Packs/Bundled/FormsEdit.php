@@ -295,14 +295,25 @@ final class FormsEdit {
 	 * @param array<string,mixed> $ending
 	 */
 	public static function ending_line( array $ending ): string {
-		$name = '"' . $ending['name'] . '": ';
+		$name  = '"' . $ending['name'] . '": ';
+		// What stands behind the address can pass on answers. The owner reads it, the agent never does.
+		$whole = static function ( string $url ) use ( $ending ): string {
+			if ( ! Redact::is_unmasked() ) {
+				return (string) preg_replace( '/[?#].*/s', '', $url );
+			}
+			$parts = explode( '#', $url, 2 );
+			if ( '' !== $ending['query'] ) {
+				$parts[0] .= ( false === strpos( $parts[0], '?' ) ? '?' : '&' ) . $ending['query'];
+			}
+			return implode( '#', $parts );
+		};
 		if ( 'redirect' === $ending['type'] ) {
 			/* translators: %s: web address */
-			return $name . sprintf( __( 'sent to %s', 'site-switchboard' ), $ending['url'] );
+			return $name . sprintf( __( 'sent to %s', 'site-switchboard' ), $whole( $ending['url'] ) );
 		}
 		if ( 'page' === $ending['type'] ) {
 			/* translators: 1: page title, 2: web address */
-			return $name . sprintf( __( 'sent to the page "%1$s", %2$s', 'site-switchboard' ), get_the_title( $ending['page_id'] ), get_permalink( $ending['page_id'] ) );
+			return $name . sprintf( __( 'sent to the page "%1$s", %2$s', 'site-switchboard' ), get_the_title( $ending['page_id'] ), $whole( (string) get_permalink( $ending['page_id'] ) ) );
 		}
 		return $name . __( 'a message', 'site-switchboard' );
 	}
@@ -711,8 +722,9 @@ final class FormsEdit {
 			$this->writer->set_confirmation( $old['id'], 'redirect', $url );
 			$this->given['ending'][ $old['id'] ] = self::ending_line(
 				array(
-					'type' => 'redirect',
-					'url'  => $url,
+					'type'  => 'redirect',
+					'url'   => $url,
+					'query' => '',
 				) + $old
 			);
 			return;

@@ -225,6 +225,7 @@ final class FormsGravity implements FormsSource {
 				'message' => (string) ( $confirmation['message'] ?? '' ),
 				'page_id' => (int) ( $confirmation['pageId'] ?? 0 ),
 				'url'     => (string) ( $confirmation['url'] ?? '' ),
+				'query'   => (string) ( $confirmation['queryString'] ?? '' ),
 			);
 		}
 		return $out;

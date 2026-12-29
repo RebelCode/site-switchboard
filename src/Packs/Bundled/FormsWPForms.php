@@ -200,6 +200,7 @@ final class FormsWPForms implements FormsSource {
 				'message' => (string) ( $confirmation['message'] ?? '' ),
 				'page_id' => (int) ( $confirmation['page'] ?? 0 ),
 				'url'     => (string) ( $confirmation['redirect'] ?? '' ),
+				'query'   => 'page' === ( $confirmation['type'] ?? '' ) ? (string) ( $confirmation['page_url_parameters'] ?? '' ) : '',
 			);
 		}
 		return $out;
