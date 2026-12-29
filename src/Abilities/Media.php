@@ -333,16 +333,26 @@ final class Media {
 		if ( ! function_exists( 'wp_generate_attachment_metadata' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/image.php';
 		}
-		$id = media_handle_sideload( $file, (int) ( $input['post_id'] ?? 0 ), isset( $input['title'] ) ? sanitize_text_field( (string) $input['title'] ) : null );
-		if ( is_wp_error( $id ) ) {
+		$made = Write::create(
+			$ability,
+			'attachment',
+			'attachment',
+			array( __CLASS__, 'snapshot' ),
+			static function () use ( $file, $input ) {
+				$id = media_handle_sideload( $file, (int) ( $input['post_id'] ?? 0 ), isset( $input['title'] ) ? sanitize_text_field( (string) $input['title'] ) : null );
+				if ( ! is_wp_error( $id ) ) {
+					self::apply_details( $id, array_diff_key( $input, array( 'title' => 1 ) ) );
+				}
+				return $id;
+			}
+		);
+		if ( is_wp_error( $made ) ) {
 			if ( ! empty( $file['tmp_name'] ) && file_exists( $file['tmp_name'] ) ) {
 				wp_delete_file( $file['tmp_name'] );
 			}
-			return $id;
+			return $made;
 		}
-		self::apply_details( $id, array_diff_key( $input, array( 'title' => 1 ) ) );
-		$change_id = Write::record( $ability, 'attachment', (string) $id, null, self::snapshot( $id ) );
-		return array_merge( self::row( get_post( $id ), null ), array( 'change_id' => $change_id ) );
+		return array_merge( self::row( get_post( $made['id'] ), null ), array( 'change_id' => $made['change_id'] ) );
 	}
 
 	/**

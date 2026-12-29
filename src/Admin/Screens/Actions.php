@@ -99,6 +99,9 @@ final class Actions {
 		if ( ! $ok && Journal::ERROR_TRASH_OFF === Journal::last_error() ) {
 			self::finish( 'activity', array( 'site_switchboard_notice' => 'undo_trash_off' ) );
 		}
+		if ( ! $ok && Journal::ERROR_BUSY === Journal::last_error() ) {
+			self::finish( 'activity', array( 'site_switchboard_notice' => 'undo_busy' ) );
+		}
 		self::finish( 'activity', array( 'site_switchboard_notice' => $ok ? 'undone' : 'undo_failed' ) );
 	}
 

@@ -14,7 +14,7 @@ defined( 'ABSPATH' ) || exit;
  */
 final class TermSeo {
 
-	private const OPTION = 'wpseo_taxonomy_meta';
+	public const OPTION = 'wpseo_taxonomy_meta';
 
 	private const KEYS = array(
 		'title'         => 'wpseo_title',

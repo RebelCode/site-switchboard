@@ -130,6 +130,7 @@ final class Screens {
 			'undo_coupon_published' => array( 'error', __( 'The undo did not finish: the coupon is still published, so shoppers can use it. Another plugin may be setting its status. Check the coupon in WooCommerce.', 'site-switchboard' ) ),
 			'undo_coupon_scheduled' => array( 'error', __( 'The undo did not finish: the coupon is scheduled and goes live on its date. Another plugin may be setting its status. Check the coupon in WooCommerce.', 'site-switchboard' ) ),
 			'undo_coupon_unpublished' => array( 'error', __( 'The undo did not finish: the coupon is not published, so shoppers cannot use it. Another plugin may be setting its status. Check the coupon in WooCommerce.', 'site-switchboard' ) ),
+			'undo_busy'       => array( 'error', __( 'An agent is changing this right now, so nothing was undone. Try again in a few seconds.', 'site-switchboard' ) ),
 			'undo_failed'     => array( 'error', __( 'That change could not be undone.', 'site-switchboard' ) ),
 			'undo_code_in_use' => array( 'error', __( 'That change could not be undone: another coupon now uses the code it would restore. Change or remove that coupon first.', 'site-switchboard' ) ),
 			'undo_code_not_allowed' => array( 'error', __( 'That change was not undone: it would put back code, such as a script, that your account may not place. Ask an administrator who may post unfiltered HTML.', 'site-switchboard' ) ),

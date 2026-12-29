@@ -213,7 +213,7 @@ final class ElementorKit {
 	 * Works out the new lists without saving them.
 	 *
 	 * @param array<string,mixed> $input
-	 * @return array{kit:Kit,settings:array<string,mixed>,lines:array<int,string>,created:array<int,array<string,string>>}|\WP_Error
+	 * @return array{kit:Kit,settings:array<string,mixed>,lines:array<int,string>,created:array<int,array<string,string>>,seen:string}|\WP_Error
 	 */
 	private static function prepare( array $input ) {
 		$kit = self::kit();
@@ -224,6 +224,7 @@ final class ElementorKit {
 		if ( $denied || Elementor::content_only() ) {
 			return $denied ?? ElementorTree::design_error();
 		}
+		$seen     = Elementor::version( (int) $kit->get_main_id() );
 		$settings = Elementor::page_settings( (int) $kit->get_main_id() );
 		$lines    = array();
 		$created  = array();
@@ -294,6 +295,7 @@ final class ElementorKit {
 			'settings' => $settings,
 			'lines'    => $lines,
 			'created'  => $created,
+			'seen'     => $seen,
 		);
 	}
 
@@ -487,6 +489,7 @@ final class ElementorKit {
 		$id = (int) $prepared['kit']->get_main_id();
 		return array(
 			'id'       => (string) $id,
+			'seen'     => $prepared['seen'],
 			'snapshot' => static function () use ( $id ) {
 				return Journal::snapshot_post( $id );
 			},
@@ -499,12 +502,11 @@ final class ElementorKit {
 			'mutate'   => static function () use ( $id, $prepared ) {
 				$before = Journal::snapshot_post( $id );
 				$saved  = Elementor::save( $prepared['kit'], array( 'settings' => $prepared['settings'] ) );
-				if ( ! $saved ) {
+				if ( ! $saved || ! Elementor::keep_settings( $id, $prepared['settings'] ) ) {
 					$error = Elementor::put_back( $id, $before );
 					self::rebuild( $id );
 					return $error;
 				}
-				Elementor::keep_settings( $id, $prepared['settings'] );
 				Plugin::$instance->documents->get( $id, false );
 				$out = array(
 					'id'      => $id,
