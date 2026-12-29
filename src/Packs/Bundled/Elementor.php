@@ -54,6 +54,8 @@ final class Elementor {
 	private const RECORDS        = array( '_elementor_version', '_elementor_pro_version', '_elementor_controls_usage' );
 	/** Counts visitors' clicks on a floating button. */
 	private const CLICKS         = '_elementor_click_tracking';
+	/** Settings names Elementor keeps elsewhere, in the post itself, and takes out of the stored settings. */
+	private const STORED_APART   = array( 'id', 'post_title', 'post_status', 'template', 'post_excerpt', 'post_featured_image', 'menu_order', 'comment_status' );
 	private const MAX_OPERATIONS = 50;
 	private const LONG_TEXT      = 1500;
 	private const NAMED_TEXT     = 20000;
@@ -1078,6 +1080,10 @@ final class Elementor {
 				$whole    = $tree->keep_untouched( $stored );
 				if ( Write::exact( $whole ) !== Write::exact( $stored ) ) {
 					$fresh->update_json_meta( Document::ELEMENTOR_DATA_META_KEY, $whole );
+					self::forget( $id );
+					if ( Write::exact( json_decode( (string) wp_json_encode( $whole ), true ) ) !== Write::exact( $fresh->get_json_meta( Document::ELEMENTOR_DATA_META_KEY ) ) ) {
+						return self::put_back( $id, $before );
+					}
 				}
 				$out = array(
 					'id'      => $id,
@@ -1235,8 +1241,7 @@ final class Elementor {
 				// Elementor skips an empty set of settings, so the template always goes along.
 				$data  = array_merge( $prepared['settings'], array( 'template' => $prepared['template'] ?? self::template( $id ) ) );
 				$saved = self::save( $prepared['document'], array( 'settings' => $data ) );
-				self::keep_settings( $id, $prepared['settings'] );
-				if ( ! $saved || self::template( $id ) !== $data['template'] ) {
+				if ( ! self::keep_settings( $id, $prepared['settings'] ) || ! $saved || self::template( $id ) !== $data['template'] ) {
 					return self::put_back( $id, $before );
 				}
 				Plugin::$instance->documents->get( $id, false );
@@ -1255,11 +1260,20 @@ final class Elementor {
 	 * unfiltered_html would alter the ones that weren't part of the change.
 	 *
 	 * @param array<string,mixed> $settings
+	 * @return bool Whether the stored settings are the ones asked for.
 	 */
-	public static function keep_settings( int $id, array $settings ): void {
-		if ( Write::exact( self::page_settings( $id ) ) !== Write::exact( $settings ) ) {
-			SettingsManager::get_settings_managers( 'page' )->save_settings( $settings, $id );
+	public static function keep_settings( int $id, array $settings ): bool {
+		if ( Write::exact( self::page_settings( $id ) ) === Write::exact( $settings ) ) {
+			return true;
 		}
+		try {
+			SettingsManager::get_settings_managers( 'page' )->save_settings( $settings, $id );
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+		self::forget( $id );
+		$apart = array_flip( self::STORED_APART );
+		return Write::exact( array_diff_key( self::page_settings( $id ), $apart ) ) === Write::exact( array_diff_key( $settings, $apart ) );
 	}
 
 	/**

@@ -502,12 +502,11 @@ final class ElementorKit {
 			'mutate'   => static function () use ( $id, $prepared ) {
 				$before = Journal::snapshot_post( $id );
 				$saved  = Elementor::save( $prepared['kit'], array( 'settings' => $prepared['settings'] ) );
-				if ( ! $saved ) {
+				if ( ! $saved || ! Elementor::keep_settings( $id, $prepared['settings'] ) ) {
 					$error = Elementor::put_back( $id, $before );
 					self::rebuild( $id );
 					return $error;
 				}
-				Elementor::keep_settings( $id, $prepared['settings'] );
 				Plugin::$instance->documents->get( $id, false );
 				$out = array(
 					'id'      => $id,
