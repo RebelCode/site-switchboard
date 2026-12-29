@@ -279,6 +279,10 @@ final class Renderer {
 				return _n( 'Elementor page', 'Elementor pages', $count, 'site-switchboard' );
 			case 'elementor_kit':
 				return _n( 'Elementor site style', 'Elementor site styles', $count, 'site-switchboard' );
+			case 'gravity_form':
+			case 'cf7_form':
+			case 'wpforms_form':
+				return _n( 'form', 'forms', $count, 'site-switchboard' );
 			case 'bridged':
 				return __( 'other plugins\' tools', 'site-switchboard' );
 		}
