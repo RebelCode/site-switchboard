@@ -66,6 +66,7 @@ class Test_Write_Preview extends SiteBuildingTestCase {
 		$this->assertSame( 'Post', self::facts( $card )['Type'] );
 		$this->assertSame( 'Draft', self::facts( $card )['Status'] );
 		$this->assertSame( 'No', self::facts( $card )['Visible to visitors now'] );
+		$this->assertSame( 'Publish a post, so visitors see it', $card['title'] );
 		$this->assertStringContainsString( self::part( 'status', 'Draft', 'Published' ), $card['code'] );
 		$this->assertStringContainsString( self::kept( 'Title that goes live', 'Summer sale' ), $card['code'] );
 		$this->assertStringContainsString( self::kept( 'Content that goes live', 'Everything half price' ), $card['code'] );

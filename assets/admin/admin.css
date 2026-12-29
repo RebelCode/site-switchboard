@@ -72,6 +72,8 @@
 @container (width >= 760px) {
 	.site-switchboard-preview-facts { grid-template-columns: repeat(2, max-content minmax(0, 1fr)); column-gap: 16px; }
 }
+/* What the site holds now above the line, what the call changes below it. */
+.site-switchboard-preview-facts + .site-switchboard-sections { border-block-start: 1px solid #c3c4c7; padding-block-start: 10px; }
 .site-switchboard-preview-list-label { font-weight: 600; margin: 6px 0 2px; }
 .site-switchboard-preview-list { margin: 0 0 0 18px; list-style: disc; white-space: pre-wrap; overflow-wrap: anywhere; }
 .site-switchboard-preview-code { white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; padding: 8px; margin: 6px 0 0; }

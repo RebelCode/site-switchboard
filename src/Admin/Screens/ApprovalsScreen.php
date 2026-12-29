@@ -368,8 +368,12 @@ final class ApprovalsScreen {
 			echo '<div class="site-switchboard-diff site-switchboard-sections">';
 			foreach ( $sections as $section ) {
 				$same = $section['hidden'] ? __( 'What changes here is hidden.', 'site-switchboard' ) : __( 'Only the line endings differ.', 'site-switchboard' );
-				if ( ! $section['hidden'] && ! empty( $section['kept'] ) ) {
-					self::one_text( Diff::part_label( $section['name'] ), Diff::visible( $section['after'] ) );
+				if ( ! empty( $section['kept'] ) ) {
+					// The text goes out as it is, so it is shown even when parts of it are masked.
+					$label = Diff::part_label( $section['name'] );
+					/* translators: %s: name of a text, such as Comment text */
+					$label = $section['hidden'] ? sprintf( __( '%s (partly hidden)', 'site-switchboard' ), $label ) : $label;
+					self::one_text( $label, Diff::visible( (string) $section['after'] ) );
 					continue;
 				}
 				echo wp_kses( Diff::text_row( Diff::part_label( $section['name'] ), $section['before'], $section['after'], $same ), Diff::allowed_html() );
