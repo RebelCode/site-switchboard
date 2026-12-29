@@ -82,6 +82,25 @@ class Test_Trash_Off extends AbilitiesTestCase {
 		$this->assertStaysPut( $made['id'], $made['change_id'] );
 	}
 
+	public function test_a_contact_form_7_form_is_not_trashed_and_a_copy_of_it_stays(): void {
+		if ( ! class_exists( 'WPCF7_ContactForm' ) ) {
+			$this->markTestSkipped( 'Contact Form 7 is not installed in this test site.' );
+		}
+		$id     = (int) \WPCF7_ContactForm::get_template( array( 'title' => 'Quote' ) )->save();
+		$input  = array( 'plugin' => 'contact-form-7', 'form_id' => $id );
+		$result = $this->run_ability( 'set-form-status', $input + array( 'status' => 'trash' ) );
+		$this->assertWPError( $result );
+		$this->assertSame( 'site_switchboard_trash_off', $result->get_error_code() );
+		$this->assertSame( 'publish', get_post_status( $id ) );
+		$this->assertSame( 0, $this->count_rows( 'approvals' ) );
+
+		$input += array( 'title' => 'Copy' );
+		$asked  = $this->run_ability( 'duplicate-form', $input );
+		\RebelCode\SiteSwitchboard\Safety\Guard::decide( (int) $asked->get_error_data()['approval_id'], 'approved', $this->admin_id );
+		$made = $this->assertOk( $this->run_ability( 'duplicate-form', $input ) );
+		$this->assertStaysPut( $made['form_id'], $made['change_id'] );
+	}
+
 	/**
 	 * Control: these set a status and never reach WordPress's trash functions.
 	 */
