@@ -26,6 +26,9 @@ final class FormsEdit {
 		'confirmation' => array( 'confirmation', 'message', 'page_id', 'url' ),
 	);
 
+	/** The tags of every text that is sent. Gravity Forms fills in tags that a visitor typed where {all_fields} stands, so only a message that goes by email takes that one. */
+	private const TAGS = array( 'field', 'date' );
+
 	private FormsWriter $writer;
 	private bool $is_new;
 	private bool $asks = false;
@@ -373,8 +376,8 @@ final class FormsEdit {
 	private function change_field( array $change ): void {
 		$old = $this->field( $change );
 		$new = $this->checked( $change, $old['type'], $old );
-		if ( isset( $new['choices'] ) && $new['choices'] !== $old['choices'] && in_array( true, array_column( $this->writer->uses( $old['id'] ), 'routes' ), true ) ) {
-			$this->asks = true;
+		if ( isset( $new['choices'] ) && $new['choices'] !== $old['choices'] ) {
+			$this->route_choices( $old, array_diff( $old['choices'], $new['choices'] ) );
 		}
 		$this->writer->change_field( $old['id'], $new );
 		$names = array(
@@ -387,6 +390,27 @@ final class FormsEdit {
 		foreach ( array_intersect_key( $names, $new ) as $key => $name ) {
 			/* translators: 1: field label, 2: setting, such as "help text" */
 			$this->line( sprintf( __( 'Field "%1$s", %2$s', 'site-switchboard' ), $old['label'], $name ), $old[ $key ], $new[ $key ] );
+		}
+	}
+
+	/**
+	 * Asks where the choices of a field decide who gets an email, and says whose emails the choices that go were for.
+	 *
+	 * @param array<string,mixed> $field
+	 * @param array<int,string>   $gone
+	 */
+	private function route_choices( array $field, array $gone ): void {
+		foreach ( wp_list_filter( $this->writer->uses( $field['id'] ), array( 'routes' => true ) ) as $use ) {
+			$this->asks = true;
+			foreach ( array_intersect_key( $use['addresses'] ?? array(), array_flip( $gone ) ) as $choice => $addresses ) {
+				/* translators: 1: text of a choice, 2: such as: the notification "Admin", 3: email addresses */
+				$this->lines[] = sprintf( __( 'The choice "%1$s" decides who gets %2$s. This change affects %3$s.', 'site-switchboard' ), $choice, $use['place'], implode( ', ', $addresses ) );
+				if ( ! $this->is_hidden( $field['choices'] ) ) {
+					// What stands behind a choice is not always an address, so masking could miss it.
+					/* translators: 1: text of a choice, 2: such as: the notification "Admin" */
+					$this->told[] = sprintf( __( 'The choice "%1$s" decides who gets %2$s.', 'site-switchboard' ), $choice, $use['place'] );
+				}
+			}
 		}
 	}
 
@@ -475,6 +499,8 @@ final class FormsEdit {
 		}
 		$labels = array_column( $this->writer->fields(), 'label', 'id' );
 		$this->writer->move_field( $field['id'], $after );
+		// A condition can hide it in its new place, and with it what depends on its answer.
+		$this->asks = true;
 		$this->note(
 			FormsWriter::AT_START === $after
 				/* translators: %s: field label */
@@ -571,11 +597,14 @@ final class FormsEdit {
 		}
 		if ( isset( $change['subject'] ) ) {
 			$name           = __( 'subject', 'site-switchboard' );
-			$new['subject'] = $this->checked_text( (string) $change['subject'], $old['subject'], $name, 'plain', true );
+			if ( 'wpforms_form' === $this->writer->type() && false !== strpos( FormsText::decoded( (string) $change['subject'] ), '{field' ) ) {
+				FormsText::refuse( 'tag_not_allowed', __( 'WPForms also fills in tags that a visitor typed when an answer is in a subject. Put the answer in the message instead.', 'site-switchboard' ) );
+			}
+			$new['subject'] = $this->checked_text( (string) $change['subject'], $old['subject'], $name, 'plain', self::TAGS );
 		}
 		if ( isset( $change['message'] ) ) {
 			$name           = __( 'message', 'site-switchboard' );
-			$new['message'] = $this->checked_text( (string) $change['message'], $old['message'], $name, 'rich', true );
+			$new['message'] = $this->checked_text( (string) $change['message'], $old['message'], $name, 'rich', array_merge( self::TAGS, array( 'all_fields' ) ) );
 			$this->text( $name, $old, $new['message'] );
 		}
 		$this->writer->set_notification( $old['id'], $new );
@@ -667,7 +696,7 @@ final class FormsEdit {
 		}
 		if ( 'message' === $kind[0] ) {
 			$name = __( 'message', 'site-switchboard' );
-			$text = $this->checked_text( (string) $change['message'], $old['message'], $name, 'rich', true );
+			$text = $this->checked_text( (string) $change['message'], $old['message'], $name, 'rich', self::TAGS );
 			if ( '' === $text ) {
 				/* translators: %s: part of a form, such as "title" */
 				FormsText::refuse( 'empty_text', sprintf( __( 'The %s can\'t be empty.', 'site-switchboard' ), $name ) );
@@ -711,23 +740,23 @@ final class FormsEdit {
 	/**
 	 * Every text goes through here.
 	 *
-	 * @param string $kind     plain, line or rich.
-	 * @param bool   $is_mail  Whether it can hold tags, which are then written the plugin's way. In a text of the
-	 *                         form itself they could put the data of whoever looks at it there.
+	 * @param string            $kind  plain, line or rich.
+	 * @param array<int,string> $names The tags it can hold, which are then written the plugin's way. In a text of the
+	 *                                 form itself they could put the data of whoever looks at it there.
 	 */
-	private function checked_text( string $text, string $old, string $what, string $kind = 'plain', bool $is_mail = false ): string {
+	private function checked_text( string $text, string $old, string $what, string $kind = 'plain', array $names = array() ): string {
 		// A new form starts with texts of its plugin, which nobody here wrote.
 		$old  = $this->is_new ? '' : $old;
 		$mark = $this->writer->tag_mark();
 		$text = 'plain' === $kind ? FormsText::plain( $text, $old, $what ) : FormsText::rich( $text, $old, $what, 'line' === $kind );
-		if ( $is_mail ) {
+		if ( $names ) {
 			$this->refuse_tagged_places( $text, $old, $what, '{' );
 			$text = FormsText::whole(
 				preg_replace_callback(
 					'/\{(?:field:([^{}]+)|(all_fields|date))\}/',
-					function ( array $found ): string {
+					function ( array $found ) use ( $names ): string {
 						if ( isset( $found[2] ) ) {
-							return $this->writer->tag( $found[2] );
+							return in_array( $found[2], $names, true ) ? $this->writer->tag( $found[2] ) : $found[0];
 						}
 						$field = $this->find_field( $this->field_id( $found[1] ) );
 						return null === $field ? $found[0] : $this->writer->tag( 'field', $field['id'] );
@@ -739,18 +768,18 @@ final class FormsEdit {
 		$tags = '/\{[^{}]*\}|\[[^\[\]]*\]/';
 		preg_match_all( $tags, FormsText::decoded( $old ), $kept );
 		preg_match_all( $tags, FormsText::decoded( Forms::safe_text( $old ) ), $seen );
+		$own = $names ? array_diff( $this->writer->own_tags(), in_array( 'all_fields', $names, true ) ? array() : array( $this->writer->tag( 'all_fields' ) ) ) : array();
 		// Of the old ones only what the agent was shown: anything else it can only have guessed.
 		// Something stays in its place, or the text around one tag could close up to another.
-		$rest = str_replace( array_merge( array_intersect( $kept[0], $seen[0] ), $is_mail ? $this->writer->own_tags() : array() ), "\0", FormsText::decoded( $text ) );
-		$bad  = false !== strpbrk( $rest, $is_mail ? '{' . $mark : $mark ) || false === preg_match_all( '/\[\/?([\w-]+)/', $rest, $codes );
-		if ( $bad || array_filter( $codes[1], 'shortcode_exists' ) ) {
+		$rest = str_replace( array_merge( array_intersect( $kept[0], $seen[0] ), $own ), "\0", FormsText::decoded( $text ) );
+		if ( false !== strpbrk( $rest, $names ? '{[' : $mark . '[' ) ) {
 			FormsText::refuse(
 				'tag_not_allowed',
-				$is_mail
+				$names
 					/* translators: %s: part of a form, such as "message" */
-					? sprintf( __( 'The %s holds a tag or shortcode that can\'t be used there. Use {all_fields}, {field:ID} with an ID from get-form and {date}, and write the title of the form or the name of the site as text.', 'site-switchboard' ), $what )
+					? sprintf( __( 'The %s holds a tag or a square bracket that can\'t be used there. Use {field:ID} with an ID from get-form and {date}, and {all_fields} only in the message of a notification. Write the title of the form or the name of the site as text, and round brackets for square ones.', 'site-switchboard' ), $what )
 					/* translators: %s: part of a form, such as "label" */
-					: sprintf( __( 'The %s can\'t hold tags or shortcodes, which could fill in the data of whoever opens the form.', 'site-switchboard' ), $what )
+					: sprintf( __( 'The %s can\'t hold new tags or square brackets, which could fill in the data of whoever opens the form. Use round brackets.', 'site-switchboard' ), $what )
 			);
 		}
 		$this->refuse_tagged_places( $text, $old, $what, $mark );
@@ -765,7 +794,7 @@ final class FormsEdit {
 		$places = array_intersect( FormsText::tagged_places( $old, $mark ), FormsText::tagged_places( Forms::safe_text( $old ), $mark ) );
 		if ( array_diff( FormsText::tagged_places( $text, $mark ), $places ) ) {
 			/* translators: %s: part of a form, such as "message" */
-			FormsText::refuse( 'tag_in_address', sprintf( __( 'The %s has a tag right next to a web address or another tag, or inside square brackets, so what visitors typed could be sent to that address or run as a shortcode. Put each tag in the text, with a space on both sides.', 'site-switchboard' ), $what ) );
+			FormsText::refuse( 'tag_in_address', sprintf( __( 'The %s has a tag right next to a web address or another tag, so what visitors typed could be sent to that address. Put each tag in the text, with a space on both sides.', 'site-switchboard' ), $what ) );
 		}
 	}
 

@@ -270,16 +270,18 @@ final class FormsContact7Writer implements FormsWriter {
 	}
 
 	/**
-	 * A block that can be taken out: nothing else stands in it.
+	 * A block that holds only the field and its label in plain text, so that nothing else of the owner's goes with it.
 	 *
 	 * @return array{start:int,end:int,label:?array{0:int,1:int}}
 	 */
 	private function own_block( string $name ): array {
-		$block = $this->block( $this->tag_of( $name ) );
-		foreach ( $this->tags() as $tag ) {
-			if ( $tag['name'] !== $name && $tag['start'] >= $block['start'] && $tag['start'] < $block['end'] ) {
-				$this->unclear();
-			}
+		$template = (string) $this->form['form'];
+		$tag      = $this->tag_of( $name );
+		$block    = $this->block( $tag );
+		$around   = substr( $template, $block['start'], $tag['start'] - $block['start'] ) . '[]' . substr( $template, $tag['end'], $block['end'] - $tag['end'] );
+		$is_plain = 1 === preg_match( '~^(?:<label\b[^<>]*>[^<>\[\]]*\[\]\s*</label>|<fieldset\b[^<>]*>\s*<legend\b[^<>]*>[^<>\[\]]*</legend>\s*\[\]\s*</fieldset>|\[\])$~iD', $around );
+		if ( ! $is_plain || ( $tag['content'] && false !== strpbrk( substr( $template, ...$tag['content'] ), '<>' ) ) ) {
+			$this->unclear();
 		}
 		return $block;
 	}
@@ -491,7 +493,7 @@ final class FormsContact7Writer implements FormsWriter {
 	public function change_field( string $id, array $field ): void {
 		$own = rtrim( $this->tag_of( $id )['type'], '*' );
 		if ( isset( $field['label'] ) ) {
-			$label = $this->block( $this->tag_of( $id ) )['label'];
+			$label = $this->own_block( $id )['label'];
 			if ( null === $label ) {
 				$this->unclear();
 			}
@@ -579,11 +581,18 @@ final class FormsContact7Writer implements FormsWriter {
 
 	public function uses( string $id ): array {
 		$out   = array();
+		$goes  = array();
 		$tag   = '/\[(?:_raw_|_format_)?' . preg_quote( $id, '/' ) . '(?=[\s\]])/';
 		$parts = array(
 			'mail'   => array( 'recipient', 'additional_headers', 'sender' ),
 			'mail_2' => array( 'recipient', 'additional_headers', 'sender' ),
 		);
+		foreach ( wp_list_filter( $this->tags(), array( 'name' => $id ) ) as $field ) {
+			foreach ( $this->values( $field ) as $value ) {
+				$pair                                  = explode( '|', $value, 2 );
+				$goes[ self::choice_text( $value ) ][] = trim( end( $pair ) );
+			}
+		}
 		foreach ( array_diff_key( $this->form, array( 'title' => true ) ) as $property => $value ) {
 			if ( 'form' === $property ) {
 				continue;
@@ -603,8 +612,9 @@ final class FormsContact7Writer implements FormsWriter {
 				$named = isset( $parts[ $property ] ) || 'messages' === $property ? $tag : '/(?<![\w-])' . preg_quote( $id, '/' ) . '(?![\w-])/';
 				if ( 1 === preg_match( $named, $text ) ) {
 					$out[] = array(
-						'place'  => $place,
-						'routes' => in_array( $key, $parts[ $property ] ?? array(), true ),
+						'place'     => $place,
+						'routes'    => in_array( $key, $parts[ $property ] ?? array(), true ),
+						'addresses' => $goes,
 					);
 				}
 			}

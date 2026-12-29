@@ -133,7 +133,7 @@ interface FormsWriter {
 	/**
 	 * Where else in the form a field is used.
 	 *
-	 * @return array<int,array{place:string,routes:bool}> routes when it decides who gets an email or where visitors go.
+	 * @return array<int,array{place:string,routes:bool,addresses?:array<int|string,array<int,string>>}> routes when it decides who gets an email or where visitors go, addresses who does for each choice of the field.
 	 */
 	public function uses( string $id ): array;
 
