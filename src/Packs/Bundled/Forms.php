@@ -374,7 +374,7 @@ final class Forms {
 			unset( $confirmation['query'] );
 			if ( isset( $confirmation['url'] ) ) {
 				// A form tag in it can hold a space, so this can't be left to the words safe_text() looks at.
-				$confirmation['url'] = (string) preg_replace( '/[?#].*/s', '', $confirmation['url'] );
+				$confirmation['url'] = (string) preg_replace( array( '~//[^/\s]*@~', '/[?#].*/s' ), array( '//', '' ), $confirmation['url'] );
 			}
 			foreach ( array( 'name', 'message', 'url' ) as $key ) {
 				if ( isset( $confirmation[ $key ] ) ) {

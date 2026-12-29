@@ -777,7 +777,7 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 						'id'   => 'c1',
 						'name' => 'Thanks',
 						'type' => 'redirect',
-						'url'  => 'https://example.com/thanks?to=ann%40example.org&n={Your name:1}&ref=left over',
+						'url'  => 'https://bob:left?over#pw@example.com/thanks?to=ann%40example.org&n={Your name:1}&ref=left over',
 					),
 				),
 				'notifications' => array(
