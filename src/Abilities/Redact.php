@@ -26,14 +26,15 @@ final class Redact {
 
 	private const KEY_BLOCK_MAX = 65536;
 
-	/** An at sign as it is typed, in full width or encoded for HTML. */
-	private const AT = '(?:[@\x{FF20}\x{FE6B}]|&(?:amp;)*(?:commat|#0*64|#x0*40);)';
+	/** An at sign in full width (two forms, as bytes) or as an HTML entity, and a dot as one. */
+	private const AT  = '/\xEF(?:\xBC\xA0|\xB9\xAB)|&(?:amp;)*(?:commat|#0*64|#x0*40);/i';
+	private const DOT = '/&(?:amp;)*(?:period|#0*46|#x0*2e);/i';
 
 	/** A match starts where a run of its characters does, or where the last one ended, so a long run is read once. */
-	private const EMAIL_TEXT = '/(?:\G|(?<![\p{L}\p{M}\p{N}._%+\'-]))[\p{L}\p{M}\p{N}._%+\'-]++' . self::AT . '[\p{L}\p{M}\p{N}.-]{1,253}\.(?:[A-Za-z]{2,}|\p{L}[\p{L}\p{M}]+)/iu';
+	private const EMAIL_TEXT = '/(?:\G|(?<![\p{L}\p{M}\p{N}._%+\'-]))[\p{L}\p{M}\p{N}._%+\'-]++@[\p{L}\p{M}\p{N}.-]{1,253}\.(?:[A-Za-z]{2,}|\p{L}[\p{L}\p{M}]+)/iu';
 
-	/** The same for text that is not valid UTF-8. */
-	private const EMAIL_BYTES = '/(?:\G|(?<![A-Za-z0-9._%+\'-]))[A-Za-z0-9._%+\'-]++@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}/';
+	/** Each byte that is not part of valid UTF-8. */
+	private const BAD_BYTE = '/(?:[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})(*SKIP)(*F)|./s';
 
 	private const IPV4_TEXT  = '/(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)/';
 	private const IPV6_TEXT  = '/(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])/';
@@ -188,7 +189,7 @@ final class Redact {
 			return false;
 		}
 		return false !== strpos( $term, '@' )
-			|| 1 === preg_match( '/' . self::AT . '/iu', $term )
+			|| 1 === preg_match( self::AT, $term )
 			|| 1 === preg_match( '/\d{1,3}\.\d{1,3}/', $term )
 			|| false !== strpos( $term, '::' )
 			|| 1 === preg_match( '/[0-9a-f]{1,4}:[0-9a-f]{1,4}/i', $term );
@@ -201,14 +202,21 @@ final class Redact {
 	 * @return array<int,array{0:int,1:int}>|null
 	 */
 	public static function contact_spans( string $text ): ?array {
+		$emails = self::emails( $text );
+		if ( null === $emails ) {
+			return null;
+		}
 		$spans = array();
-		foreach ( array( array( self::email_pattern( $text ), 0 ), array( self::IPV4_TEXT, FILTER_FLAG_IPV4 ), array( self::IPV6_TEXT, FILTER_FLAG_IPV6 ) ) as list( $pattern, $flag ) ) {
+		foreach ( $emails as list( $start, $length ) ) {
+			$spans[] = array( $start, $start + $length );
+		}
+		foreach ( array( array( self::IPV4_TEXT, FILTER_FLAG_IPV4 ), array( self::IPV6_TEXT, FILTER_FLAG_IPV6 ) ) as list( $pattern, $flag ) ) {
 			$found = preg_match_all( $pattern, $text, $matches, PREG_OFFSET_CAPTURE );
 			if ( false === $found ) {
 				return null;
 			}
 			foreach ( $found ? $matches[0] : array() as $match ) {
-				if ( 0 === $flag || false !== filter_var( $match[0], FILTER_VALIDATE_IP, $flag ) ) {
+				if ( false !== filter_var( $match[0], FILTER_VALIDATE_IP, $flag ) ) {
 					$spans[] = array( $match[1], $match[1] + strlen( $match[0] ) );
 				}
 			}
@@ -452,18 +460,55 @@ final class Redact {
 		return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 1 ) : substr( $text, 0, 1 );
 	}
 
-	private static function email_pattern( string $text ): string {
-		return 1 === preg_match( '//u', $text ) ? self::EMAIL_TEXT : self::EMAIL_BYTES;
-	}
-
-	private static function text( string $text ): string {
-		$text = (string) preg_replace_callback(
-			self::email_pattern( $text ),
-			static function ( array $match ): string {
-				return self::email( preg_replace( '/' . self::AT . '/iu', '@', $match[0] ) ?? $match[0] );
+	/**
+	 * Where each email address starts, how long it is and how it reads with a
+	 * plain at sign and dots. They are looked for in a copy of the same length,
+	 * so the positions hold: a broken byte becomes a letter, which keeps it part
+	 * of the address it stands in. Null when the text can't be scanned.
+	 *
+	 * @return array<int,array{0:int,1:int,2:string}>|null
+	 */
+	private static function emails( string $text ): ?array {
+		if ( 1 !== preg_match( '//u', $text ) ) {
+			$text = preg_replace( self::BAD_BYTE, 'x', $text );
+		}
+		$copy = null === $text ? null : preg_replace_callback(
+			self::AT,
+			static function ( array $sign ): string {
+				return str_pad( '@', strlen( $sign[0] ), 'x' );
 			},
 			$text
 		);
+		$copy = null === $copy ? null : preg_replace_callback(
+			self::DOT,
+			static function ( array $sign ): string {
+				return str_repeat( '.', strlen( $sign[0] ) );
+			},
+			$copy
+		);
+		if ( null === $copy || false === preg_match_all( self::EMAIL_TEXT, $copy, $found, PREG_OFFSET_CAPTURE ) ) {
+			return null;
+		}
+		$out = array();
+		foreach ( $found[0] as list( $match, $start ) ) {
+			$length = strlen( $match );
+			$out[]  = array( $start, $length, (string) preg_replace( array( self::AT, self::DOT ), array( '@', '.' ), substr( $text, $start, $length ) ) );
+		}
+		return $out;
+	}
+
+	private static function text( string $text ): string {
+		$emails = self::emails( $text );
+		if ( null === $emails ) {
+			return self::HIDDEN;
+		}
+		$masked = '';
+		$from   = 0;
+		foreach ( $emails as list( $start, $length, $email ) ) {
+			$masked .= substr( $text, $from, $start - $from ) . self::email( $email );
+			$from    = $start + $length;
+		}
+		$text = $masked . substr( $text, $from );
 		$text = (string) preg_replace_callback(
 			self::IPV4_TEXT,
 			static function ( array $match ): string {
