@@ -18,6 +18,7 @@ use RebelCode\SiteSwitchboard\Abilities\UpdatePost;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
 use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Safety\ObjectLock;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -1133,13 +1134,28 @@ final class Elementor {
 		}
 	}
 
+	private static function forget( int $id ): void {
+		ObjectLock::forget( array( ObjectLock::key( 'elementor_page', (string) $id ) ) );
+	}
+
 	/**
+	 * Restores the page after a save that went wrong, and says whether that worked.
+	 *
 	 * @param array<string,mixed>|null $before
 	 */
 	public static function put_back( int $id, ?array $before ): \WP_Error {
-		list( $before ) = Journal::touched( $before, Journal::snapshot_post( $id ) );
-		if ( is_array( $before ) ) {
-			self::write_back( $id, $before );
+		self::forget( $id );
+		list( $was ) = Journal::touched( $before, Journal::snapshot_post( $id ) );
+		if ( is_array( $was ) ) {
+			try {
+				self::write_back( $id, $was );
+			} catch ( \Throwable $e ) {
+				unset( $e ); // Whether it worked shows in the comparison.
+			}
+		}
+		self::forget( $id );
+		if ( ! Journal::same( 'elementor_page', $before, Journal::snapshot_post( $id ) ) ) {
+			return Support::error( 'elementor_save_failed', __( 'Elementor did not save this the way it was asked to, and it could not be put back as it was, so it was left partly changed.', 'site-switchboard' ), 500 );
 		}
 		return Support::error( 'elementor_save_failed', __( 'Elementor did not save this the way it was asked to, so it was put back as it was. Nothing was changed.', 'site-switchboard' ), 500 );
 	}
