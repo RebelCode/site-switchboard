@@ -1019,8 +1019,8 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 
 	public function test_only_a_harmless_label_shows_what_was_typed(): void {
 		$this->need( 'gravity' );
-		$shown    = array( 'Subject', 'Your company', 'Company / Organisation', 'Order number', 'Order reference', 'orderNumber', 'Which product?', 'Product size', 'Colour', 'Color', 'City', 'Country', 'Website', 'Asunto', 'Número de pedido', 'Tamaño', 'Assunto', 'Orçamento', 'Sujet', 'Société', 'Numéro de référence', 'Betreff', 'Größe', 'Ihr Unternehmen', 'Bestellnummer', 'Oggetto', 'Città', 'Onderwerp', 'Uw bedrijf' );
-		$withheld = array( 'Customer name', 'Guest name', 'Votre nom', 'Ihr Name', 'Naam', 'Zipcode', 'Company contact', 'Order name', 'Company director', 'Order placed by', 'Product for', 'Your reference', 'Company reference', 'Firma', 'What should we call you?', 'Teléfono', 'Numéro de TÉLÉPHONE', 'Handynummer', 'Correo', 'Courriel', 'Móvil', 'Telemóvel', 'Dirección', 'Endereço', 'Code postal', 'Straße', 'Indirizzo', 'Prénom', 'Voornaam', 'Company address', 'Company e-mail', 'Username', 'Address1', 'Contraseña', 'Mot de passe', 'Field 9', '???', 'Имя' );
+		$shown    = array( 'Subject', 'Your company', 'Company / Organisation', 'Order number', 'Order reference', 'orderNumber', 'Which product?', 'Product size', 'Colour', 'Color', 'City', 'Country', 'Website', 'Asunto', 'Número de pedido', 'Tamaño', 'Assunto', 'Orçamento', 'Sujet', 'Société', 'Numéro de référence', 'Betreff', 'Größe', 'Ihr Unternehmen', 'Bestellnummer', 'Oggetto', 'Città', 'Onderwerp', 'Uw bedrijf', 'Company name', 'Your company name *', 'Company name (optional)', 'Name of the company', 'Name of your business', 'Organisation name', 'Organization Name:', 'Product name', 'Service name', 'Event name', 'Project name', 'company_name', 'companyName', 'company-name', 'Nombre de la empresa', 'Nombre del producto', 'Nome da empresa', 'Nome do evento', 'Nom de la société', "Nom de l'entreprise", 'Nom du projet', 'Firmenname', 'Name der Firma', 'Name des Unternehmens', 'Produktname', "Nome dell'azienda", 'Nome del progetto', 'Bedrijfsnaam', 'Naam van het bedrijf' );
+		$withheld = array( 'Customer name', 'Guest name', 'Votre nom', 'Ihr Name', 'Naam', 'Zipcode', 'Company contact', 'Order name', 'Name', 'Company contact name', 'Name (company or person)', 'Name or company', 'Name / company', 'Company, name', 'Name - Company', 'Name & company', 'Name (company)', 'Company: name', 'Naam of bedrijf', 'Nom et entreprise', 'Nome o azienda', 'Nombre y empresa', 'Name und Firma', 'Company owner name', 'Customer company name', 'First name company', 'Product tester name', 'Firma nombre', 'Company name and address', 'Company director', 'Order placed by', 'Product for', 'Your reference', 'Company reference', 'Firma', 'What should we call you?', 'Teléfono', 'Numéro de TÉLÉPHONE', 'Handynummer', 'Correo', 'Courriel', 'Móvil', 'Telemóvel', 'Dirección', 'Endereço', 'Code postal', 'Straße', 'Indirizzo', 'Prénom', 'Voornaam', 'Company address', 'Company e-mail', 'Username', 'Address1', 'Contraseña', 'Mot de passe', 'Field 9', '???', 'Имя' );
 		$fields   = array();
 		$answers  = array();
 		foreach ( array_merge( $shown, $withheld ) as $i => $label ) {
@@ -1032,13 +1032,16 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 		$fields[]                = self::text_field( 202, 'Subject', array( 'autocompleteAttribute' => 'tel-national' ) );
 		$fields[]                = self::text_field( 203, 'Company', array( 'inputName' => 'postal_code' ) );
 		$fields[]                = self::text_field( 204, 'Tell us', array( 'inputName' => 'order_number' ) );
-		$answers                += array_fill_keys( array( '201', '202', '203', '204' ), 'nine words' );
+		$fields[]                = self::text_field( 205, 'Company name', array( 'inputName' => 'first_name' ) );
+		$fields[]                = self::text_field( 206, 'Company name', array( 'defaultValue' => '{user:display_name}' ) );
+		$fields[]                = self::text_field( 207, 'Company name' );
+		$answers                += array_fill_keys( array( '201', '202', '203', '204', '205', '206' ), 'nine words' ) + array( '207' => 'Acme 7912 3456, jane.doe@example.com' );
 		list( $form, $entry )    = $this->gravity( $fields, $answers );
 		$result                  = $this->assertOk( $this->run_ability( 'get-form-entry', array( 'plugin' => 'gravity-forms', 'entry_id' => $entry ) ) );
 		$expected                = array_merge( array_fill_keys( $shown, 'nine words' ), array_fill_keys( $withheld, '[not shared]' ) );
 		$values                  = array_column( $result['fields'], 'value' );
 		$this->assertSame( $expected, array_combine( array_keys( $expected ), array_slice( $values, 0, count( $expected ) ) ) );
-		$this->assertSame( array( '[not shared]', '[not shared]', '[not shared]', 'nine words' ), array_slice( $values, count( $expected ) ) );
+		$this->assertSame( array( '[not shared]', '[not shared]', '[not shared]', 'nine words', '[not shared]', '[not shared]', 'Acme ***56, j***@e***.com' ), array_slice( $values, count( $expected ) ) );
 
 		$this->share_contacts();
 		$values = $this->values( $entry );
@@ -1306,7 +1309,16 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 			$masked = Redact::personal( array( 'text' => $text ), array(), true )['text'];
 			$this->assertMatchesRegularExpression( '/^caf\xE9 [ij]\*\*\*@[^ ]{1,2}\*\*\*\.(?:com|de) \xFF b\*\*\*@c\*\*\*\.org$/', $masked, $address );
 		}
-		// A broken byte in an address is part of it.
+		// A broken byte is a letter or a gap, as Windows-1252 has it, and never joins two addresses.
+		foreach ( array(
+			"jane@example.com\xA0bob@x.org"       => "j***@e***.com\xA0b***@x***.org",
+			"jane@example.com\xE9bob@x.org"       => 'j***@e***.com0***@x***.org',
+			"jos\xE9@example.com bob@x.org"       => 'j***@e***.com b***@x***.org',
+			"jos\xC3@example.com\x96bob@x.org"    => "j***@e***.com\x96b***@x***.org",
+			"jane@m\xFCller.de\xD7bob@x.org"      => "j***@m***.de\xD7b***@x***.org",
+		) as $text => $masked ) {
+			$this->assertSame( $masked, Redact::personal( array( 'text' => $text ), array(), true )['text'], bin2hex( $text ) );
+		}
 		$this->assertSame( array( array( 0, 16 ) ), Redact::contact_spans( "jos\xE9@example.com" ) );
 		$this->assertSame( array( array( 3, 15 ) ), Redact::contact_spans( 'to jane@exa.com&#46; Bye' ) );
 		$this->assertTrue( Redact::refuses_search( 'jane＠example' ) );
