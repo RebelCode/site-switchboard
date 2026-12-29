@@ -7,6 +7,8 @@ namespace RebelCode\SiteSwitchboard\Abilities;
 use RebelCode\SiteSwitchboard\Safety\Guard;
 use RebelCode\SiteSwitchboard\Safety\GuardException;
 use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Safety\ObjectLock;
+use RebelCode\SiteSwitchboard\Safety\Unfinished;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -250,12 +252,46 @@ final class Write {
 	}
 
 	/**
-	 * Guard, check the caller's version, snapshot, change, journal.
+	 * Check the caller's version, guard, snapshot, change, journal, with the
+	 * object locked. What the call worked out before it got here came from the
+	 * object as it was then, so it is refused when the object is different now.
 	 *
-	 * @param array{ability:string,type:string,id:string,input:array<string,mixed>,destructive:bool,always_approve?:bool,snapshot:callable,mutate:callable,version?:callable,current?:callable,holds?:callable} $a
+	 * @param array{ability:string,type:string,id:string,input:array<string,mixed>,destructive:bool,always_approve?:bool,snapshot:callable,mutate:callable,version?:callable,current?:callable,holds?:callable,seen?:string} $a
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function run( array $a ) {
+		$state = $a['version'] ?? static function () use ( $a ): string {
+			return self::hash( ( $a['snapshot'] )() );
+		};
+		$seen  = $a['seen'] ?? self::read_state( $state );
+		if ( null === $seen ) {
+			return self::unreadable();
+		}
+		return ObjectLock::hold(
+			array( ObjectLock::key( $a['type'], $a['id'] ) ),
+			static function () use ( $a, $state, $seen ) {
+				return self::run_locked( $a, $state, $seen );
+			}
+		);
+	}
+
+	private static function read_state( callable $state ): ?string {
+		try {
+			return (string) $state();
+		} catch ( \Throwable $e ) {
+			return null;
+		}
+	}
+
+	private static function unreadable(): \WP_Error {
+		return Support::error( 'forbidden', __( 'What this call would change could not be read, so it was refused and nothing was changed. Try again, and tell the site owner if it keeps happening.', 'site-switchboard' ), 403 );
+	}
+
+	/**
+	 * @param array<string,mixed> $a
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	private static function run_locked( array $a, callable $state, string $seen ) {
 		$name  = Registry::PREFIX . $a['ability'];
 		$input = $a['input'];
 
@@ -264,6 +300,17 @@ final class Write {
 			if ( $conflict ) {
 				return $conflict;
 			}
+		}
+		$now = self::read_state( $state );
+		if ( null === $now ) {
+			return self::unreadable();
+		}
+		if ( isset( $a['holds'] ) ? ! $a['holds']( $seen ) : ! hash_equals( $seen, $now ) ) {
+			return self::conflict(
+				__( 'Another change was saved here while this one was being prepared, so nothing was written. Read it again and repeat the change on top of the current version.', 'site-switchboard' ),
+				isset( $a['version'] ) ? ( $a['version'] )() : null,
+				$a['current'] ?? null
+			);
 		}
 		$denied = self::guard( $name, $input, $a['destructive'], ! empty( $a['always_approve'] ) );
 		if ( $denied ) {
@@ -351,23 +398,34 @@ final class Write {
 	 * @param array<string,mixed>                $input
 	 * @param callable():string                  $version
 	 * @param callable():array<string,mixed>|null $current
-	 * @param callable():bool|null              $holds   Decides whether the expected version still counts, when it doesn't have to match in full.
+	 * @param callable(string):bool|null        $holds   Decides whether a version read earlier still counts, when it doesn't have to match in full.
 	 */
 	public static function check_expected( array $input, callable $version, ?callable $current = null, ?callable $holds = null ): ?\WP_Error {
 		if ( ! isset( $input['expected'] ) ) {
 			return null;
 		}
 		$now = $version();
-		if ( $holds ? $holds() : hash_equals( $now, (string) $input['expected'] ) ) {
+		if ( $holds ? $holds( (string) $input['expected'] ) : hash_equals( $now, (string) $input['expected'] ) ) {
 			return null;
 		}
+		return self::conflict(
+			__( 'This has changed since you read it, so nothing was written. Read it again and repeat the change on top of the current version.', 'site-switchboard' ),
+			$now,
+			$current,
+			array( 'expected' => (string) $input['expected'] )
+		);
+	}
+
+	/**
+	 * @param callable():array<string,mixed>|null $current
+	 * @param array<string,mixed>                 $data
+	 */
+	private static function conflict( string $message, ?string $version, ?callable $current, array $data = array() ): \WP_Error {
 		return new \WP_Error(
 			'site_switchboard_conflict',
-			__( 'This has changed since you read it, so nothing was written. Read it again and repeat the change on top of the current version.', 'site-switchboard' ),
-			array(
-				'status'          => 409,
-				'expected'        => (string) $input['expected'],
-				'current_version' => $now,
+			$message,
+			array( 'status' => 409 ) + $data + array(
+				'current_version' => $version,
 				'current'         => $current ? $current() : null,
 			)
 		);

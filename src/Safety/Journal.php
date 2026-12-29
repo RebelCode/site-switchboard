@@ -7,6 +7,7 @@ namespace RebelCode\SiteSwitchboard\Safety;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Migration\Importer;
+use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerceBulk;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Schema;
 
@@ -73,6 +74,9 @@ final class Journal {
 
 	/** WordPress deletes for good where it would trash, so what an agent created can't be undone. */
 	public const ERROR_TRASH_OFF = 'trash_off';
+
+	/** Another call is changing the object right now. */
+	public const ERROR_BUSY = 'busy';
 
 	/**
 	 * Object type of a call to another plugin's ability. Kept as a record of
@@ -306,9 +310,28 @@ final class Journal {
 	 * @param bool $force Undo even when the object changed after this change.
 	 */
 	public static function undo_change( int $change_id, bool $force = false ): bool {
-		global $wpdb;
 		self::$last_error = '';
 		$change           = self::get_change( $change_id );
+		if ( null === $change ) {
+			return false;
+		}
+		$type = (string) $change['object_type'];
+		$done = ObjectLock::hold(
+			WooCommerceBulk::BATCH_TYPE === $type ? WooCommerceBulk::batch_keys( $change ) : array( ObjectLock::key( $type, (string) $change['object_id'] ) ),
+			static function () use ( $change_id, $force ): bool {
+				return self::undo_locked( $change_id, $force );
+			}
+		);
+		if ( is_wp_error( $done ) ) {
+			return self::refuse( 'site_switchboard_busy' === $done->get_error_code() ? self::ERROR_BUSY : self::ERROR_RESTORE_FAILED );
+		}
+		return $done;
+	}
+
+	private static function undo_locked( int $change_id, bool $force ): bool {
+		global $wpdb;
+		// Read again: another undo may have finished while this one waited.
+		$change = self::get_change( $change_id );
 		if ( null === $change || null !== $change['undone_at'] || Importer::READ_ONLY === $change['object_type'] ) {
 			return false;
 		}

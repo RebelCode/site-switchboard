@@ -5,12 +5,13 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Abilities;
 
 use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Safety\ObjectLock;
 
 defined( 'ABSPATH' ) || exit;
 
 final class SiteSettings {
 
-	private const WRITABLE = array( 'blogname', 'blogdescription', 'timezone_string', 'date_format', 'posts_per_page', 'default_comment_status' );
+	public const WRITABLE = array( 'blogname', 'blogdescription', 'timezone_string', 'date_format', 'posts_per_page', 'default_comment_status' );
 
 	/**
 	 * @return array<int,string>
@@ -134,6 +135,20 @@ final class SiteSettings {
 		if ( ! $clean ) {
 			return Support::error( 'nothing_to_change', __( 'Pass at least one setting to change.', 'site-switchboard' ) );
 		}
+		return ObjectLock::hold(
+			array( ObjectLock::key( 'option', key( $clean ) ) ),
+			static function () use ( $input, $clean ) {
+				return self::save( $input, $clean );
+			}
+		);
+	}
+
+	/**
+	 * @param array<string,mixed> $input
+	 * @param array<string,mixed> $clean Setting name => checked value.
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	private static function save( array $input, array $clean ) {
 		$conflict = Write::check_expected( $input, array( __CLASS__, 'version' ), array( __CLASS__, 'values' ) );
 		if ( $conflict ) {
 			return $conflict;

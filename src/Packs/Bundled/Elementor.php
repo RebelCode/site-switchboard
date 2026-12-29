@@ -1021,9 +1021,10 @@ final class Elementor {
 	 * Works out an update without saving it.
 	 *
 	 * @param array<string,mixed> $input
-	 * @return array{document:Document,tree:ElementorTree,post:\WP_Post}|\WP_Error
+	 * @return array{document:Document,tree:ElementorTree,post:\WP_Post,seen:string}|\WP_Error
 	 */
 	private static function prepare( array $input ) {
+		$seen     = self::version( (int) ( $input['post_id'] ?? 0 ) );
 		$document = self::document( (int) ( $input['post_id'] ?? 0 ) );
 		if ( is_wp_error( $document ) ) {
 			return $document;
@@ -1046,6 +1047,7 @@ final class Elementor {
 			'document' => $document,
 			'tree'     => $tree,
 			'post'     => $document->get_main_post(),
+			'seen'     => $seen,
 		);
 	}
 
@@ -1061,6 +1063,7 @@ final class Elementor {
 		}
 		return self::plan(
 			$prepared['post'],
+			$prepared['seen'],
 			static function ( int $id ) use ( $prepared ) {
 				$tree   = $prepared['tree'];
 				$before = Journal::snapshot_post( $id );
@@ -1091,13 +1094,15 @@ final class Elementor {
 	}
 
 	/**
+	 * @param string                                        $seen   The page's version when the change was prepared.
 	 * @param callable(int):(array<string,mixed>|\WP_Error) $mutate
 	 * @return array<string,mixed>
 	 */
-	private static function plan( \WP_Post $post, callable $mutate ): array {
+	private static function plan( \WP_Post $post, string $seen, callable $mutate ): array {
 		$id = $post->ID;
 		return array(
 			'id'          => (string) $id,
+			'seen'        => $seen,
 			'destructive' => UpdatePost::is_destructive( $post, array() ),
 			'snapshot'    => static function () use ( $id ) {
 				return Journal::snapshot_post( $id );
@@ -1141,10 +1146,11 @@ final class Elementor {
 
 	/**
 	 * @param array<string,mixed> $input
-	 * @return array{document:Document,template:string|null,settings:array<string,mixed>,lines:array<int,string>}|\WP_Error
+	 * @return array{document:Document,template:string|null,settings:array<string,mixed>,lines:array<int,string>,seen:string}|\WP_Error
 	 */
 	private static function prepare_settings( array $input ) {
 		$id       = (int) ( $input['post_id'] ?? 0 );
+		$seen     = self::version( $id );
 		$document = self::document( $id );
 		if ( is_wp_error( $document ) ) {
 			return $document;
@@ -1192,6 +1198,7 @@ final class Elementor {
 			'template' => $template,
 			'settings' => $settings,
 			'lines'    => $lines,
+			'seen'     => $seen,
 		);
 	}
 
@@ -1206,6 +1213,7 @@ final class Elementor {
 		}
 		return self::plan(
 			$prepared['document']->get_main_post(),
+			$prepared['seen'],
 			static function ( int $id ) use ( $prepared ) {
 				$before = Journal::snapshot_post( $id );
 				// Elementor skips an empty set of settings, so the template always goes along.

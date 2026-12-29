@@ -8,6 +8,8 @@ use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\Support;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Safety\ObjectLock;
+use RebelCode\SiteSwitchboard\Safety\Unfinished;
 use RebelCode\SiteSwitchboard\Schema;
 
 defined( 'ABSPATH' ) || exit;
@@ -423,15 +425,7 @@ final class WooCommerceBulk {
 			return $plan;
 		}
 
-		$state = $plan['state'];
-		if ( 'bulk-update-prices' === $ability ) {
-			foreach ( $state as $i => $product ) {
-				// A sale doesn't move a price; a selection it changes still shows in the list of products.
-				$state[ $i ] = array_diff_key( $product, array_flip( self::STOCK_STATE ) );
-			}
-		}
-		$changes = wp_list_pluck( $plan['items'], 'changes', 'id' );
-		$digest  = hash( 'sha256', Write::exact( array( $ability, self::canonical( $input ), $state, $changes, $plan['missing'] ) ) );
+		$digest = self::digest( $ability, $input, $plan );
 		if ( empty( $input['confirm'] ) ) {
 			return self::preview( $ability, $plan, $digest );
 		}
@@ -447,11 +441,53 @@ final class WooCommerceBulk {
 			return Support::error( 'nothing_to_change', __( 'Nothing in the selection would change.', 'site-switchboard' ) );
 		}
 
-		$denied = Write::guard( Registry::PREFIX . $ability, $input, $plan['live'], false, count( $plan['items'] ) + 1 );
-		if ( $denied ) {
-			return $denied;
+		return ObjectLock::hold(
+			self::item_keys( array_column( $plan['items'], 'id' ) ),
+			static function () use ( $ability, $input, $evaluate, $digest ) {
+				// Worked out again from what is stored now that nobody else can change it.
+				$plan = self::plan( $input, $evaluate );
+				if ( is_wp_error( $plan ) ) {
+					return $plan;
+				}
+				if ( ! hash_equals( $digest, self::digest( $ability, $input, $plan ) ) ) {
+					return self::changed_error();
+				}
+				$denied = Write::guard( Registry::PREFIX . $ability, $input, $plan['live'], false, count( $plan['items'] ) + 1 );
+				return $denied ?? self::apply( $ability, $plan );
+			}
+		);
+	}
+
+	/**
+	 * @param array<int,int|string> $product_ids
+	 * @return array<int,string>
+	 */
+	private static function item_keys( array $product_ids ): array {
+		return array_map(
+			static function ( $id ): string {
+				return ObjectLock::key( 'woo_product', (string) $id );
+			},
+			$product_ids
+		);
+	}
+
+	/**
+	 * What a preview's token stands for: the call, what it changes and the
+	 * products as they are.
+	 *
+	 * @param array<string,mixed> $input
+	 * @param array<string,mixed> $plan
+	 */
+	private static function digest( string $ability, array $input, array $plan ): string {
+		$state = $plan['state'];
+		if ( 'bulk-update-prices' === $ability ) {
+			foreach ( $state as $i => $product ) {
+				// A sale doesn't move a price; a selection it changes still shows in the list of products.
+				$state[ $i ] = array_diff_key( $product, array_flip( self::STOCK_STATE ) );
+			}
 		}
-		return self::apply( $ability, $plan );
+		$changes = wp_list_pluck( $plan['items'], 'changes', 'id' );
+		return hash( 'sha256', Write::exact( array( $ability, self::canonical( $input ), $state, $changes, $plan['missing'] ) ) );
 	}
 
 	/**
@@ -526,14 +562,18 @@ final class WooCommerceBulk {
 		return hash_hmac( 'sha256', $ability . '|' . get_current_user_id() . '|' . $expires . '|' . $digest, wp_salt( 'auth' ) );
 	}
 
+	private static function changed_error(): \WP_Error {
+		return new \WP_Error(
+			'site_switchboard_preview_changed',
+			__( 'The selection or the prices or stock in it changed since the preview, or this token belongs to another call. Nothing was changed. Run the call again without confirm for a new preview.', 'site-switchboard' ),
+			array( 'status' => 409 )
+		);
+	}
+
 	private static function check_token( string $ability, string $digest, string $token ): ?\WP_Error {
 		$parts = explode( '.', $token );
 		if ( 2 !== count( $parts ) || ! ctype_digit( $parts[0] ) || ! hash_equals( self::sign( $ability, $digest, (int) $parts[0] ), $parts[1] ) ) {
-			return new \WP_Error(
-				'site_switchboard_preview_changed',
-				__( 'The selection or the prices or stock in it changed since the preview, or this token belongs to another call. Nothing was changed. Run the call again without confirm for a new preview.', 'site-switchboard' ),
-				array( 'status' => 409 )
-			);
+			return self::changed_error();
 		}
 		if ( (int) $parts[0] < time() ) {
 			return new \WP_Error(
@@ -634,6 +674,23 @@ final class WooCommerceBulk {
 			array( '%s', '%s' ),
 			array( '%d' )
 		);
+	}
+
+	/**
+	 * What an undo of a batch locks: every product it still has to put back.
+	 *
+	 * @param array<string,mixed> $change
+	 * @return array<int,string>
+	 */
+	public static function batch_keys( array $change ): array {
+		global $wpdb;
+		$before = json_decode( (string) $change['before'], true );
+		$ids    = array_map( 'intval', (array) ( $before['changes'] ?? array() ) );
+		if ( ! $ids ) {
+			return array();
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders -- one %d per id.
+		return self::item_keys( $wpdb->get_col( $wpdb->prepare( 'SELECT object_id FROM %i WHERE undone_at IS NULL AND id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', Schema::table( 'changes' ), ...$ids ) ) );
 	}
 
 	/**

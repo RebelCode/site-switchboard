@@ -408,10 +408,12 @@ final class Templates {
 				return self::snapshot( $id, $type );
 			},
 			'version'  => static function () use ( $id, $type ) {
-				return self::version( get_block_template( $id, $type ) );
+				$now = get_block_template( $id, $type );
+				return $now ? self::version( $now ) : '';
 			},
 			'current'  => static function () use ( $id, $type ) {
-				return self::row( get_block_template( $id, $type ) );
+				$now = get_block_template( $id, $type );
+				return $now ? self::row( $now ) : array();
 			},
 			'mutate'   => static function () use ( $change, $template, $type ) {
 				$postarr = array(

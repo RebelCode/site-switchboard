@@ -97,5 +97,6 @@ if ( class_exists( 'WC_Install' ) ) {
 
 require_once __DIR__ . '/class-testcase.php';
 require_once __DIR__ . '/class-abilities-testcase.php';
+require_once __DIR__ . '/class-processes-testcase.php';
 require_once __DIR__ . '/class-addon-testcase.php';
 require_once __DIR__ . '/class-site-building-testcase.php';
