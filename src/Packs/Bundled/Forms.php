@@ -54,7 +54,11 @@ final class Forms {
 	 * signature in Spanish and Italian.
 	 */
 	private const HARMLESS_WORDS = '/\b(?:subjects?|topics?|company|organi[sz]ation|business|department|products?|services?|orders?(?: reference)?|(?:reference|ref|invoice|booking|item|model) (?:number|no|nr|id|code)|sizes?|colou?rs?|quantity|qty|amount|budget|city|town|state|region|province|county|country|web ?sites?|web ?page|home ?page|url|asunto|tema|empresa|compania|organizacion|productos?|servicios?|pedido|numero de (?:referencia|factura|fatura|reference|facture)|talla|tamano|color|cantidad|presupuesto|ciudad|provincia|pais|(?:sitio|pagina) web|assunto|companhia|organizacao|produtos?|servicos?|encomenda|tamanho|cor|quantidade|orcamento|cidade|regiao|sujet|objet|societe|entreprise|organisme|produits?|commande|taille|couleur|quantite|ville|pays|site (?:web|internet)|betreff|thema|unternehmen|produkte?|dienstleistung|bestellung|auftrag|(?:bestell|auftrags|rechnungs|artikel|referenz)nummer|groe?s+e|farbe|menge|anzahl|stadt|ort|land|(?:web|internet)seite|oggetto|argomento|azienda|societa|ditta|organizzazione|prodott[oi]|serviz[io]|ordine|numero di (?:riferimento|fattura)|taglia|dimensione|colore|quantita|citta|paese|regione|sito(?: web| internet)?|onderwerp|bedrijf|organisatie|producten|dienst|bestelling|(?:bestel|order|factuur|referentie)nummer|maat|kleur|aantal|hoeveelheid|stad|plaats|regio)\b/iu';
-	private const FILLER_WORDS   = '/\b(?:a|an|the|this|your|our|my|of|or|and|in|is|are|which|what|please|choose|select|enter|preferred|desired|optional|required|number|no|nr|id|code|type|you|need|want|interested|el|la|los|las|un|una|de|del|do|da|dos|das|y|e|o|ou|u|tu|su|seu|sua|que|numero|num|le|les|du|des|d|l|et|votre|quel|quelle|der|die|den|dem|ihr|ihre|dein|deine|und|oder|welche|welches|nummer|il|lo|di|della|dell|tuo|tua|suo|sua|quale|het|een|van|uw|je|jouw|en|welk|welke)\b/iu';
+	private const FILLER_WORDS   = '/\b(?:a|an|the|this|your|our|my|of|or|and|in|is|are|which|what|please|choose|select|enter|preferred|desired|optional|required|number|no|nr|id|code|type|you|need|want|interested|el|la|los|las|un|una|de|del|do|da|dos|das|y|e|o|ou|u|tu|su|seu|sua|que|numero|num|le|les|du|des|d|l|et|votre|quel|quelle|der|die|den|dem|ihr|ihre|ihrer|ihres|dein|deine|und|oder|welche|welches|nummer|il|lo|di|della|dell|tuo|tua|suo|sua|quale|het|een|van|uw|je|jouw|en|welk|welke)\b/iu';
+
+	/** What a business form asks the name of, with that word: "company name", "nom de la société", "Produktname". */
+	private const THING      = '(?:company|organi[sz]ation|business|product|service|event|project|empresa|compania|organizacion|negocio|producto|servicio|evento|proyecto|companhia|organizacao|produto|servico|projeto|entreprise|societe|produit|evenement|projet|unternehmen|organisation|produkt|dienstleistung|veranstaltung|projekt|azienda|impresa|societa|organizzazione|prodotto|servizio|progetto|bedrijf|organisatie|dienst)';
+	private const THING_NAME = '/^(?:' . self::THING . '(?:s|en)? ?(?:name|nombre|nome|nom|naam)|(?:name|nombre|nome|nom|naam) ' . self::THING . 's?|firm(?:a|en) ?name|name firma)$/iu';
 
 	/** A date with a four digit year, which is neither a phone number nor part of a card. */
 	private const DATE = '(?<!\p{N})(?<!\p{N}[.\/-])(?:(?:19|20)\d\d[.\/-]\d\d?[.\/-]\d\d?|\d\d?[.\/-]\d\d?[.\/-](?:19|20)\d\d)(?![.\/-]?\p{N})';
@@ -668,10 +672,11 @@ final class Forms {
 		if ( $known && ! $contact && 'number' === $input && is_scalar( $field['value'] ) && 1 === preg_match( '/^[^\p{L}\p{N}]*+(?:\p{N}[^\p{L}\p{N}]*+){1,6}$/u', (string) $field['value'] ) ) {
 			return 'plain';
 		}
-		if ( $contact || preg_grep( self::NAME_WORDS, $all ) ) {
+		$things = array_filter( self::names( $field ), array( __CLASS__, 'is_name_of_thing' ) );
+		if ( $contact || preg_grep( self::NAME_WORDS, array_diff_key( $all, $things ) ) ) {
 			return 'withheld';
 		}
-		return ( $known && in_array( $input, self::LONG_TYPES, true ) ) || array_filter( $names, array( __CLASS__, 'is_harmless' ) ) ? 'text' : 'withheld';
+		return $things || ( $known && in_array( $input, self::LONG_TYPES, true ) ) || array_filter( $names, array( __CLASS__, 'is_harmless' ) ) ? 'text' : 'withheld';
 	}
 
 	/**
@@ -697,6 +702,20 @@ final class Forms {
 	private static function is_harmless( string $name ): bool {
 		$rest = preg_replace( self::HARMLESS_WORDS, '', $name, -1, $count );
 		return $count > 0 && '' === trim( (string) preg_replace( array( self::FILLER_WORDS, '/\p{N}+/u' ), '', (string) $rest ) );
+	}
+
+	/**
+	 * Whether a whole label asks for the name of a company, product or the
+	 * like. A mark or an "or" between the words may ask for a person as well,
+	 * and "of" is "or" in Dutch.
+	 */
+	private static function is_name_of_thing( string $label ): bool {
+		$label = rtrim( str_ireplace( array( '(required)', '(optional)' ), '', $label ), " \t\r\n:*?." );
+		if ( 1 !== preg_match( '/^(?:[\p{L}\p{M}\p{N}_ \'’]|(?<=\p{Ll})-(?=\p{Ll}))++$/u', $label ) || 0 !== preg_match( '/\b(?:and|or|y|e|o|ou|u|et|und|oder|en|naam of|of naam)\b/iu', $label ) ) {
+			return false;
+		}
+		$words = preg_replace( array( self::FILLER_WORDS, '/ {2,}/' ), array( '', ' ' ), (string) self::plain_name( $label ) );
+		return 1 === preg_match( self::THING_NAME, trim( (string) $words ) );
 	}
 
 	/**
