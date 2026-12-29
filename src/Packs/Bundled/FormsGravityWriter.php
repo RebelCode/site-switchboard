@@ -427,11 +427,12 @@ final class FormsGravityWriter implements FormsWriter {
 
 	public function uses( string $id ): array {
 		$out  = array();
-		$note = static function ( string $place, $node, bool $routes = false ) use ( &$out, $id ): void {
+		$note = static function ( string $place, $node, bool $routes = false, array $addresses = array() ) use ( &$out, $id ): void {
 			if ( self::mentions( $node, $id ) ) {
 				$out[] = array(
-					'place'  => $place,
-					'routes' => $routes,
+					'place'     => $place,
+					'routes'    => $routes,
+					'addresses' => $addresses,
 				);
 			}
 		};
@@ -453,9 +454,10 @@ final class FormsGravityWriter implements FormsWriter {
 			foreach ( (array) $this->form[ $part ] as $item ) {
 				$place = sprintf( $name, (string) ( $item['name'] ?? '' ) );
 				$note( $place, array_intersect_key( $item, $texts ) );
-				$note( $place, array_diff_key( $item, $texts ), true );
-				if ( 'field' === ( $item['toType'] ?? '' ) && (string) ( $item['to'] ?? '' ) === $id ) {
-					$note( $place, array( 'fieldId' => $id ), true );
+				$addresses = 'notifications' === $part ? $this->addresses( $item, $id ) : array();
+				$note( $place, array_diff_key( $item, $texts ), true, $addresses );
+				if ( self::goes_to( $item, $id ) ) {
+					$note( $place, array( 'fieldId' => $id ), true, $addresses );
 				}
 			}
 		}
@@ -464,6 +466,48 @@ final class FormsGravityWriter implements FormsWriter {
 		foreach ( is_array( $feeds ) ? $feeds : array() as $feed ) {
 			/* translators: %s: add-on name */
 			$note( sprintf( __( 'a feed of the add-on %s', 'site-switchboard' ), (string) ( $feed['addon_slug'] ?? '' ) ), $feed['meta'] ?? array() );
+		}
+		return $out;
+	}
+
+	/**
+	 * @param array<string,mixed> $mail
+	 */
+	private static function goes_to( array $mail, string $id ): bool {
+		return 'field' === ( $mail['toType'] ?? '' ) && (string) ( $mail['to'] ?? '' ) === $id;
+	}
+
+	/**
+	 * Who a notification goes to for each choice of a field, by the text of the choice.
+	 *
+	 * @param array<string,mixed> $mail
+	 * @return array<int|string,array<int,string>>
+	 */
+	private function addresses( array $mail, string $id ): array {
+		$rules = array();
+		foreach ( 'routing' === ( $mail['toType'] ?? '' ) ? (array) ( $mail['routing'] ?? array() ) : array() as $rule ) {
+			$rules[] = array( $rule, (string) ( $rule['email'] ?? '' ) );
+		}
+		foreach ( (array) ( $mail['conditionalLogic']['rules'] ?? array() ) as $rule ) {
+			$rules[] = array( $rule, current( FormsGravity::notifications( array( 'notifications' => array( $mail ) ) ) )['to'] );
+		}
+		$is_answer = self::goes_to( $mail, $id ) || self::mentions( array_intersect_key( $mail, array_flip( array( 'to', 'cc', 'bcc', 'replyTo' ) ) ), $id );
+		$choices   = $this->form['display_meta']['fields'][ $this->index( $id ) ]['choices'] ?? array();
+		$out       = array();
+		foreach ( is_array( $choices ) ? $choices : array() as $choice ) {
+			$text  = (string) ( $choice['text'] ?? '' );
+			$value = (string) ( $choice['value'] ?? $text );
+			$found = $is_answer ? array( $value ) : array();
+			foreach ( $rules as list( $rule, $address ) ) {
+				// Only these two compare with the whole value.
+				$is_other = in_array( $rule['operator'] ?? 'is', array( 'is', 'isnot' ), true ) && (string) ( $rule['value'] ?? '' ) !== $value;
+				if ( (string) ( $rule['fieldId'] ?? '' ) === $id && ! $is_other ) {
+					$found[] = $address;
+				}
+			}
+			if ( $found ) {
+				$out[ $text ] = array_values( array_unique( $found ) );
+			}
 		}
 		return $out;
 	}

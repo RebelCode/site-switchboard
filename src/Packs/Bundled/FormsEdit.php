@@ -376,8 +376,8 @@ final class FormsEdit {
 	private function change_field( array $change ): void {
 		$old = $this->field( $change );
 		$new = $this->checked( $change, $old['type'], $old );
-		if ( isset( $new['choices'] ) && $new['choices'] !== $old['choices'] && in_array( true, array_column( $this->writer->uses( $old['id'] ), 'routes' ), true ) ) {
-			$this->asks = true;
+		if ( isset( $new['choices'] ) && $new['choices'] !== $old['choices'] ) {
+			$this->route_choices( $old, array_diff( $old['choices'], $new['choices'] ) );
 		}
 		$this->writer->change_field( $old['id'], $new );
 		$names = array(
@@ -390,6 +390,26 @@ final class FormsEdit {
 		foreach ( array_intersect_key( $names, $new ) as $key => $name ) {
 			/* translators: 1: field label, 2: setting, such as "help text" */
 			$this->line( sprintf( __( 'Field "%1$s", %2$s', 'site-switchboard' ), $old['label'], $name ), $old[ $key ], $new[ $key ] );
+		}
+	}
+
+	/**
+	 * Asks where the choices of a field decide who gets an email, and says whose emails the choices that go were for.
+	 *
+	 * @param array<string,mixed> $field
+	 * @param array<int,string>   $gone
+	 */
+	private function route_choices( array $field, array $gone ): void {
+		foreach ( wp_list_filter( $this->writer->uses( $field['id'] ), array( 'routes' => true ) ) as $use ) {
+			$this->asks = true;
+			foreach ( array_intersect_key( $use['addresses'] ?? array(), array_flip( $gone ) ) as $choice => $addresses ) {
+				/* translators: 1: text of a choice, 2: such as: the notification "Admin", 3: email addresses */
+				$line          = sprintf( __( 'The choice "%1$s" decides who gets %2$s. This change affects %3$s.', 'site-switchboard' ), $choice, $use['place'], implode( ', ', $addresses ) );
+				$this->lines[] = $line;
+				if ( ! $this->is_hidden( $field['choices'] ) ) {
+					$this->told[] = $line;
+				}
+			}
 		}
 	}
 

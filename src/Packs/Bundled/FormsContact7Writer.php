@@ -555,11 +555,18 @@ final class FormsContact7Writer implements FormsWriter {
 
 	public function uses( string $id ): array {
 		$out   = array();
+		$goes  = array();
 		$tag   = '/\[(?:_raw_|_format_)?' . preg_quote( $id, '/' ) . '(?=[\s\]])/';
 		$parts = array(
 			'mail'   => array( 'recipient', 'additional_headers', 'sender' ),
 			'mail_2' => array( 'recipient', 'additional_headers', 'sender' ),
 		);
+		foreach ( wp_list_filter( $this->tags(), array( 'name' => $id ) ) as $field ) {
+			foreach ( $this->values( $field ) as $value ) {
+				$pair                                  = explode( '|', $value, 2 );
+				$goes[ self::choice_text( $value ) ][] = trim( end( $pair ) );
+			}
+		}
 		foreach ( array_diff_key( $this->form, array( 'title' => true ) ) as $property => $value ) {
 			if ( 'form' === $property ) {
 				continue;
@@ -579,8 +586,9 @@ final class FormsContact7Writer implements FormsWriter {
 				$named = isset( $parts[ $property ] ) || 'messages' === $property ? $tag : '/(?<![\w-])' . preg_quote( $id, '/' ) . '(?![\w-])/';
 				if ( 1 === preg_match( $named, $text ) ) {
 					$out[] = array(
-						'place'  => $place,
-						'routes' => in_array( $key, $parts[ $property ] ?? array(), true ),
+						'place'     => $place,
+						'routes'    => in_array( $key, $parts[ $property ] ?? array(), true ),
+						'addresses' => $goes,
 					);
 				}
 			}
