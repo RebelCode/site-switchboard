@@ -36,6 +36,9 @@ final class Redact {
 	/** Each byte that is not part of valid UTF-8. */
 	private const BAD_BYTE = '/(?:[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})(*SKIP)(*F)|./s';
 
+	/** A word with an at sign and a DEL, which is put in place of a bad byte. */
+	private const BROKEN_WORD = '/(?<![^\s<>"])(?=[^\s<>"\x7F]*+\x7F)(?=[^\s<>"@]*+@)[^\s<>"]++/u';
+
 	private const IPV4_TEXT  = '/(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)/';
 	private const IPV6_TEXT  = '/(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])/';
 
@@ -463,22 +466,15 @@ final class Redact {
 	/**
 	 * Where each email address starts, how long it is and how it reads with a
 	 * plain at sign and dots. They are looked for in a copy of the same length,
-	 * so the positions hold. A broken byte is read as Windows-1252: a letter
-	 * becomes a digit, which belongs to an address but can't lengthen its ending
-	 * into the next one, and anything else a space. Null when the text can't be
-	 * scanned.
+	 * so the positions hold. What a broken byte stood for can't be known, so a
+	 * word with one and an at sign is taken whole, and reads as nothing. Null
+	 * when the text can't be scanned.
 	 *
 	 * @return array<int,array{0:int,1:int,2:string}>|null
 	 */
 	private static function emails( string $text ): ?array {
 		if ( 1 !== preg_match( '//u', $text ) ) {
-			$text = preg_replace_callback(
-				self::BAD_BYTE,
-				static function ( array $byte ): string {
-					return 1 === preg_match( '/[\x8A\x8C\x8E\x9A\x9C\x9E\x9F\xC0-\xD6\xD8-\xF6\xF8-\xFF]/', $byte[0] ) ? '0' : ' ';
-				},
-				$text
-			);
+			$text = preg_replace( self::BAD_BYTE, "\x7F", $text );
 		}
 		$copy = null === $text ? null : preg_replace_callback(
 			self::AT,
@@ -494,15 +490,27 @@ final class Redact {
 			},
 			$copy
 		);
+		$out  = array();
+		$copy = null === $copy ? null : preg_replace_callback(
+			self::BROKEN_WORD,
+			static function ( array $word ) use ( &$out ): string {
+				$out[ $word[0][1] ] = array( $word[0][1], strlen( $word[0][0] ), '' );
+				return str_repeat( ' ', strlen( $word[0][0] ) );
+			},
+			$copy,
+			-1,
+			$count,
+			PREG_OFFSET_CAPTURE
+		);
 		if ( null === $copy || false === preg_match_all( self::EMAIL_TEXT, $copy, $found, PREG_OFFSET_CAPTURE ) ) {
 			return null;
 		}
-		$out = array();
 		foreach ( $found[0] as list( $match, $start ) ) {
-			$length = strlen( $match );
-			$out[]  = array( $start, $length, (string) preg_replace( array( self::AT, self::DOT ), array( '@', '.' ), substr( $text, $start, $length ) ) );
+			$length        = strlen( $match );
+			$out[ $start ] = array( $start, $length, (string) preg_replace( array( self::AT, self::DOT ), array( '@', '.' ), substr( $text, $start, $length ) ) );
 		}
-		return $out;
+		ksort( $out );
+		return array_values( $out );
 	}
 
 	private static function text( string $text ): string {

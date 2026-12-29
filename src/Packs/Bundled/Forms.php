@@ -58,7 +58,7 @@ final class Forms {
 
 	/** What a business form asks the name of, with that word: "company name", "nom de la société", "Produktname". */
 	private const THING      = '(?:company|organi[sz]ation|business|product|service|event|project|empresa|compania|organizacion|negocio|producto|servicio|evento|proyecto|companhia|organizacao|produto|servico|projeto|entreprise|societe|produit|evenement|projet|unternehmen|organisation|produkt|dienstleistung|veranstaltung|projekt|azienda|impresa|societa|organizzazione|prodotto|servizio|progetto|bedrijf|organisatie|dienst)';
-	private const THING_NAME = '/^(?:' . self::THING . '(?:s|en)? ?(?:name|nombre|nome|nom|naam)|(?:name|nombre|nome|nom|naam) ' . self::THING . 's?|firm(?:a|en) ?name|name firma)$/iu';
+	private const THING_NAME = '/^(?:(?:the|your|our|el|la|tu|su|o|a|seu|sua|le|votre|der|ihr|ihre|dein|il|tuo|tua|suo|sua|de|het|uw|je|jouw) )?(?:' . self::THING . '(?:s|en)? ?(?:name|nombre|nome|nom|naam)|firm(?:a|en) ?name|name of (?:(?:the|your|our) )?' . self::THING . '|name (?:der|des|ihrer|ihres) (?:firma|' . self::THING . 's?)|(?:nombre|nome|nom|naam) (?:de|del|do|da|du|di|della|dell|van)(?: (?:la|l|el|tu|su|seu|sua|tuo|tua|suo|votre|de|het|uw|je|jouw))? ' . self::THING . ')$/iu';
 
 	/** A date with a four digit year, which is neither a phone number nor part of a card. */
 	private const DATE = '(?<!\p{N})(?<!\p{N}[.\/-])(?:(?:19|20)\d\d[.\/-]\d\d?[.\/-]\d\d?|\d\d?[.\/-]\d\d?[.\/-](?:19|20)\d\d)(?![.\/-]?\p{N})';
@@ -705,17 +705,15 @@ final class Forms {
 	}
 
 	/**
-	 * Whether a whole label asks for the name of a company, product or the
-	 * like. A mark or an "or" between the words may ask for a person as well,
-	 * and "of" is "or" in Dutch.
+	 * Whether a whole label asks for the name of a company, product or the like
+	 * and says nothing else. A mark between the words may ask for a person too.
 	 */
 	private static function is_name_of_thing( string $label ): bool {
 		$label = rtrim( str_ireplace( array( '(required)', '(optional)' ), '', $label ), " \t\r\n:*?." );
-		if ( 1 !== preg_match( '/^(?:[\p{L}\p{M}\p{N}_ \'’]|(?<=\p{Ll})-(?=\p{Ll}))++$/u', $label ) || 0 !== preg_match( '/\b(?:and|or|y|e|o|ou|u|et|und|oder|en|naam of|of naam)\b/iu', $label ) ) {
+		if ( 1 !== preg_match( '/^(?:[\p{L}\p{M}\p{N}_ \'’]|(?<=\p{Ll})-(?=\p{Ll}))++$/u', $label ) ) {
 			return false;
 		}
-		$words = preg_replace( array( self::FILLER_WORDS, '/ {2,}/' ), array( '', ' ' ), (string) self::plain_name( $label ) );
-		return 1 === preg_match( self::THING_NAME, trim( (string) $words ) );
+		return 1 === preg_match( self::THING_NAME, trim( (string) self::plain_name( $label ) ) );
 	}
 
 	/**
