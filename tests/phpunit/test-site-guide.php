@@ -127,9 +127,20 @@ class Test_Site_Guide extends AbilitiesTestCase {
 
 		$this->assertStringContainsString( 'Built with the block editor.', $init['data']['result']['instructions'] );
 		$list = $this->mcp_rpc( $server, 'resources/list', array(), $session );
+		if ( 'woocommerce' === $this->expected_adapter() ) {
+			$this->assertSame( array(), $list['data']['result']['resources'], 'an adapter too old for resources offers the tool only' );
+			$this->assertStringContainsString( 'block editor', (string) wp_json_encode( $this->call_tool( array( $server, $session ) ) ) );
+			return;
+		}
 		$this->assertSame( array( SiteGuide::URI ), wp_list_pluck( $list['data']['result']['resources'], 'uri' ) );
 		$read = $this->mcp_rpc( $server, 'resources/read', array( 'uri' => SiteGuide::URI ), $session );
 		$this->assertSame( 'Built with the block editor.', $read['data']['result']['contents'][0]['text'] );
+	}
+
+	private function needs_resources(): void {
+		if ( 'woocommerce' === $this->expected_adapter() ) {
+			$this->markTestSkipped( 'The older adapter offers no resources.' );
+		}
 	}
 
 	/**
@@ -153,6 +164,7 @@ class Test_Site_Guide extends AbilitiesTestCase {
 	}
 
 	public function test_reading_the_resource_is_logged_like_the_tool_call(): void {
+		$this->needs_resources();
 		$connection = $this->connect();
 		$before     = $this->count_rows( 'audit', "event = 'tool_call'" );
 
@@ -162,6 +174,7 @@ class Test_Site_Guide extends AbilitiesTestCase {
 	}
 
 	public function test_reading_the_resource_counts_toward_the_call_limit(): void {
+		$this->needs_resources();
 		$this->hold_clock();
 		\RebelCode\SiteSwitchboard\Settings::update( array( 'calls_per_minute' => 2 ) );
 		$connection = $this->connect();
@@ -180,6 +193,7 @@ class Test_Site_Guide extends AbilitiesTestCase {
 		\RebelCode\SiteSwitchboard\Settings::update( array( 'kill_switch' => true ) );
 
 		$this->assertStringContainsString( 'block editor', (string) wp_json_encode( $this->call_tool( $connection ) ) );
+		$this->needs_resources();
 		$this->assertSame( 'Built with the block editor.', $this->read_resource( $connection )['result']['contents'][0]['text'] );
 	}
 
