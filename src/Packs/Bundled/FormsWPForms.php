@@ -101,10 +101,12 @@ final class FormsWPForms implements FormsSource {
 			'title'         => (string) $post->post_title,
 			'active'        => 'publish' === $post->post_status,
 			'changed'       => (string) $post->post_modified_gmt,
+			'description'   => (string) ( $data['settings']['form_desc'] ?? '' ),
+			'submit_text'   => (string) ( $data['settings']['submit_text'] ?? '' ),
 			'fields'        => $fields,
 			'notifications' => self::notifications( (array) ( $data['settings'] ?? array() ) ),
 			'confirmations' => self::confirmations( (array) ( $data['settings'] ?? array() ) ),
-			'raw'           => array( $post->post_title, $post->post_content ),
+			'raw'           => ( new FormsWPFormsWriter() )->stored( $form_id ),
 		);
 	}
 
@@ -139,6 +141,13 @@ final class FormsWPForms implements FormsSource {
 				$out['choices'][] = (string) ( $choice['label'] ?? '' );
 			}
 		}
+		$out += array_filter(
+			array(
+				'placeholder' => self::text( $field['placeholder'] ?? '' ),
+				'help'        => self::text( $field['description'] ?? '' ),
+			),
+			'strlen'
+		);
 		if ( ! empty( $field['conditional_logic'] ) && ! empty( $field['conditionals'] ) ) {
 			$groups = array();
 			foreach ( (array) $field['conditionals'] as $group ) {
@@ -158,10 +167,11 @@ final class FormsWPForms implements FormsSource {
 	 * @param array<string,mixed> $settings
 	 * @return array<int,array<string,mixed>>
 	 */
-	private static function notifications( array $settings ): array {
+	public static function notifications( array $settings ): array {
 		$out = array();
-		foreach ( (array) ( $settings['notifications'] ?? array() ) as $notification ) {
+		foreach ( (array) ( $settings['notifications'] ?? array() ) as $key => $notification ) {
 			$out[] = array(
+				'id'       => (string) $key,
 				'name'     => (string) ( $notification['notification_name'] ?? 'Default notification' ),
 				'active'   => ! empty( $settings['notification_enable'] ) && ( ! isset( $notification['enable'] ) || ! empty( $notification['enable'] ) ),
 				'to'       => (string) ( $notification['email'] ?? '' ),
@@ -179,10 +189,11 @@ final class FormsWPForms implements FormsSource {
 	 * @param array<string,mixed> $settings
 	 * @return array<int,array<string,mixed>>
 	 */
-	private static function confirmations( array $settings ): array {
+	public static function confirmations( array $settings ): array {
 		$out = array();
-		foreach ( (array) ( $settings['confirmations'] ?? array() ) as $confirmation ) {
+		foreach ( (array) ( $settings['confirmations'] ?? array() ) as $key => $confirmation ) {
 			$out[] = array(
+				'id'      => (string) $key,
 				'name'    => (string) ( $confirmation['name'] ?? '' ),
 				'active'  => true,
 				'type'    => (string) ( $confirmation['type'] ?? 'message' ),

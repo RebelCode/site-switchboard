@@ -52,7 +52,7 @@ final class FormsContact7 implements FormsSource {
 	}
 
 	public function form( int $form_id ): ?array {
-		$form = wpcf7_contact_form( $form_id );
+		$form = 'trash' === get_post_status( $form_id ) ? null : wpcf7_contact_form( $form_id );
 		if ( ! $form ) {
 			return null;
 		}
@@ -71,30 +71,43 @@ final class FormsContact7 implements FormsSource {
 			// Only the labels: the values behind them can be addresses, and a quiz holds its answers.
 			if ( in_array( $tag->basetype, self::WITH_CHOICES, true ) ) {
 				$field['choices'] = array_map( 'strval', (array) $tag->labels );
+			} elseif ( $tag->has_option( 'placeholder' ) || $tag->has_option( 'watermark' ) ) {
+				$field['placeholder'] = (string) ( $tag->values[0] ?? '' );
 			}
 			$fields[] = $field;
 		}
-		$messages = (array) $form->prop( 'messages' );
+		$buttons = wp_list_filter( $form->scan_form_tags(), array( 'type' => 'submit' ) );
 		return array(
 			'title'         => (string) $form->title(),
 			'active'        => true,
 			'changed'       => (string) get_post_field( 'post_modified_gmt', $form_id ),
+			'submit_text'   => $buttons ? (string) ( current( $buttons )->values[0] ?? '' ) : '',
 			'fields'        => $fields,
-			'notifications' => self::notifications( $form ),
-			'confirmations' => array(
-				array(
-					'name'    => 'Sent message',
-					'active'  => true,
-					'type'    => 'message',
-					'message' => (string) ( $messages['mail_sent_ok'] ?? '' ),
-				),
-			),
-			'raw'           => array( $form->title(), $form->get_properties() ),
+			'notifications' => self::notifications( $form->get_properties() ),
+			'confirmations' => self::confirmations( $form->get_properties() ),
+			'raw'           => ( new FormsContact7Writer() )->stored( $form_id ),
 		);
 	}
 
 	/**
-	 * The text of the label wrapped round each form tag.
+	 * @param array<string,mixed> $properties
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function confirmations( array $properties ): array {
+		return array(
+			array(
+				'id'      => 'mail_sent_ok',
+				'name'    => 'Sent message',
+				'active'  => true,
+				'type'    => 'message',
+				'message' => (string) ( $properties['messages']['mail_sent_ok'] ?? '' ),
+			),
+		);
+	}
+
+	/**
+	 * The text of the label wrapped round each form tag, or of the legend before
+	 * it. A consent field holds its own.
 	 *
 	 * @return array<string,string>
 	 */
@@ -109,17 +122,25 @@ final class FormsContact7 implements FormsSource {
 				$out[ $tag[1] ] = $text;
 			}
 		}
+		preg_match_all( '~<legend\b[^<>]*>(?<text>(?:(?!</legend>).)*)</legend>\s*\[[a-z_]+\*?\s+(?<name>[A-Za-z][\w:.-]*)~is', $template, $legends, PREG_SET_ORDER );
+		preg_match_all( '~\[acceptance\*?\s+(?<name>[A-Za-z][\w:.-]*)[^\[\]]*\](?<text>[^\[]*)\[/acceptance\*?\]~', $template, $consents, PREG_SET_ORDER );
+		foreach ( array_merge( $legends, $consents ) as $found ) {
+			$text = trim( (string) preg_replace( '/\s+/', ' ', wp_strip_all_tags( $found['text'] ) ) );
+			if ( '' !== $text ) {
+				$out[ $found['name'] ] = $text;
+			}
+		}
 		return $out;
 	}
 
 	/**
-	 * @param \WPCF7_ContactForm $form
+	 * @param array<string,mixed> $properties
 	 * @return array<int,array<string,mixed>>
 	 */
-	private static function notifications( $form ): array {
+	public static function notifications( array $properties ): array {
 		$out = array();
 		foreach ( array( 'mail' => 'Mail', 'mail_2' => 'Mail (2)' ) as $property => $name ) {
-			$mail = (array) $form->prop( $property );
+			$mail = (array) ( $properties[ $property ] ?? array() );
 			if ( ! $mail ) {
 				continue;
 			}
@@ -130,6 +151,7 @@ final class FormsContact7 implements FormsSource {
 				}
 			}
 			$out[] = array(
+				'id'       => $property,
 				'name'     => $name,
 				'active'   => 'mail' === $property || ! empty( $mail['active'] ),
 				'to'       => (string) ( $mail['recipient'] ?? '' ),
