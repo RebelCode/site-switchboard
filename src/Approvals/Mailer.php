@@ -317,13 +317,16 @@ final class Mailer {
 		if ( FormsEntries::TOOL === ( $row['ability'] ?? '' ) && isset( $clean['note'] ) ) {
 			$clean['note'] = __( '[on the Approvals screen]', 'site-switchboard' );
 		}
-		if ( Registry::PREFIX . 'update-form' === ( $row['ability'] ?? '' ) && is_array( $clean['changes'] ?? null ) ) {
-			foreach ( $clean['changes'] as $at => $change ) {
-				if ( is_string( $change['url'] ?? null ) ) {
-					// As on the card: what an address passes on is on the Approvals screen only.
-					$clean['changes'][ $at ]['url'] = Forms::bare_address( $change['url'] );
+		if ( is_array( $clean ) && in_array( $row['ability'] ?? '', array( Registry::PREFIX . 'create-form', Registry::PREFIX . 'update-form' ), true ) ) {
+			array_walk_recursive(
+				$clean,
+				static function ( &$value, $key ): void {
+					if ( 'url' === $key && is_string( $value ) ) {
+						// As on the card: what an address passes on is on the Approvals screen only.
+						$value = Forms::bare_address( $value );
+					}
 				}
-			}
+			);
 		}
 		return is_string( $clean ) ? $clean : (string) wp_json_encode( $clean, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 	}

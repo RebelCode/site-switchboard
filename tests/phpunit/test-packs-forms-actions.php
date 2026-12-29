@@ -904,9 +904,18 @@ class Test_Packs_Forms_Actions extends AbilitiesTestCase {
 		}
 	}
 
-	public function test_an_approval_email_leaves_out_what_a_new_redirect_passes_on(): void {
+	/**
+	 * @testWith ["update-form"]
+	 *           ["create-form"]
+	 */
+	public function test_an_approval_email_leaves_out_what_a_new_redirect_passes_on( string $tool ): void {
+		$url   = 'https://elsewhere.example.org/other?secret=1#mark';
 		$id    = $this->form( 'gravity-forms' );
-		$asked = $this->assertRefused( 'approval_required', $this->run_ability( 'update-form', array( 'plugin' => 'gravity-forms', 'form_id' => $id, 'expected' => $this->version( 'gravity-forms', $id ), 'changes' => array( array( 'action' => 'confirmation', 'confirmation' => 'c2', 'url' => 'https://elsewhere.example.org/other?secret=1#mark' ) ) ) ) );
+		$input = array(
+			'update-form' => array( 'plugin' => 'gravity-forms', 'form_id' => $id, 'expected' => $this->version( 'gravity-forms', $id ), 'changes' => array( array( 'action' => 'confirmation', 'confirmation' => 'c2', 'url' => $url ) ) ),
+			'create-form' => array( 'plugin' => 'gravity-forms', 'title' => 'New', 'fields' => array( array( 'type' => 'text', 'label' => 'Name' ) ), 'confirmation' => array( 'url' => $url ) ),
+		);
+		$asked = $this->assertRefused( 'approval_required', $this->run_ability( $tool, $input[ $tool ] ) );
 		$this->assertStringContainsString( 'other?secret=1#mark', wp_json_encode( $this->card( $asked )['lists'], JSON_UNESCAPED_SLASHES ) );
 		$email = Mailer::email_preview( Guard::get_approval( (int) $asked->get_error_data()['approval_id'] ) );
 		$this->assertStringContainsString( '"url": "https://elsewhere.example.org/other"', $email['text'] );
