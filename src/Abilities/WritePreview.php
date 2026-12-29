@@ -194,7 +194,11 @@ final class WritePreview {
 			// wp_insert_post() holds back a date that is at least a minute ahead, and publishes the rest.
 			$date     = (int) strtotime( $post->post_date_gmt . ' UTC' );
 			$later    = $date - time() >= MINUTE_IN_SECONDS;
-			$title    = $later ? __( 'Schedule a post, so visitors see it later', 'site-switchboard' ) : __( 'Publish a post, so visitors see it', 'site-switchboard' );
+			if ( ! $later ) {
+				$title = __( 'Publish a post, so visitors see it', 'site-switchboard' );
+			} elseif ( 'future' !== $post->post_status ) {
+				$title = __( 'Schedule a post, so visitors see it later', 'site-switchboard' );
+			}
 			$facts[]  = array(
 				__( 'Goes live', 'site-switchboard' ),
 				$later

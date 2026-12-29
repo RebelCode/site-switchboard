@@ -423,6 +423,7 @@ class Test_Write_Preview extends SiteBuildingTestCase {
 		$date = gmdate( 'Y-m-d H:i:s', time() + WEEK_IN_SECONDS );
 		foreach ( array( 'draft' => array( 'status' => 'publish' ), 'future' => array( 'title' => 'Winter sale' ) ) as $status => $change ) {
 			$id   = $this->draft( array( 'post_status' => $status, 'post_date' => get_date_from_gmt( $date ), 'post_date_gmt' => $date ) );
+			$this->assertSame( 'draft' === $status ? 'Schedule a post, so visitors see it later' : 'Change a post', $this->card( 'update-post', array( 'post_id' => $id ) + $change )['title'], $status );
 			$this->assertSame( $status, get_post_status( $id ) );
 			$card = $this->card( 'update-post', array( 'post_id' => $id ) + $change );
 			$when = wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), strtotime( $date . ' UTC' ) );
