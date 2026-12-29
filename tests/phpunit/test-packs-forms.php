@@ -1107,6 +1107,8 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 		$typed['apart']   = 'exp 12/27, cvv 987, then 4111 1111 1111 1111';
 		$typed['unknown'] = 'number 1234 5678 1234 5670';
 		$typed['mir']     = '2200 0000 0000 0004 then 9';
+		$typed['arabic']  = 'then ٤١١١ ١١١١ ١١١١ ١١١١, ١٢٣';
+		$typed['wide']    = '４１１１ １１１１ 1111 1111';
 		$typed['failing'] = 'order 1122 1122 1122 1122';
 		$typed['normal']  = 'Booked for 12/03/2027, the price was 1,250.00 EUR.';
 		$fields           = array();
@@ -1128,7 +1130,7 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 				$this->assertSame( $typed[ $label ], $value, $label );
 				continue;
 			}
-			$this->assertDoesNotMatchRegularExpression( '/[0-9]/', $value, $label );
+			$this->assertDoesNotMatchRegularExpression( '/\p{Nd}/u', $value, $label );
 		}
 	}
 

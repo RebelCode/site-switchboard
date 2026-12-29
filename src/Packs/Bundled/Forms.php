@@ -858,11 +858,13 @@ final class Forms {
 			return true;
 		}
 		foreach ( array_merge( array( $text ), $lines ) as $line ) {
-			if ( false === preg_match_all( '/[0-9](?:[\s\p{Z}\p{Pd}.]*+[0-9])*+/u', $line, $runs ) ) {
+			if ( false === preg_match_all( '/\p{Nd}(?:[\s\p{Z}\p{Pd}.]*+\p{Nd})*+/u', $line, $runs ) ) {
 				return true;
 			}
 			foreach ( $runs[0] as $run ) {
-				if ( self::is_card_run( (string) preg_replace( '/[^0-9]/', '', $run ) ) ) {
+				$digits = (string) preg_replace( '/\P{Nd}+/u', '', $run );
+				// Digits of another script can't be put through the check, so a long run of them is taken for a card.
+				if ( 1 === preg_match( '/[^0-9]/', $digits ) ? 1 === preg_match( '/\p{Nd}{13}/u', $digits ) : self::is_card_run( $digits ) ) {
 					return true;
 				}
 			}
