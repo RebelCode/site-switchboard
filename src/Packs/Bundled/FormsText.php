@@ -14,17 +14,17 @@ defined( 'ABSPATH' ) || exit;
  */
 final class FormsText {
 
-	private const INLINE = array( 'a', 'abbr', 'b', 'br', 'code', 'em', 'i', 'small', 'span', 'strong', 'sub', 'sup', 'u' );
+	/** What a text may hold, without attributes, besides links. */
+	private const INLINE = 'strong|b|em|i|u';
+	private const BLOCKS = 'p|br|ul|ol|li|h2|h3|h4|blockquote';
 
-	/** Elements that would change what a form does or loads, some of which other plugins allow in posts. */
-	private const NEVER = array( 'form', 'input', 'button', 'select', 'option', 'textarea', 'fieldset', 'legend', 'label', 'script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'link', 'meta', 'base' );
+	/** Elements whose content is not read as HTML, so that an opening tag of the owner would change what is written behind it. */
+	private const RAW = 'script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext|svg|math|template';
 
-	/** Elements that end a line or a word where they stand. */
-	private const BREAKS = 'address|article|aside|blockquote|br|caption|d[dlt]|div|figcaption|figure|footer|h[1-6]|header|hr|img|li|main|nav|ol|p|pre|section|t[dhr]|table|tbody|tfoot|thead|ul';
+	/** Comments, tags, and what only starts like one. */
+	private const MARKUP = '~<!--.*?-->|<[a-z/!?](?:"[^"]*"|\'[^\']*\'|[^\'">])*+>|<[a-z/!?]~is';
 
-	private const HTML_TAG = '~<([a-z/!?][^\s<>"\'/]*)(?:"[^"]*"|\'[^\']*\'|[^\'">])*+>~i';
-
-	private const ATTRIBUTE = '~([^\s"\'<>/=]+)\s*=\s*("[^"]*"|\'[^\']*\'|[^\s"\'>]+)~';
+	private const LINK = '~^<a\s+href=(["\'])((?:https?://|mailto:|tel:)[^\x00-\x20"\'<>\\\\{}\[\]\x7F-\xFF]+)\1\s*>$~iD';
 
 	/** Characters that don't show or that turn the direction of the text round them. */
 	private const HIDDEN = '\x00-\x08\x0B-\x1F\x7F\x{85}\x{2028}-\x{202E}\x{2066}-\x{2069}';
@@ -54,24 +54,30 @@ final class FormsText {
 	}
 
 	/**
-	 * Text with the HTML a post may hold, or on one line only what fits in a label.
+	 * Text with a few plain elements, or on one line only those that fit in a
+	 * label. Any other stays only as the owner wrote it, byte for byte.
 	 */
 	public static function rich( string $text, string $old, string $what, bool $one_line ): string {
 		$text = str_replace( array( "\r\n", "\r" ), "\n", $text );
 		self::check( $text, $old, $what, ! $one_line );
-		$allowed = array();
-		foreach ( wp_kses_allowed_html( 'post' ) as $tag => $attributes ) {
-			if ( ! in_array( $tag, self::NEVER, true ) && ( ! $one_line || in_array( $tag, self::INLINE, true ) ) ) {
-				$allowed[ $tag ] = is_array( $attributes ) ? array_diff_key( $attributes, array_flip( preg_grep( '/^on/i', array_keys( $attributes ) ) ) ) : $attributes;
+		$names = self::INLINE . ( $one_line ? '|br' : '|' . self::BLOCKS );
+		// Only what the agent was shown: anything else it can only have guessed.
+		$shown = self::markup( self::decoded( Forms::safe_text( $old ) ) );
+		foreach ( array( array( $text, $old ), array( self::decoded( $text ), self::decoded( $old ) ) ) as list( $read, $before ) ) {
+			$before = self::markup( $before );
+			foreach ( self::markup( $read ) as $element ) {
+				$is_plain = 1 === preg_match( '~^</?(?:' . $names . ')\s*/?>$|^</a\s*>$~iD', $element ) || ( 1 === preg_match( self::LINK, $element, $link ) && false === strpbrk( rawurldecode( self::decoded( $link[2] ) ), '{}[]' ) );
+				$is_owned = '>' === substr( $element, -1 ) && 1 !== preg_match( '~^</?(?:' . self::RAW . ')\b~i', $element ) && in_array( $element, $before, true ) && in_array( self::decoded( $element ), $shown, true );
+				if ( ! $is_plain && ! $is_owned ) {
+					/* translators: 1: part of a form, such as "message", 2: name of an HTML element, 3: list of HTML elements */
+					self::refuse( 'unsafe_html', sprintf( __( 'The %1$s holds the HTML element "%2$s" in a way that can\'t be written here. It takes %3$s without attributes, and links with only an href that starts with http://, https://, mailto: or tel: and holds no tag. What the text already has can stay exactly as it is, and anything else can be added in the form editor.', 'site-switchboard' ), $what, trim( (string) strtok( $element, " \t\n>" ), '</' ), str_replace( '|', ', ', $names ) ) );
+				}
 			}
 		}
-		foreach ( array( $text, self::decoded( $text ) ) as $read ) {
-			if ( false !== strpos( $read, '<!--' ) || self::plainly( wp_kses( $read, $allowed ) ) !== self::plainly( $read ) ) {
-				/* translators: %s: part of a form, such as "message" */
-				self::refuse( 'unsafe_html', sprintf( __( 'The %s holds HTML that can\'t be used there, such as a script, an event handler, a form control or an unusual attribute. Use plain text or simple tags such as strong, em and a.', 'site-switchboard' ), $what ) );
-			}
-		}
-		if ( self::plainly( force_balance_tags( $text ) ) !== self::plainly( $text ) ) {
+		$plainly = static function ( string $html ): string {
+			return strtolower( self::whole( preg_replace( array( '~\s*/?>~', '~\s+~' ), array( '>', ' ' ), self::decoded( $html ) ) ) );
+		};
+		if ( $plainly( force_balance_tags( $text ) ) !== $plainly( $text ) ) {
 			/* translators: %s: part of a form, such as "message" */
 			self::refuse( 'unbalanced_html', sprintf( __( 'The HTML in the %s has a tag that is not closed or not opened.', 'site-switchboard' ), $what ) );
 		}
@@ -118,10 +124,9 @@ final class FormsText {
 	}
 
 	/**
-	 * Every place where a form or mail tag stands in an attribute, or in one word
-	 * with a web address or a second tag. What the tag stands for would be sent
-	 * to that address when the text is opened, and a tag can hold an address too,
-	 * such as the title of the form.
+	 * Every place where a form or mail tag stands in one word with a web address
+	 * or a second tag, or inside square brackets. What the tag stands for would
+	 * be sent to that address, or choose a shortcode.
 	 *
 	 * @param string $mark The character that opens a tag.
 	 * @return array<int,string> To compare with the places in another text.
@@ -130,30 +135,11 @@ final class FormsText {
 		$out = array();
 		$end = '{' === $mark ? '}' : ']';
 		foreach ( array_unique( array( $text, self::decoded( $text ), rawurldecode( self::decoded( $text ) ) ) ) as $read ) {
-			$read = self::whole(
-				preg_replace_callback(
-					self::HTML_TAG,
-					static function ( array $html ) use ( $mark, &$out ): string {
-						$rest = self::whole(
-							preg_replace_callback(
-								self::ATTRIBUTE,
-								static function ( array $attribute ) use ( $mark, &$out ): string {
-									if ( false !== strpos( $attribute[2], $mark ) ) {
-										$out[] = strtolower( $attribute[1] ) . '=' . trim( $attribute[2], '"\'' );
-									}
-									return '';
-								},
-								$html[0]
-							)
-						);
-						if ( false !== strpos( $rest, $mark ) ) {
-							$out[] = $html[0];
-						}
-						return self::space_for( $html[1] );
-					},
-					self::folded( self::with_plain_tags( $read, $mark ), '' )
-				)
-			);
+			$read = self::without_markup( self::folded( self::with_plain_tags( $read, $mark ), '' ), '' );
+			// Where tags are brackets themselves, one inside another is no tag the tool writes.
+			if ( '{' === $mark && false !== preg_match_all( '/\[[^\]]*/', $read, $brackets ) ) {
+				array_push( $out, ...preg_grep( '/\{/', $brackets[0] ) );
+			}
 			foreach ( explode( ' ', self::whole( preg_replace( '/[\s<>]+/', ' ', $read ) ) ) as $word ) {
 				if ( false === strpos( $word, $mark ) ) {
 					continue;
@@ -168,52 +154,41 @@ final class FormsText {
 	}
 
 	/**
-	 * Every word of a text and its attributes that still looks like an address
-	 * when the complete addresses of this site are taken out.
+	 * Every word of a text and its links that still looks like an address when
+	 * the complete addresses of this site are taken out.
 	 *
 	 * @param string $mark The character that opens a tag.
 	 * @return array<int,string>
 	 */
 	public static function outside_addresses( string $text, string $mark ): array {
-		$out = array();
+		$out   = array();
+		$text  = self::with_plain_tags( self::decoded( $text ), $mark );
+		$links = implode( ' ', (array) preg_replace( self::LINK, '$2', preg_grep( self::LINK, self::markup( $text ) ) ) );
 		// Some programs read an address across an inline tag or a character that doesn't show, others end it there.
 		foreach ( array( '', ' ' ) as $gap ) {
-			$parts   = array();
-			$parts[] = self::whole(
-				preg_replace_callback(
-					self::HTML_TAG,
-					static function ( array $html ) use ( $gap, &$out, &$parts ): string {
-						$parts[] = self::whole(
-							preg_replace_callback(
-								self::ATTRIBUTE,
-								static function ( array $attribute ) use ( &$out, &$parts ): string {
-									// Browsers read an address without its line breaks and tabs.
-									$value = self::whole( preg_replace( '/[\x00-\x1F]+/', '', trim( $attribute[2], '"\'' ) ) );
-									if ( false !== strpos( $value, '@' ) ) {
-										$out[] = $value;
-									} else {
-										$parts[] = $value;
-									}
-									return '';
-								},
-								$html[0]
-							)
-						);
-						return '' === $gap ? self::space_for( $html[1] ) : $gap;
-					},
-					self::folded( self::with_plain_tags( self::decoded( $text ), $mark ), $gap )
-				)
-			);
-			foreach ( $parts as $part ) {
-				foreach ( explode( ' ', self::whole( preg_replace( '/[\s<>"\']+/', ' ', self::without_own_addresses( $part ) ) ) ) as $word ) {
-					$word = trim( $word, '().,;:!?[]{}' );
-					if ( self::has_address( $word ) ) {
-						$out[] = $word;
-					}
+			$read = self::without_own_addresses( self::without_markup( self::folded( $text, $gap ), $gap ) . ' ' . $links );
+			foreach ( explode( ' ', self::whole( preg_replace( '/[\s<>"\']+/', ' ', $read ) ) ) as $word ) {
+				$word = trim( $word, '().,;:!?[]{}' );
+				if ( self::has_address( $word ) ) {
+					$out[] = $word;
 				}
 			}
 		}
 		return array_values( array_unique( $out ) );
+	}
+
+	/**
+	 * @return array<int,string>
+	 */
+	private static function markup( string $text ): array {
+		return false === preg_match_all( self::MARKUP, $text, $found ) ? array( self::whole( null ) ) : $found[0];
+	}
+
+	/**
+	 * The text a reader sees, where only some elements part two words.
+	 */
+	private static function without_markup( string $text, string $gap ): string {
+		return self::whole( preg_replace( self::MARKUP, $gap, self::whole( preg_replace( '~</?(?:' . self::BLOCKS . ')\s*/?>~i', ' ', $text ) ) ) );
 	}
 
 	/**
@@ -244,13 +219,6 @@ final class FormsText {
 	private static function has_address( string $text ): bool {
 		$schemes = implode( '|', array_map( 'preg_quote', array_merge( wp_allowed_protocols(), array( 'data', 'javascript' ) ) ) );
 		return 0 !== preg_match( '~//|www\.|\b(?:' . $schemes . '):|[\p{L}\p{M}\p{N}\p{S}-]\.[\p{L}\p{M}]{2,}|\d{1,3}(?:\.\d{1,3}){3}~iu', $text );
-	}
-
-	/**
-	 * What stands for an HTML tag in the text a reader sees: only some of them part two words.
-	 */
-	private static function space_for( string $element ): string {
-		return 1 === preg_match( '~^/?(?:' . self::BREAKS . ')$~i', $element ) ? ' ' : '';
 	}
 
 	/**
@@ -305,23 +273,5 @@ final class FormsText {
 			$text = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 		}
 		return $text;
-	}
-
-	/**
-	 * Without the differences wp_kses() and force_balance_tags() make to HTML
-	 * they leave alone, the order of an image's attributes among them.
-	 */
-	private static function plainly( string $html ): string {
-		return self::whole(
-			preg_replace_callback(
-				self::HTML_TAG,
-				static function ( array $tag ): string {
-					preg_match_all( self::ATTRIBUTE, $tag[0], $attributes );
-					sort( $attributes[0], SORT_STRING );
-					return self::whole( preg_replace( array( self::ATTRIBUTE, '~\s+~' ), '', $tag[0] ) ) . implode( ' ', $attributes[0] );
-				},
-				self::whole( preg_replace( array( '~\s*/?>~', '~\'~', '~\s+~' ), array( '>', '"', ' ' ), trim( self::decoded( $html ) ) ) )
-			)
-		);
 	}
 }

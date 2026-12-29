@@ -121,7 +121,7 @@ final class FormsWrites {
 			'name'     => $text( 200 ),
 			'to'       => array( 'description' => __( 'All recipients. Each is one bare address, {admin_email} or {field:ID} of an email field.', 'site-switchboard' ) ) + $addresses,
 			'subject'  => $text( 500 ),
-			'message'  => $text( 20000, __( 'Can hold {all_fields}, {field:ID}, {form_title}, {date} and {site_name}.', 'site-switchboard' ) ),
+			'message'  => $text( 20000, __( 'Text or simple HTML. Can hold {all_fields}, {field:ID} and {date}.', 'site-switchboard' ) ),
 			'reply_to' => $text( 254, __( 'One address, {admin_email}, {field:ID} of an email field, or empty for none.', 'site-switchboard' ) ),
 		);
 		$confirmation = array(

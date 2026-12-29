@@ -150,7 +150,7 @@ interface FormsWriter {
 	/**
 	 * The plugin's own way to write a tag.
 	 *
-	 * @param string $name field, all_fields, form_title, date, site_name or admin_email.
+	 * @param string $name field, all_fields, date or admin_email.
 	 */
 	public function tag( string $name, string $field = '' ): string;
 
@@ -158,7 +158,7 @@ interface FormsWriter {
 	public function tag_mark(): string;
 
 	/**
-	 * Every tag a text may hold, as tag() writes it: the form's own fields, its title, the date and the site's name.
+	 * Every tag a text may hold, as tag() writes it: the form's own fields, all of them at once where the plugin has that, and the date.
 	 *
 	 * @return array<int,string>
 	 */

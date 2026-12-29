@@ -659,9 +659,7 @@ final class FormsContact7Writer implements FormsWriter {
 		}
 		$tags = array(
 			'field'       => '[' . $field . ']',
-			'form_title'  => '[_contact_form_title]',
 			'date'        => '[_date]',
-			'site_name'   => '[_site_title]',
 			'admin_email' => '[_site_admin_email]',
 		);
 		return $tags[ $name ];
@@ -672,7 +670,7 @@ final class FormsContact7Writer implements FormsWriter {
 	}
 
 	public function own_tags(): array {
-		$tags = array( $this->tag( 'form_title' ), $this->tag( 'date' ), $this->tag( 'site_name' ) );
+		$tags = array( $this->tag( 'date' ) );
 		foreach ( \WPCF7_FormTagsManager::get_instance()->scan( (string) $this->form['form'] ) as $tag ) {
 			if ( '' !== $tag['name'] ) {
 				$tags[] = $this->tag( 'field', $tag['name'] );

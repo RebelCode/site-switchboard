@@ -587,9 +587,6 @@ final class FormsGravityWriter implements FormsWriter {
 			$other = array( 'user', 'entry', 'custom_field', 'embed_post', 'embed_url', 'referer' );
 			return '{' . ( in_array( strtolower( $label ), $other, true ) ? '' : $label ) . ':' . $field . '}';
 		}
-		if ( 'site_name' === $name ) {
-			return str_replace( array( '{', '[' ), '', FormsText::decoded( get_bloginfo( 'name' ) ) );
-		}
 		return 'date' === $name ? '{date_mdy}' : '{' . $name . '}';
 	}
 
@@ -598,7 +595,7 @@ final class FormsGravityWriter implements FormsWriter {
 	}
 
 	public function own_tags(): array {
-		$tags = array( $this->tag( 'all_fields' ), $this->tag( 'form_title' ), $this->tag( 'date' ) );
+		$tags = array( $this->tag( 'all_fields' ), $this->tag( 'date' ) );
 		foreach ( $this->fields() as $field ) {
 			if ( ! in_array( $field['own_type'], self::SECRET, true ) ) {
 				$tags[] = $this->tag( 'field', $field['id'] );

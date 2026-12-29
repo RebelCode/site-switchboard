@@ -549,9 +549,8 @@ final class FormsWPFormsWriter implements FormsWriter {
 
 	public function tag( string $name, string $field = '' ): string {
 		$tags = array(
-			'field'      => '{field_id="' . $field . '"}',
-			'form_title' => '{form_name}',
-			'date'       => '{date format="' . str_replace( array( '"', '{', '}' ), '', (string) get_option( 'date_format' ) ) . '"}',
+			'field' => '{field_id="' . $field . '"}',
+			'date'  => '{date format="' . str_replace( array( '"', '{', '}' ), '', (string) get_option( 'date_format' ) ) . '"}',
 		);
 		return $tags[ $name ] ?? '{' . $name . '}';
 	}
@@ -561,7 +560,7 @@ final class FormsWPFormsWriter implements FormsWriter {
 	}
 
 	public function own_tags(): array {
-		$tags = array( $this->tag( 'all_fields' ), $this->tag( 'form_title' ), $this->tag( 'date' ), $this->tag( 'site_name' ) );
+		$tags = array( $this->tag( 'all_fields' ), $this->tag( 'date' ) );
 		foreach ( $this->fields() as $field ) {
 			if ( ! in_array( $field['own_type'], array( 'password', 'credit-card' ), true ) ) {
 				$tags[] = $this->tag( 'field', $field['id'] );

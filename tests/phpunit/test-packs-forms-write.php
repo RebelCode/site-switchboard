@@ -367,6 +367,7 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 	public function test_create_sends_to_the_admin_address_and_replies_to_the_visitor( string $plugin ): void {
 		$this->need( $plugin );
 		$made = $this->assertOk( $this->create( $plugin ) );
+		$this->assertSame( 'New submission from Contact us', $this->read( $plugin, $made['form_id'] )['notifications'][0]['subject'] );
 		$form = $this->whole( $plugin, $made['form_id'] );
 		if ( 'gravity-forms' === $plugin ) {
 			$mail = current( $form['notifications'] );
@@ -492,16 +493,16 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 		$form    = array( 'action' => 'form', 'title' => 'New title', 'submit_text' => 'Go' ) + ( 'contact-form-7' === $plugin ? array() : array( 'description' => 'Two <strong>words</strong>' ) );
 		$changes = array(
 			$form,
-			array( 'action' => 'notification', 'notification' => $this->id_of( $plugin, 'mail' ), 'subject' => 'Hi from {site_name}', 'message' => "Of {field:" . $this->id_of( $plugin, 'email' ) . "}\n{form_title}" ),
+			array( 'action' => 'notification', 'notification' => $this->id_of( $plugin, 'mail' ), 'subject' => 'Hi from us', 'message' => 'Of {field:' . $this->id_of( $plugin, 'email' ) . "}\n{all_fields}" ),
 			array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ), 'message' => 'Thanks, <em>talk soon</em>' ),
 		);
 		$result  = $this->assertOk( $this->update( $plugin, $id, $changes ) );
 		$now     = $this->read( $plugin, $id );
 		$this->assertSame( array( 'New title', 'Go' ), array( $now['title'], $now['submit_text'] ) );
 		$tags = array(
-			'gravity-forms'  => "Of {Email:2}\n{form_title}",
-			'contact-form-7' => "Of [your-email]\n[_contact_form_title]",
-			'wpforms'        => "Of {field_id=\"2\"}\n{form_name}",
+			'gravity-forms'  => "Of {Email:2}\n{all_fields}",
+			'contact-form-7' => "Of [your-email]\nYour name: [your-name]\nEmail: [your-email]\nTeam: [team]\nMessage: [your-message]",
+			'wpforms'        => "Of {field_id=\"2\"}\n{all_fields}",
 		);
 		$this->assertSame( $tags[ $plugin ], $now['notifications'][0]['message'] );
 		$this->assertSame( 'Thanks, <em>talk soon</em>', $now['confirmations'][0]['message'] );
@@ -949,6 +950,13 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 			'<p style="background:url(https://other.example/%s)">a</p>',
 			'&lt;img src="https://other.example/?e=%s"&gt;',
 			'<img src="https://other.example/?e=&#123;field:' . $this->id_of( $plugin, 'email' ) . '&#125;%s">',
+			'<p style="background:url(https\3a //other.example/%s)">a</p>',
+			'<p style="background:url(\2f\2f other\2e example/%s)">a</p>',
+			'<style>p{background:url(https://other.example/%s)}</style>',
+			'<table background="https://other.example/%s"><tr><td>a</td></tr></table>',
+			'<a href="https://other.example/?e=%s">a</a>',
+			'<a href="https://other.example/?e=%%7Bfield:2%%7D%s">a</a>',
+			'<a href="https://example.org/?e=%s">a</a>',
 			'https://other.example/?e=%s',
 			'https&#58;//other.example/?e=%s',
 			'https://other.example/?e=<b>%s</b>',
@@ -965,7 +973,6 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 		foreach ( $texts as $text ) {
 			foreach ( array( $field, '{all_fields}', $this->own_tag( $plugin ) ) as $tag ) {
 				$full = sprintf( $text, $tag );
-				$this->assertNotSame( array(), FormsText::tagged_places( $full, $tag[0] ), $full );
 				foreach ( array( $mail, $end ) as $change ) {
 					$result = $this->update( $plugin, $id, array( $change + array( 'message' => $full ) ) );
 					$this->assertWPError( $result, $full );
@@ -988,9 +995,9 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 	/** @dataProvider plugins */
 	public function test_only_tags_as_the_tool_writes_them_are_taken( string $plugin ): void {
 		$tags = array(
-			'gravity-forms'  => array( '{today:\h\t\t\p\s\:\/\/\o\t\h\e\r\.\e\x\a\m\p\l\e\/}', '{today:format:Y}', '{today}', '{date_created:Y}', '{date_dmy}', '{date_mdy:x}', '{Email:2:value}', '{Other:2}', '{all_fields:value}', '{form_id}' ),
-			'contact-form-7' => array( '[_format_date "\h\t\t\p\s\:\/\/\o\t\h\e\r\.\e\x\a\m\p\l\e\/"]', '[_date "Y"]', '[_time]', '[_raw_your-email]', '[your-email "x"]', '[_format_your-email "Y"]', '[_site_url]' ),
-			'wpforms'        => array( '{date format="\h\t\t\p\s\:\/\/\o\t\h\e\r\.\e\x\a\m\p\l\e\/"}', '{date format="Y"}', '{date format=""}', '{field_value_id="2"}', '{field_id="2|x"}', '{form_id}' ),
+			'gravity-forms'  => array( '{today:\h\t\t\p\s\:\/\/\o\t\h\e\r\.\e\x\a\m\p\l\e\/}', '{today:format:Y}', '{today}', '{date_created:Y}', '{date_dmy}', '{date_mdy:x}', '{Email:2:value}', '{Other:2}', '{all_fields:value}', '{form_id}', '{form_title}' ),
+			'contact-form-7' => array( '[_format_date "\h\t\t\p\s\:\/\/\o\t\h\e\r\.\e\x\a\m\p\l\e\/"]', '[_date "Y"]', '[_time]', '[_raw_your-email]', '[your-email "x"]', '[_format_your-email "Y"]', '[_site_url]', '[_site_title]', '[_contact_form_title]', '{form_title}', '{site_name}', '{field:99}' ),
+			'wpforms'        => array( '{date format="\h\t\t\p\s\:\/\/\o\t\h\e\r\.\e\x\a\m\p\l\e\/"}', '{date format="Y"}', '{date format=""}', '{field_value_id="2"}', '{field_id="2|x"}', '{form_id}', '{form_name}', '{site_name}' ),
 		);
 		$own  = $this->own_tag( $plugin );
 		$last = $tags[ $plugin ][1];
@@ -1006,12 +1013,14 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 			$this->assertRefused( 'tag_not_allowed', $this->update( $plugin, $id, array( $mail + array( 'subject' => "On $tag" ) ) ), $tag );
 		}
 		foreach ( array( $own, $last ) as $tag ) {
-			$inside = substr( $tag, 0, 1 ) . '{form_title}' . substr( $tag, 1 );
+			$inside = substr( $tag, 0, 1 ) . ( 'contact-form-7' === $plugin ? '[_date]' : '{date}' ) . substr( $tag, 1 );
 			$this->assertRefused( 'tag_not_allowed', $this->update( $plugin, $id, array( $mail + array( 'message' => "On $inside" ) ) ), $inside );
 		}
-		$this->assertRefused( 'tag_not_allowed', $this->update( $plugin, $id, array( $end + array( 'message' => "[gal{$own}lery]" ) ) ), 'a shortcode when the answer is empty' );
+		foreach ( array( 'label', 'placeholder' ) as $key ) {
+			$this->assertRefused( 'tag_not_allowed', $this->update( $plugin, $id, array( array( 'action' => 'change-field', 'field' => $this->id_of( $plugin, 'name' ), $key => "For $own" ) ) ), $key );
+		}
 		$this->assertRefused( 'tag_in_address', $this->update( $plugin, $id, array( $mail + array( 'message' => $last . $own ) ) ) );
-		$this->assertOk( $this->update( $plugin, $id, array( $mail + array( 'message' => "We got it on $last from $own, {form_title}, {date}, {site_name}" ) ) ) );
+		$this->assertOk( $this->update( $plugin, $id, array( $mail + array( 'message' => "We got it on $last from $own, {date}" ) ) ) );
 	}
 
 	/** @dataProvider plugins */
@@ -1019,11 +1028,109 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 		$id    = $this->form( $plugin );
 		$end   = array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ) );
 		$field = '{field:' . $this->id_of( $plugin, 'email' ) . '}';
-		foreach ( array( '{form_title}' . $field, '{form_title}?e=' . $field, '{form_title}<b>/</b>' . $field ) as $text ) {
+		$other = '{field:' . $this->id_of( $plugin, 'name' ) . '}';
+		foreach ( array( $other . $field, $other . '?e=' . $field, $other . '<b>/</b>' . $field ) as $text ) {
 			$this->assertRefused( 'tag_in_address', $this->update( $plugin, $id, array( $end + array( 'message' => $text ) ) ), $text );
 		}
-		$this->assertWPError( $this->create( $plugin, array( 'title' => 'https://other.example/?e=', 'notification' => array( 'message' => '{form_title}{field:2}' ) ) ) );
-		$this->assertOk( $this->update( $plugin, $id, array( $end + array( 'message' => "Name:$field, {form_title} <$field>" ) ) ) );
+		$this->assertOk( $this->update( $plugin, $id, array( $end + array( 'message' => "Name:$field, $other <$field>" ) ) ) );
+	}
+
+	/** @dataProvider plugins */
+	public function test_the_title_an_owner_put_in_a_text_does_not_move_next_to_an_answer( string $plugin ): void {
+		$titles = array(
+			'gravity-forms'  => '{form_title}',
+			'contact-form-7' => '[_contact_form_title]',
+			'wpforms'        => '{form_name}',
+		);
+		$title  = $titles[ $plugin ];
+		$id     = $this->form_with_messages( $plugin, 'x', "For $title now" );
+		$end    = array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ) );
+		$this->assertRefused( 'tag_in_address', $this->update( $plugin, $id, array( $end + array( 'message' => $title . $this->own_tag( $plugin ) ) ) ) );
+		$this->assertOk( $this->update( $plugin, $id, array( $end + array( 'message' => "Thanks for $title today" ) ) ) );
+	}
+
+	/** @dataProvider plugins */
+	public function test_a_tag_does_not_stand_in_square_brackets( string $plugin ): void {
+		$own   = $this->own_tag( $plugin );
+		$id    = $this->form_with_messages( $plugin, "Hi [for $own]", 'Thanks' );
+		$mail  = array( 'action' => 'notification', 'notification' => $this->id_of( $plugin, 'mail' ) );
+		$end   = array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ) );
+		$field = array( 'action' => 'change-field', 'field' => $this->id_of( $plugin, 'name' ) );
+		foreach ( array( '[%s]', '[/%s]', '[gallery id=%s]', '[%s id=1]', '[gal%slery]', '[<b>%s</b>]', '[gallery id=%s', "[x\n\n<p>%s</p>", '&#91;%s&#93;', '&lsqb;gallery id=%s&rsqb;', '&amp;#91;%s]' ) as $text ) {
+			foreach ( array( $own, '{field:' . $this->id_of( $plugin, 'email' ) . '}', '{all_fields}', '{date}' ) as $tag ) {
+				$full = sprintf( $text, $tag );
+				foreach ( array( $mail, $end ) as $change ) {
+					$result = $this->update( $plugin, $id, array( $change + array( 'message' => $full ) ) );
+					$this->assertWPError( $result, $full );
+					$this->assertContains( $result->get_error_code(), array( 'site_switchboard_tag_in_address', 'site_switchboard_tag_not_allowed' ), $full );
+				}
+				$this->assertWPError( $this->update( $plugin, $id, array( $mail + array( 'subject' => $full ) ) ), $full );
+				$this->assertWPError( $this->create( $plugin, array( 'notification' => array( 'message' => $full ) ) ), $full );
+			}
+			$this->assertWPError( $this->update( $plugin, $id, array( $field + array( 'label' => sprintf( $text, $own ) ) ) ), $text );
+		}
+		$this->assertSame( 0, $this->count_rows( 'approvals' ) );
+		if ( 'contact-form-7' !== $plugin ) {
+			$this->assertOk( $this->update( $plugin, $id, array( $mail + array( 'message' => "Hello [for $own]" ) ) ) );
+		}
+		$this->assertOk( $this->update( $plugin, $id, array( $end + array( 'message' => 'contact-form-7' === $plugin ? "(Us) thanks $own" : "[Us] thanks $own [1]" ) ) ) );
+	}
+
+	/** @dataProvider plugins */
+	public function test_only_simple_elements_and_those_of_the_owner_are_taken( string $plugin ): void {
+		$design = "<!-- top --><table class=\"box\" style='color:red'><tr><td><img src=\"https://example.org/a.png\" alt=\"A\"></td></tr></table>";
+		$id     = $this->form_with_messages( $plugin, 'x', $design . '<style>p{color:red}</style>' );
+		$bare   = $this->form( $plugin );
+		$end    = array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ) );
+		$label  = array( 'action' => 'change-field', 'field' => $this->id_of( $plugin, 'name' ) );
+		$simple = "<h2>A</h2><h3>B</h3><h4>C</h4>\n<p>One<br>two<br /><strong>a</strong> <b>b</b> <em>c</em> <i>d</i> <u>e</u></p><ul><li>x</li></ul><ol><li>y</li></ol><blockquote>1 < 2 &amp; I <3 it</blockquote><a href='https://example.org/?a=1&amp;b=2'>z</a>";
+		$this->assertOk( $this->update( $plugin, $bare, array( $end + array( 'message' => $simple ) ) ) );
+		$this->assertOk( $this->update( $plugin, $bare, array( $label + array( 'label' => 'Your <strong>full</strong> name' ) ) ) );
+		$this->assertRefused( 'unsafe_html', $this->update( $plugin, $bare, array( $label + array( 'label' => '<p>Name</p>' ) ) ) );
+		foreach ( array(
+			'<p class="x">a</p>'                              => '"p"',
+			'<p style="color:red">a</p>'                      => '"p"',
+			'<b id=x>a</b>'                                   => '"b"',
+			'<img src="https://example.org/a.png">'           => '"img"',
+			'<table><tr><td>a</td></tr></table>'              => '"table"',
+			'<span>a</span>'                                  => '"span"',
+			'<div>a</div>'                                    => '"div"',
+			'<h1>a</h1>'                                      => '"h1"',
+			'<!-- a -->'                                      => '"!--"',
+			'<a>a</a>'                                        => '"a"',
+			'<a href="/thanks">a</a>'                         => '"a"',
+			'<a href="//example.org/">a</a>'                  => '"a"',
+			'<a href="ftp://example.org/">a</a>'              => '"a"',
+			'<a href="https://example.org/" target="_blank">' => '"a"',
+			'<a href=https://example.org/>a</a>'              => '"a"',
+			'<a href="https://example.org/?e=%7Bfield:2%7D">a</a>' => '"a"',
+			'<a href="https://example.org/&quot; onclick=&quot;x()">a</a>' => '"a"',
+			'<a href="https://example.org/" href="https://example.org/">a</a>' => '"a"',
+			'&lt;div&gt;a&lt;/div&gt;'                        => '"div"',
+			'<b/onclick=x()>a</b>'                            => 'can\'t be written here',
+			'<p'                                              => '"p',
+		) as $text => $name ) {
+			$result = $this->update( $plugin, $bare, array( $end + array( 'message' => $text ) ) );
+			$this->assertRefused( 'unsafe_html', $result, $text );
+			$this->assertStringContainsString( $name, $result->get_error_message() );
+			$this->assertStringContainsString( 'form editor', $result->get_error_message() );
+			$this->assertWPError( $this->create( $plugin, array( 'confirmation' => array( 'message' => $text ) ) ), $text );
+		}
+		foreach ( array( str_replace( 'box', 'box2', $design ), str_replace( 'top', 'end', $design ), str_replace( "'", '"', $design ), '<style>p{color:blue}</style>', '<TABLE class="box" style=\'color:red\'></TABLE>' ) as $text ) {
+			$this->assertRefused( 'unsafe_html', $this->update( $plugin, $id, array( $end + array( 'message' => $text ) ) ), $text );
+		}
+		$odd = $this->form_with_messages( $plugin, 'x', '<p title="a&quot; onclick=&quot;x()">a</p> 1 <d' );
+		foreach ( array( '<p title="a" onclick="x()">a</p>', '1 <d onclick=x() ' ) as $text ) {
+			$this->assertRefused( 'unsafe_html', $this->update( $plugin, $odd, array( $end + array( 'message' => $text ) ) ), $text );
+		}
+		$this->assertRefused( 'unbalanced_html', $this->update( $plugin, $bare, array( $end + array( 'message' => '<b>a' ) ) ) );
+		$hidden = $this->form_with_messages( $plugin, 'x', '<img src="https://example.org/a.png?k=right">' );
+		$right  = $this->update( $plugin, $hidden, array( $end + array( 'message' => '<img src="https://example.org/a.png?k=right">' ) ) );
+		$wrong  = $this->update( $plugin, $hidden, array( $end + array( 'message' => '<img src="https://example.org/a.png?k=wrong">' ) ) );
+		$this->assertSame( $this->answer( $wrong ), $this->answer( $right ) );
+		$new = str_replace( '</td>', ' <b>New</b> words</td>', $design );
+		$this->assertOk( $this->update( $plugin, $id, array( $end + array( 'message' => $new ) ) ) );
+		$this->assertStringContainsString( 'New', $this->read( $plugin, $id )['confirmations'][0]['message'] );
 	}
 
 	public function test_a_label_does_not_turn_a_field_tag_into_another_one(): void {
@@ -1059,7 +1166,7 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 			'https://example.org:80@other.example/'        => 'example.org:80@other.example',
 			'https://example.org@1234567/'                 => 'example.org@1234567',
 			'https://example.org,x@1234567/'               => 'example.org,x@1234567',
-			'<a href="https://example.org @1234567/">x</a>' => 'https://example.org @1234567/',
+			'<a href="https://example.org;@1234567/">x</a>' => 'https://example.org;@1234567',
 			'https://example.org.other.example/'           => 'example.org.other.example',
 			'https://my-example.org/'                      => 'my-example.org',
 			'https://shop.example.org/'                    => 'shop.example.org',
@@ -1090,7 +1197,6 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 			"\u{043F}\u{0440}\u{0438}\u{043C}\u{0435}\u{0440}.\u{0440}\u{0444}" => "\u{043F}\u{0440}\u{0438}\u{043C}\u{0435}\u{0440}.\u{0440}\u{0444}",
 		);
 		foreach ( $texts as $text => $address ) {
-			$this->assertStringContainsString( $address, implode( ' ', FormsText::outside_addresses( $text, '{' ) ), $text );
 			foreach ( array( $mail, $end ) as $change ) {
 				$asked = $this->update( $plugin, $id, array( $change + array( 'message' => $text ) ) );
 				$this->assertWPError( $asked, $text );
@@ -1119,8 +1225,7 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 			"Tel: 100 200\nName:$field\nPersonal data: none. Price: 10.50/month and/or more",
 			"She said \u{201C}yes.\u{201D} Thanks! \u{1F600}",
 			"\u{540D}\u{524D}\u{306F}{$field}\u{3067}\u{3059}\u{3002}\u{3042}\u{308A}\u{304C}\u{3068}\u{3046}",
-			'<p style="color:red;font-weight:bold" title="Our hours: 9 to 5">Thanks</p><img src="https://example.org/a.png" alt="A">',
-			'<a href="/thanks?a=1">Back</a>',
+			'<p>Thanks</p><a href="https://example.org/thanks?a=1">Back</a>',
 		) as $text ) {
 			$id = $this->form( $plugin );
 			foreach ( array( $mail, $end ) as $change ) {
@@ -1143,16 +1248,9 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 		$id   = $this->form_with_messages( $plugin, 'x', 'Old ' . $link );
 		$end  = array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ) );
 		foreach ( array( "<a href='https://example.org/v/$own'>you</a>", "<img src='https://example.org/u/$own'>", "$link https://example.org/$own" ) as $text ) {
-			$this->assertRefused( 'tag_in_address', $this->update( $plugin, $id, array( $end + array( 'message' => $text ) ) ), $text );
+			$this->assertWPError( $this->update( $plugin, $id, array( $end + array( 'message' => $text ) ) ), $text );
 		}
 		$this->assertOk( $this->update( $plugin, $id, array( $end + array( 'message' => 'New ' . $link ) ) ) );
-	}
-
-	public function test_an_image_may_have_its_attributes_in_any_order(): void {
-		$id  = $this->form( 'gravity-forms' );
-		$end = array( 'action' => 'confirmation', 'confirmation' => 'c1' );
-		$this->assertOk( $this->update( 'gravity-forms', $id, array( $end + array( 'message' => '<img src="https://example.org/a.png" alt="A" width=\'20\' />' ) ) ) );
-		$this->assertRefused( 'unsafe_html', $this->update( 'gravity-forms', $id, array( $end + array( 'message' => '<img src="https://example.org/a.png" onload="x()" alt="A">' ) ) ) );
 	}
 
 	public function test_a_tag_of_the_owner_in_a_label_or_help_text_does_not_move_into_an_address(): void {
@@ -1163,7 +1261,7 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 		$id                               = $this->form( 'gravity-forms', $over );
 		$link                             = '<a href="https://example.org/{Email:2}">x</a>';
 		foreach ( array( array( 'action' => 'form', 'description' => $link ), array( 'action' => 'change-field', 'field' => '1', 'label' => $link ), array( 'action' => 'change-field', 'field' => '1', 'help' => $link ) ) as $change ) {
-			$this->assertRefused( 'tag_in_address', $this->update( 'gravity-forms', $id, array( $change ) ), wp_json_encode( $change ) );
+			$this->assertRefused( 'unsafe_html', $this->update( 'gravity-forms', $id, array( $change ) ), wp_json_encode( $change ) );
 		}
 		$this->assertOk( $this->update( 'gravity-forms', $id, array( array( 'action' => 'change-field', 'field' => '1', 'label' => 'Now for {Email:2}' ) ) ) );
 	}
@@ -1176,8 +1274,6 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 		$label = array( 'action' => 'change-field', 'field' => $this->id_of( $plugin, 'name' ) );
 		$texts = array(
 			'<a href="https://other.example/pay?to=1&amp;x=2">pay</a>' => 'https://other.example/pay?to=1&x=2',
-			'<img src="//other.example/p.png">' => '//other.example/p.png',
-			'<a href="/\other.example/x">x</a>' => 'other.example/x',
 			'<a href="mailto:pay@other.example">x</a>' => 'mailto:pay@other.example',
 			'Go to https://other.example/pay?to=1.' => 'https://other.example/pay?to=1',
 			'Go to www.other.example/pay' => 'www.other.example/pay',
