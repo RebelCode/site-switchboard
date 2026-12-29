@@ -274,6 +274,7 @@ final class Renderer {
 			case 'woo_refund':
 				return _n( 'refund', 'refunds', $count, 'site-switchboard' );
 			case 'woo_bulk':
+			case 'form_entries':
 				return _n( 'bulk update', 'bulk updates', $count, 'site-switchboard' );
 			case 'elementor_page':
 				return _n( 'Elementor page', 'Elementor pages', $count, 'site-switchboard' );
@@ -283,6 +284,9 @@ final class Renderer {
 			case 'cf7_form':
 			case 'wpforms_form':
 				return _n( 'form', 'forms', $count, 'site-switchboard' );
+			case 'gravity_entry':
+			case 'wpforms_entry':
+				return _n( 'form entry', 'form entries', $count, 'site-switchboard' );
 			case 'bridged':
 				return __( 'other plugins\' tools', 'site-switchboard' );
 		}

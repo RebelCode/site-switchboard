@@ -8,6 +8,7 @@ use RebelCode\SiteSwitchboard\Abilities\Menus;
 use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 use RebelCode\SiteSwitchboard\Abilities\TermSeo;
 use RebelCode\SiteSwitchboard\Migration\Importer;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsEntries;
 use RebelCode\SiteSwitchboard\Packs\Bundled\FormsWrites;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Journal;
@@ -308,6 +309,14 @@ final class ActivityScreen {
 			$name = Screens::shorten( FormsWrites::title( $change['object_type'], (int) $id ), 60 );
 			/* translators: 1: form id, 2: form title */
 			return '' !== $name ? sprintf( __( 'on form #%1$s "%2$s"', 'site-switchboard' ), $id, $name ) : sprintf( __( 'on form #%s', 'site-switchboard' ), $id );
+		}
+		if ( in_array( $change['object_type'], array( 'gravity_entry', 'wpforms_entry' ), true ) ) {
+			/* translators: %s: entry id */
+			return sprintf( __( 'on form entry #%s', 'site-switchboard' ), $id );
+		}
+		if ( FormsEntries::BATCH_TYPE === $change['object_type'] ) {
+			/* translators: %s: form id */
+			return sprintf( __( 'on entries of form #%s', 'site-switchboard' ), $id );
 		}
 		if ( SiteGuide::TYPE === $change['object_type'] ) {
 			/* translators: %s: "Site guide" or "Change notes" */
