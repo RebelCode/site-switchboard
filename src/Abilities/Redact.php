@@ -313,6 +313,28 @@ final class Redact {
 	}
 
 	/**
+	 * Runs $read as for an agent, also inside unmasked().
+	 *
+	 * @return mixed
+	 */
+	public static function masked( callable $read ) {
+		$before          = self::$as_stored;
+		self::$as_stored = false;
+		try {
+			return $read();
+		} finally {
+			self::$as_stored = $before;
+		}
+	}
+
+	/**
+	 * Whether what is read now is for the site owner, as unmasked() has it.
+	 */
+	public static function is_unmasked(): bool {
+		return self::$as_stored;
+	}
+
+	/**
 	 * Whether $new holds a masked email or IP address that $old doesn't, which
 	 * means an agent is writing back a value it only saw masked.
 	 */

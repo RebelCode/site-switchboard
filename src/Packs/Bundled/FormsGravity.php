@@ -35,7 +35,7 @@ final class FormsGravity implements FormsSource {
 	 * instead: with the Members plugin it holds only while no Gravity Forms
 	 * capability is given out by hand.
 	 */
-	private static function is_administrator_under_ceiling(): bool {
+	public static function is_administrator_under_ceiling(): bool {
 		$user = wp_get_current_user();
 		if ( 'administrator' !== RoleCeiling::active_role() || RoleCeiling::active_user_id() !== $user->ID ) {
 			return false;
@@ -94,10 +94,12 @@ final class FormsGravity implements FormsSource {
 			'title'         => (string) ( $form['title'] ?? '' ),
 			'active'        => ! empty( $form['is_active'] ),
 			'changed'       => is_object( $row ) ? self::changed( $row ) : '',
+			'description'   => (string) ( $form['description'] ?? '' ),
+			'submit_text'   => (string) ( $form['button']['text'] ?? '' ),
 			'fields'        => $fields,
 			'notifications' => self::notifications( $form ),
 			'confirmations' => self::confirmations( $form ),
-			'raw'           => $form,
+			'raw'           => ( new FormsGravityWriter() )->stored( $form_id ),
 		);
 	}
 
@@ -141,6 +143,13 @@ final class FormsGravity implements FormsSource {
 		if ( $choices ) {
 			$out['choices'] = $choices;
 		}
+		$out  += array_filter(
+			array(
+				'placeholder' => (string) $field->placeholder,
+				'help'        => (string) $field->description,
+			),
+			'strlen'
+		);
 		$logic = $field->conditionalLogic;
 		if ( is_array( $logic ) && ! empty( $logic['rules'] ) ) {
 			$rules = array();
@@ -176,9 +185,9 @@ final class FormsGravity implements FormsSource {
 	 * @param array<string,mixed> $form
 	 * @return array<int,array<string,mixed>>
 	 */
-	private static function notifications( array $form ): array {
+	public static function notifications( array $form ): array {
 		$out = array();
-		foreach ( (array) ( $form['notifications'] ?? array() ) as $notification ) {
+		foreach ( (array) ( $form['notifications'] ?? array() ) as $key => $notification ) {
 			$to   = (string) ( $notification['to'] ?? '' );
 			$type = (string) ( $notification['toType'] ?? 'email' );
 			if ( 'field' === $type ) {
@@ -187,6 +196,7 @@ final class FormsGravity implements FormsSource {
 				$to = implode( ', ', array_map( 'strval', array_column( (array) ( $notification['routing'] ?? array() ), 'email' ) ) );
 			}
 			$out[] = array(
+				'id'       => (string) ( $notification['id'] ?? $key ),
 				'name'     => (string) ( $notification['name'] ?? '' ),
 				'active'   => (bool) ( $notification['isActive'] ?? true ),
 				'to'       => $to,
@@ -204,16 +214,18 @@ final class FormsGravity implements FormsSource {
 	 * @param array<string,mixed> $form
 	 * @return array<int,array<string,mixed>>
 	 */
-	private static function confirmations( array $form ): array {
+	public static function confirmations( array $form ): array {
 		$out = array();
-		foreach ( (array) ( $form['confirmations'] ?? array() ) as $confirmation ) {
+		foreach ( (array) ( $form['confirmations'] ?? array() ) as $key => $confirmation ) {
 			$out[] = array(
+				'id'      => (string) ( $confirmation['id'] ?? $key ),
 				'name'    => (string) ( $confirmation['name'] ?? '' ),
 				'active'  => (bool) ( $confirmation['isActive'] ?? true ),
 				'type'    => (string) ( $confirmation['type'] ?? 'message' ),
 				'message' => (string) ( $confirmation['message'] ?? '' ),
 				'page_id' => (int) ( $confirmation['pageId'] ?? 0 ),
 				'url'     => (string) ( $confirmation['url'] ?? '' ),
+				'query'   => (string) ( $confirmation['queryString'] ?? '' ),
 			);
 		}
 		return $out;

@@ -378,18 +378,20 @@ final class Write {
 	/**
 	 * The same for something new, whose id is only known once it is stored.
 	 *
-	 * @param string                       $kind     Its post type or taxonomy.
+	 * @param string                       $kind     Its post type or taxonomy, or with a $filter its table.
 	 * @param callable(int):mixed          $snapshot
 	 * @param callable():(int|\WP_Error)   $create
+	 * @param string                       $filter   For what is neither: the first filter its plugin runs with the new id as the second argument.
+	 * @param callable(int):?int|null      $discard  Clears away what a failed save left, and returns the id of its entry in the history. Without it what is left is only recorded.
 	 * @return array{id:int,change_id:int}|\WP_Error
 	 */
-	public static function create( string $name, string $type, string $kind, callable $snapshot, callable $create ) {
+	public static function create( string $name, string $type, string $kind, callable $snapshot, callable $create, string $filter = '', ?callable $discard = null ) {
 		global $wpdb;
 		$made    = 0;
 		$is_term = 0 === strpos( ObjectLock::key( $type, '0' ), 'term:' );
 		$hook    = $is_term ? 'create_term' : 'clean_post_cache';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$last = $is_term ? 0 : (int) $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(ID) FROM %i', $wpdb->posts ) );
+		$last = $is_term ? 0 : (int) $wpdb->get_var( $wpdb->prepare( 'SELECT MAX(ID) FROM %i', '' === $filter ? $wpdb->posts : $kind ) );
 		// The first thing WordPress announces about a new post or term, before any other plugin's hooks for it.
 		$notice = $is_term
 			? static function ( $id, $tt_id, $taxonomy ) use ( &$made, $kind ): void {
@@ -398,6 +400,14 @@ final class Write {
 			: static function ( $id, $post ) use ( &$made, $kind, $last ): void {
 				$made = 0 === $made && $id > $last && $post->post_type === $kind ? (int) $id : $made;
 			};
+		if ( '' !== $filter ) {
+			$hook   = $filter;
+			$notice = static function ( $value, $id ) use ( &$made, $last ) {
+				// Its plugin can save an older one on the way.
+				$made = 0 === $made && $id > $last ? (int) $id : $made;
+				return $value;
+			};
+		}
 		add_action( $hook, $notice, PHP_INT_MIN, $is_term ? 3 : 2 );
 		try {
 			return self::watched(
@@ -409,9 +419,16 @@ final class Write {
 						'change_id' => self::record( $name, $type, (string) $id, null, $snapshot( $id ) ),
 					);
 				},
-				static function () use ( $name, $type, $snapshot, $is_term, &$made ): ?int {
+				static function () use ( $name, $type, $snapshot, $is_term, $filter, $discard, &$made ): ?int {
 					ObjectLock::forget( array( ObjectLock::key( $type, (string) $made ) ) );
-					$there = $made > 0 && ( $is_term ? get_term( $made ) instanceof \WP_Term : get_post( $made ) instanceof \WP_Post );
+					if ( '' !== $filter ) {
+						$there = $made > 0 && null !== $snapshot( $made );
+					} else {
+						$there = $made > 0 && ( $is_term ? get_term( $made ) instanceof \WP_Term : get_post( $made ) instanceof \WP_Post );
+					}
+					if ( $there && $discard ) {
+						return $discard( $made );
+					}
 					return $there ? self::record( $name, $type, (string) $made, null, $snapshot( $made ) ) : null;
 				}
 			);

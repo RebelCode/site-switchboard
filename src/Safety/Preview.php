@@ -40,7 +40,7 @@ final class Preview {
 	 */
 	public static function build( string $ability, array $input ): ?array {
 		$masked = self::describe( $ability, $input );
-		if ( null === $masked || Redact::shares_contact_details() ) {
+		if ( null === $masked ) {
 			return $masked;
 		}
 		$preview = Redact::unmasked(

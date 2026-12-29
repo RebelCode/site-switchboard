@@ -14,6 +14,7 @@ use RebelCode\SiteSwitchboard\Abilities\Templates;
 use RebelCode\SiteSwitchboard\Abilities\TermSeo;
 use RebelCode\SiteSwitchboard\Migration\Importer;
 use RebelCode\SiteSwitchboard\Packs\Bundled\Elementor;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsWrites;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Journal;
 
@@ -61,6 +62,11 @@ final class Diff {
 				return self::text_row( __( 'Menu', 'site-switchboard' ), Menus::shown_menu( $before ), Menus::shown_menu( $after ) );
 			case 'term_seo':
 				return self::term_seo( $before, $after );
+			case 'gravity_form':
+			case 'cf7_form':
+			case 'wpforms_form':
+				list( $before, $after ) = FormsWrites::touched( $change['object_type'], $before, $after );
+				return self::field_row( __( 'Form', 'site-switchboard' ), self::pretty( Packs::redact( $before ) ), self::pretty( Packs::redact( $after ) ) );
 			default:
 				return self::field_row( __( 'Data', 'site-switchboard' ), self::pretty( $before ), self::pretty( $after ) );
 		}

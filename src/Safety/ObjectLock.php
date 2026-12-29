@@ -30,7 +30,7 @@ final class ObjectLock {
 
 	private const WAIT_SECONDS = 5;
 
-	private const POSTS = array( 'post', 'menu_item', 'attachment', 'elementor_page', 'elementor_kit', 'woo_product', 'woo_coupon', 'woo_order', 'woo_refund' );
+	private const POSTS = array( 'post', 'menu_item', 'attachment', 'elementor_page', 'elementor_kit', 'woo_product', 'woo_coupon', 'woo_order', 'woo_refund', 'cf7_form', 'wpforms_form' );
 
 	private const SETTINGS = 'settings';
 

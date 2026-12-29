@@ -7,6 +7,7 @@ namespace RebelCode\SiteSwitchboard\Safety;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Migration\Importer;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsEntries;
 use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerceBulk;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Schema;
@@ -99,6 +100,9 @@ final class Journal {
 	 */
 	public const HASHED = 'site-switchboard-hashed:';
 
+	/** Types whose entry only groups the entries of the items one call changed. */
+	private const BATCHES = array( WooCommerceBulk::BATCH_TYPE, FormsEntries::BATCH_TYPE );
+
 	private static string $last_error = '';
 
 	private static int $unrecorded = 0;
@@ -161,7 +165,7 @@ final class Journal {
 		}
 		if ( $change_id <= 0 ) {
 			// The row of a batch only groups its items, which have entries of their own.
-			self::$unrecorded += $changed && WooCommerceBulk::BATCH_TYPE !== $object_type ? 1 : 0;
+			self::$unrecorded += $changed && ! in_array( $object_type, self::BATCHES, true ) ? 1 : 0;
 			Audit::log(
 				'change_not_recorded',
 				array(
@@ -342,7 +346,7 @@ final class Journal {
 		}
 		$type = (string) $change['object_type'];
 		$done = ObjectLock::hold(
-			WooCommerceBulk::BATCH_TYPE === $type ? WooCommerceBulk::batch_keys( $change ) : array( ObjectLock::key( $type, (string) $change['object_id'] ) ),
+			in_array( $type, self::BATCHES, true ) ? WooCommerceBulk::batch_keys( $change ) : array( ObjectLock::key( $type, (string) $change['object_id'] ) ),
 			static function () use ( $change_id, $force ): bool {
 				return self::undo_locked( $change_id, $force );
 			}

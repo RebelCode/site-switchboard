@@ -35,4 +35,23 @@ final class RawSave {
 			}
 		}
 	}
+
+	/**
+	 * Runs a change of a post's status and keeps its texts byte for byte,
+	 * whatever the filters of WordPress and other plugins make of them.
+	 *
+	 * @return mixed
+	 */
+	public static function keeping_texts( int $post_id, callable $change ) {
+		$texts = wp_slash( array_intersect_key( (array) get_post( $post_id, ARRAY_A ), array_flip( array( 'post_title', 'post_excerpt', 'post_content', 'post_content_filtered' ) ) ) );
+		$keep  = static function ( $data, $post ) use ( $post_id, $texts ) {
+			return (int) ( $post['ID'] ?? 0 ) === $post_id ? array_merge( $data, $texts ) : $data;
+		};
+		add_filter( 'wp_insert_post_data', $keep, PHP_INT_MAX, 2 );
+		try {
+			return $change();
+		} finally {
+			remove_filter( 'wp_insert_post_data', $keep, PHP_INT_MAX );
+		}
+	}
 }

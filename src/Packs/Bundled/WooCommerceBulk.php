@@ -672,7 +672,7 @@ final class WooCommerceBulk {
 	 *
 	 * @param array<int,int> $change_ids
 	 */
-	private static function close_batch( int $batch, array $change_ids ): void {
+	public static function close_batch( int $batch, array $change_ids ): void {
 		global $wpdb;
 		$table = Schema::table( 'changes' );
 		if ( ! $change_ids ) {
@@ -700,7 +700,7 @@ final class WooCommerceBulk {
 	}
 
 	/**
-	 * What an undo of a batch locks: every product it still has to put back.
+	 * What an undo of a batch locks: every item it still has to put back.
 	 *
 	 * @param array<string,mixed> $change
 	 * @return array<int,string>
@@ -713,7 +713,13 @@ final class WooCommerceBulk {
 			return array();
 		}
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders -- one %d per id.
-		return self::item_keys( $wpdb->get_col( $wpdb->prepare( 'SELECT object_id FROM %i WHERE undone_at IS NULL AND id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', Schema::table( 'changes' ), ...$ids ) ) );
+		$items = $wpdb->get_results( $wpdb->prepare( 'SELECT object_type, object_id FROM %i WHERE undone_at IS NULL AND id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', Schema::table( 'changes' ), ...$ids ) );
+		return array_map(
+			static function ( $item ): string {
+				return ObjectLock::key( $item->object_type, $item->object_id );
+			},
+			$items
+		);
 	}
 
 	/**
