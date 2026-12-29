@@ -766,13 +766,17 @@ final class Media {
 			if ( $denied ) {
 				return $denied;
 			}
-			$result = self::ingest(
-				Registry::PREFIX . 'create-upload-url',
-				array(
-					'name'     => sanitize_file_name( (string) ( $file['name'] ?? 'upload' ) ),
-					'tmp_name' => (string) $file['tmp_name'],
-				),
-				$details
+			$result = Write::with_history_note(
+				static function () use ( $file, $details ) {
+					return self::ingest(
+						Registry::PREFIX . 'create-upload-url',
+						array(
+							'name'     => sanitize_file_name( (string) ( $file['name'] ?? 'upload' ) ),
+							'tmp_name' => (string) $file['tmp_name'],
+						),
+						$details
+					);
+				}
 			);
 		} finally {
 			Context::set( $outer );
