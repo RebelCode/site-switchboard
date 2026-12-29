@@ -81,7 +81,8 @@ final class FormsText {
 			/* translators: %s: part of a form, such as "message" */
 			self::refuse( 'unbalanced_html', sprintf( __( 'The HTML in the %s has a tag that is not closed or not opened.', 'site-switchboard' ), $what ) );
 		}
-		return trim( $text );
+		// Where a mail program or a plain text version drops these tags, the words on both sides must not close up to one.
+		return $one_line || $text === $old ? trim( $text ) : trim( self::whole( preg_replace( '~(?<=\S)(?=</?(?:' . self::BLOCKS . ')\b)~iu', ' ', $text ) ) );
 	}
 
 	private static function check( string $text, string $old, string $what, bool $lines ): void {
