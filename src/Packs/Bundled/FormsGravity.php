@@ -10,6 +10,12 @@ final class FormsGravity implements FormsSource {
 
 	private const DISPLAY_ONLY = array( 'html', 'section', 'page', 'captcha' );
 
+	/**
+	 * Merge tags that say nothing about the visitor, from GFCommon. A number
+	 * after a colon makes it a copy of another field instead.
+	 */
+	private const HARMLESS_TAGS = '/\{(?:date_mdy|date_dmy|form_id|form_title|entry_id|post_id|embed_post:ID|embed_post:post_title|(?:today|date_created|date_updated|payment_date)(?::(?![^{}]*:[0-9])(?![0-9])[^{}]*)?)\}/';
+
 	public function label(): string {
 		return 'Gravity Forms';
 	}
@@ -294,7 +300,9 @@ final class FormsGravity implements FormsSource {
 				'value'   => $columns ? self::rows( $field, $entry ) : self::value( $field, $entry ),
 				'own'     => self::own_values( $field, $input ),
 				'default' => self::default_of( $field ),
+				'names'   => self::names_of( $field ),
 			);
+			$out[ count( $out ) - 1 ]['opaque'] = self::is_opaque( $field, $out[ count( $out ) - 1 ]['default'] );
 		}
 		return $out;
 	}
@@ -332,6 +340,31 @@ final class FormsGravity implements FormsSource {
 			$defaults[] = $input['defaultValue'] ?? '';
 		}
 		return implode( ' ', array_filter( $defaults, 'is_string' ) );
+	}
+
+	/**
+	 * @param object $field
+	 */
+	private static function is_opaque( $field, string $filled ): bool {
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Gravity Forms' own property name.
+		return ! empty( $field->allowsPrepopulate ) || false !== strpos( (string) preg_replace( self::HARMLESS_TAGS, '', $filled ), '{' );
+	}
+
+	/**
+	 * The names a field goes by besides its label.
+	 *
+	 * @param object $field
+	 * @return array<int,string>
+	 */
+	private static function names_of( $field ): array {
+		// phpcs:disable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Gravity Forms' own property names.
+		$names = array( $field->adminLabel, $field->inputName, $field->autocompleteAttribute );
+		// phpcs:enable
+		foreach ( is_array( $field->inputs ) ? $field->inputs : array() as $input ) {
+			$names[] = $input['name'] ?? '';
+			$names[] = $input['autocompleteAttribute'] ?? '';
+		}
+		return array_values( array_filter( array_map( 'strval', $names ), 'strlen' ) );
 	}
 
 	/**

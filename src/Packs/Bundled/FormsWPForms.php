@@ -12,6 +12,9 @@ defined( 'ABSPATH' ) || exit;
  */
 final class FormsWPForms implements FormsSource {
 
+	/** Smart tags that say nothing about the visitor, from WPForms' SmartTags. */
+	private const HARMLESS_TAGS = '/\{(?:form_id|form_name|page_title|page_id|entry_id|site_name|(?:date|entry_date|unique_value)(?: [a-z_]+="[^"{}]*")*)\}/';
+
 	private const NOT_FIELDS = array( 'html', 'content', 'divider', 'pagebreak', 'entry-preview', 'internal-information', 'captcha', 'recaptcha' );
 
 	public function label(): string {
@@ -263,13 +266,17 @@ final class FormsWPForms implements FormsSource {
 				$own[] = (string) ( $choice['label'] ?? '' );
 				$own[] = (string) ( $choice['value'] ?? '' );
 			}
+			$filled   = self::defaults_of( $definition );
 			$fields[] = array(
 				'id'      => (string) ( $field['id'] ?? $id ),
 				'label'   => self::label_of( array( 'name' => $field['name'] ?? '' ) + $definition, (string) $id ),
 				'type'    => $type,
 				'value'   => self::value( $type, $field ),
 				'own'     => array_values( array_filter( $own, 'strlen' ) ),
-				'default' => (string) ( $definition['default_value'] ?? '' ),
+				'default' => $filled,
+				// With filling from the address bar on, a hidden field holds whatever a link put there.
+				'opaque'  => false !== strpos( (string) preg_replace( self::HARMLESS_TAGS, '', $filled ), '{' )
+					|| ( 'hidden' === $type && ! empty( $data['settings']['dynamic_population'] ) ),
 			);
 		}
 		return array(
@@ -284,6 +291,21 @@ final class FormsWPForms implements FormsSource {
 			'source_url' => '',
 			'fields'     => $fields,
 		);
+	}
+
+	/**
+	 * Every default the field has, its parts' included.
+	 *
+	 * @param array<string,mixed> $definition
+	 */
+	private static function defaults_of( array $definition ): string {
+		$defaults = array();
+		foreach ( $definition as $key => $value ) {
+			if ( is_string( $value ) && preg_match( '/default(?:_value)?$/', (string) $key ) ) {
+				$defaults[] = $value;
+			}
+		}
+		return implode( ' ', array_filter( $defaults, 'strlen' ) );
 	}
 
 	/**
