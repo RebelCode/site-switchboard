@@ -388,7 +388,9 @@ final class FormsWrites {
 		}
 		$form = $writer->form();
 		if ( Write::exact( $form ) === Write::exact( $stored ) ) {
-			return Support::error( 'no_change', __( 'The form would be exactly what it is now, so nothing was changed.', 'site-switchboard' ) );
+			// What the agent was not shown it can only have guessed, so the owner is asked before it hears that it was right.
+			$denied = $edit->asks() ? Write::guard( Registry::PREFIX . 'update-form', $input, false, true ) : null;
+			return $denied ?? Support::error( 'no_change', __( 'The form would be exactly what it is now, so nothing was changed.', 'site-switchboard' ) );
 		}
 		$routes = $writer->routes();
 		return Write::run(

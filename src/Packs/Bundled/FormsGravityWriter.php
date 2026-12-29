@@ -179,8 +179,9 @@ final class FormsGravityWriter implements FormsWriter {
 		}
 		if ( 'title' === $key ) {
 			// Gravity Forms stores a title that is a number as that number, without its zeros.
-			if ( is_numeric( $value ) || ! \GFFormsModel::is_unique_title( $value, (int) ( $this->form['display_meta']['id'] ?? 0 ) ) ) {
-				FormsText::refuse( 'bad_title', __( 'Gravity Forms needs a title that no other form has, in its trash too, and that is not just a number.', 'site-switchboard' ) );
+			// Told apart, "taken" would confirm an address guessed in the title of another form.
+			if ( is_numeric( $value ) || Forms::hides( $value ) || ! \GFFormsModel::is_unique_title( $value, (int) ( $this->form['display_meta']['id'] ?? 0 ) ) ) {
+				FormsText::refuse( 'bad_title', __( 'Gravity Forms needs a title that no other form has, in its trash too, and that is not just a number and holds no contact details.', 'site-switchboard' ) );
 			}
 			$this->form['title'] = $value;
 		}

@@ -42,6 +42,23 @@ final class FormsEdit {
 	/** @var array<int,string> */
 	private array $lines = array();
 
+	/**
+	 * The lines for the agent. What it was not shown and guessed right must not
+	 * read differently here from what it guessed wrong.
+	 *
+	 * @var array<int,string>
+	 */
+	private array $told = array();
+
+	/** @var array<string,array<string,string>> For the agent, by part and ID: only what the call gave, not what it changes. */
+	private array $given = array();
+
+	/** @var array<int,string> */
+	private array $outside = array();
+
+	/** @var array<int,string> The same, next to what the agent was shown of the text before. */
+	private array $outside_told = array();
+
 	/** @var array<int,string> */
 	private array $texts = array();
 
@@ -190,8 +207,10 @@ final class FormsEdit {
 			return Redact::is_unmasked() ? $text : Forms::safe_text( $text );
 		};
 		$title = $show( $this->writer->settings()['title'] );
-		$mails = $this->compared( $this->mails, $this->writer->notifications(), array( __CLASS__, 'mail_line' ) );
-		$ends  = $this->compared( $this->endings, $this->writer->confirmations(), array( __CLASS__, 'ending_line' ) );
+		// With contact details shared, the owner gets this card too.
+		$full  = Redact::is_unmasked() || Redact::shares_contact_details();
+		$mails = $this->compared( $this->mails, $this->writer->notifications(), array( __CLASS__, 'mail_line' ), $full ? array() : $this->given['mail'] ?? array() );
+		$ends  = $this->compared( $this->endings, $this->writer->confirmations(), array( __CLASS__, 'ending_line' ), $full ? array() : $this->given['ending'] ?? array() );
 		$facts = array(
 			array( __( 'Form plugin', 'site-switchboard' ), $this->writer->label() ),
 		);
@@ -209,7 +228,8 @@ final class FormsEdit {
 					array(
 						array( __( 'Who gets the emails', 'site-switchboard' ), array_map( $show, $mails ) ),
 						array( __( 'What visitors get after sending', 'site-switchboard' ), array_map( $show, $ends ) ),
-						array( __( 'Changes', 'site-switchboard' ), array_map( $show, $this->lines ) ),
+						array( __( 'New outside addresses', 'site-switchboard' ), array_map( $show, array_values( array_unique( $full ? $this->outside : $this->outside_told ) ) ) ),
+						array( __( 'Changes', 'site-switchboard' ), array_map( $show, $full ? $this->lines : $this->told ) ),
 					),
 					static function ( array $row ): bool {
 						return array() !== $row[1];
@@ -225,12 +245,17 @@ final class FormsEdit {
 	 *
 	 * @param array<int,array<string,mixed>> $before
 	 * @param array<int,array<string,mixed>> $after
+	 * @param array<string,string>           $given Lines to use instead, by ID.
 	 * @return array<int,string>
 	 */
-	private function compared( array $before, array $after, callable $line ): array {
+	private function compared( array $before, array $after, callable $line, array $given ): array {
 		$old = $this->is_new ? array() : array_map( $line, array_column( $before, null, 'id' ) );
 		$out = array();
 		foreach ( $after as $item ) {
+			if ( isset( $given[ $item['id'] ] ) ) {
+				$out[] = $given[ $item['id'] ];
+				continue;
+			}
 			$now = $line( $item );
 			$was = $old[ $item['id'] ] ?? null;
 			if ( $now !== $was ) {
@@ -339,7 +364,7 @@ final class FormsEdit {
 			}
 		}
 		/* translators: 1: field label, 2: what it is */
-		$this->lines[] = sprintf( __( 'New field "%1$s" (%2$s)', 'site-switchboard' ), $field['label'], implode( '; ', $parts ) );
+		$this->note( sprintf( __( 'New field "%1$s" (%2$s)', 'site-switchboard' ), $field['label'], implode( '; ', $parts ) ) );
 	}
 
 	/**
@@ -418,7 +443,7 @@ final class FormsEdit {
 		foreach ( $choices as $choice ) {
 			$choice = (string) $choice;
 			// A choice the form has stays as the owner wrote it.
-			$out[] = in_array( $choice, $old, true ) ? $choice : $this->without_tags( FormsText::plain( $choice, '', $name ), '', $name );
+			$out[] = in_array( $choice, $old, true ) && ! Forms::hides( $choice ) ? $choice : $this->without_tags( FormsText::plain( $choice, '', $name ), '', $name );
 		}
 		if ( ! $out || in_array( '', $out, true ) || count( array_unique( $out ) ) !== count( $out ) ) {
 			FormsText::refuse( 'bad_choices', __( 'Give the whole list of choices, each with its own text.', 'site-switchboard' ) );
@@ -438,7 +463,7 @@ final class FormsEdit {
 		$this->writer->remove_field( $field['id'] );
 		$this->asks = true;
 		/* translators: 1: field label, 2: field type */
-		$this->lines[] = sprintf( __( 'Remove the field "%1$s" (%2$s). Answers sent before stay stored.', 'site-switchboard' ), $field['label'], $field['type'] );
+		$this->note( sprintf( __( 'Remove the field "%1$s" (%2$s). Answers sent before stay stored.', 'site-switchboard' ), $field['label'], $field['type'] ) );
 	}
 
 	/**
@@ -450,11 +475,13 @@ final class FormsEdit {
 		}
 		$labels = array_column( $this->writer->fields(), 'label', 'id' );
 		$this->writer->move_field( $field['id'], $after );
-		$this->lines[] = FormsWriter::AT_START === $after
-			/* translators: %s: field label */
-			? sprintf( __( 'Move the field "%s" to the start', 'site-switchboard' ), $field['label'] )
-			/* translators: 1: field label, 2: label of another field */
-			: sprintf( __( 'Move the field "%1$s" behind "%2$s"', 'site-switchboard' ), $field['label'], $labels[ $after ] );
+		$this->note(
+			FormsWriter::AT_START === $after
+				/* translators: %s: field label */
+				? sprintf( __( 'Move the field "%s" to the start', 'site-switchboard' ), $field['label'] )
+				/* translators: 1: field label, 2: label of another field */
+				: sprintf( __( 'Move the field "%1$s" behind "%2$s"', 'site-switchboard' ), $field['label'], $labels[ $after ] )
+		);
 	}
 
 	/**
@@ -552,6 +579,7 @@ final class FormsEdit {
 			$this->text( $name, $old, $new['message'] );
 		}
 		$this->writer->set_notification( $old['id'], $new );
+		$this->give_addresses( $old, $new );
 		if ( ! $this->is_new ) {
 			foreach ( array(
 				/* translators: %s: name of a notification */
@@ -565,6 +593,34 @@ final class FormsEdit {
 			}
 		} else {
 			$this->line( __( 'Subject of the email', 'site-switchboard' ), null, $new['subject'] );
+		}
+	}
+
+	/**
+	 * Keeps the addresses a call names apart for the agent's card. Next to the
+	 * present ones, masked, they would show whether one of them was guessed.
+	 *
+	 * @param array<string,mixed> $old
+	 * @param array<string,mixed> $values
+	 */
+	private function give_addresses( array $old, array $values ): void {
+		$parts = array();
+		foreach ( array(
+			/* translators: %s: email addresses */
+			'to'       => __( 'to %s', 'site-switchboard' ),
+			/* translators: %s: email addresses */
+			'add_to'   => __( 'also to %s', 'site-switchboard' ),
+			/* translators: %s: email address */
+			'reply_to' => __( 'replies go to %s', 'site-switchboard' ),
+		) as $key => $text ) {
+			if ( ! empty( $values[ $key ] ) ) {
+				$parts[] = sprintf( $text, implode( ', ', (array) $values[ $key ] ) );
+			}
+		}
+		if ( $parts && ! $this->is_new ) {
+			$before = $this->given['mail'][ $old['id'] ] ?? '"' . $old['name'] . '": ';
+			/* translators: 1: name of a notification, or what was asked for it before, 2: such as "also to a@example.com" */
+			$this->given['mail'][ $old['id'] ] = sprintf( __( '%1$s asked for: %2$s', 'site-switchboard' ), trim( $before, ': ' ), implode( ', ', $parts ) );
 		}
 	}
 
@@ -595,7 +651,8 @@ final class FormsEdit {
 		if ( ! FormsText::is_address( $address ) ) {
 			FormsText::refuse( 'bad_address', __( 'Give every address as its own item: a bare email address without a name, spaces or commas, {admin_email} for the site\'s admin address, or {field:ID} for an email field of the form.', 'site-switchboard' ) );
 		}
-		$this->asks = $this->asks || 0 !== strcasecmp( $address, (string) get_option( 'admin_email' ) );
+		// The admin address too: not asking would confirm it to an agent that guessed it.
+		$this->asks = true;
 		return $address;
 	}
 
@@ -621,7 +678,14 @@ final class FormsEdit {
 		}
 		$this->asks = true;
 		if ( 'url' === $kind[0] ) {
-			$this->writer->set_confirmation( $old['id'], 'redirect', FormsText::url( (string) $change['url'] ) );
+			$url = FormsText::url( (string) $change['url'] );
+			$this->writer->set_confirmation( $old['id'], 'redirect', $url );
+			$this->given['ending'][ $old['id'] ] = self::ending_line(
+				array(
+					'type' => 'redirect',
+					'url'  => $url,
+				) + $old
+			);
 			return;
 		}
 		$page = get_post( (int) $change['page_id'] );
@@ -649,6 +713,7 @@ final class FormsEdit {
 	 */
 	private function without_tags( string $text, string $old, string $what ): string {
 		$this->refuse_tags( $text, $old, $what, '' );
+		$this->note_outside( $text, $old );
 		return $text;
 	}
 
@@ -656,30 +721,36 @@ final class FormsEdit {
 	 * Text of an email or a message, with the tags every plugin takes here written the plugin's way.
 	 */
 	private function with_tags( string $text, string $old, string $what ): string {
-		$text = (string) preg_replace_callback(
-			'/\{(?:field:([^{}]+)|(all_fields|form_title|date|site_name))\}/',
-			function ( array $found ): string {
-				if ( isset( $found[2] ) ) {
-					return $this->writer->tag( $found[2] );
-				}
-				$field = $this->find_field( $this->field_id( $found[1] ) );
-				return null === $field ? $found[0] : $this->writer->tag( 'field', $field['id'] );
-			},
-			$text
+		$this->refuse_tagged_places( $text, $old, $what, '{' );
+		$text = FormsText::whole(
+			preg_replace_callback(
+				'/\{(?:field:([^{}]+)|(all_fields|form_title|date|site_name))\}/',
+				function ( array $found ): string {
+					if ( isset( $found[2] ) ) {
+						return $this->writer->tag( $found[2] );
+					}
+					$field = $this->find_field( $this->field_id( $found[1] ) );
+					return null === $field ? $found[0] : $this->writer->tag( 'field', $field['id'] );
+				},
+				$text
+			)
 		);
 		$this->refuse_tags( $text, $old, $what, $this->writer->harmless_tags() );
+		$this->note_outside( $text, $old );
 		return $text;
 	}
 
 	private function refuse_tags( string $text, string $old, string $what, string $harmless ): void {
 		$rest = FormsText::decoded( $text );
-		preg_match_all( '/\{[^{}]*\}|\[[^\[\]]*\]/', FormsText::decoded( $old ), $kept );
-		$rest = str_replace( $kept[0], '', $rest );
+		$tags = '/\{[^{}]*\}|\[[^\[\]]*\]/';
+		preg_match_all( $tags, FormsText::decoded( $old ), $kept );
+		preg_match_all( $tags, FormsText::decoded( Forms::safe_text( $old ) ), $seen );
+		// Only what the agent was shown: anything else it can only have guessed.
+		$rest = str_replace( array_intersect( $kept[0], $seen[0] ), '', $rest );
 		if ( '' !== $harmless ) {
-			$rest = (string) preg_replace( $harmless, '', $rest );
+			$rest = FormsText::whole( preg_replace( $harmless, '', $rest ) );
 		}
-		$bad = false !== strpos( $rest, $this->writer->tag_mark() );
-		preg_match_all( '/\[\/?([\w-]+)/', $rest, $codes );
+		$bad = false !== strpos( $rest, $this->writer->tag_mark() ) || false === preg_match_all( '/\[\/?([\w-]+)/', $rest, $codes );
 		if ( $bad || array_filter( $codes[1], 'shortcode_exists' ) ) {
 			FormsText::refuse(
 				'tag_not_allowed',
@@ -690,6 +761,40 @@ final class FormsEdit {
 					: sprintf( __( 'The %s holds a tag or shortcode that can\'t be used there. Use {all_fields}, {field:ID} with an ID from get-form, {form_title}, {date} and {site_name}.', 'site-switchboard' ), $what )
 			);
 		}
+		$this->refuse_tagged_places( $text, $old, $what, $this->writer->tag_mark() );
+	}
+
+	private function refuse_tagged_places( string $text, string $old, string $what, string $mark ): void {
+		$places = array_intersect( FormsText::tagged_places( $old, $mark ), FormsText::tagged_places( Forms::safe_text( $old ), $mark ) );
+		if ( array_diff( FormsText::tagged_places( $text, $mark ), $places ) ) {
+			/* translators: %s: part of a form, such as "message" */
+			FormsText::refuse( 'tag_in_address', sprintf( __( 'The %s has a tag inside an HTML attribute or right next to a web address, which would send what visitors typed to that address. Put the tag in the text, with a space between it and any address.', 'site-switchboard' ), $what ) );
+		}
+	}
+
+	private function note_outside( string $text, string $old ): void {
+		$mark  = $this->writer->tag_mark();
+		$found = FormsText::outside_addresses( $text, $mark );
+		array_push( $this->outside, ...array_values( array_diff( $found, FormsText::outside_addresses( $old, $mark ) ) ) );
+		array_push( $this->outside_told, ...array_values( array_diff( $found, FormsText::outside_addresses( Forms::safe_text( $old ), $mark ) ) ) );
+		$this->asks = $this->asks || $this->outside || $this->outside_told;
+	}
+
+	private function note( string $line ): void {
+		$this->lines[] = $line;
+		$this->told[]  = $line;
+	}
+
+	/**
+	 * Whether the agent was not shown all of what a change replaces. The owner
+	 * is asked then, and only after that does the answer depend on what it was.
+	 *
+	 * @param mixed $old
+	 */
+	private function is_hidden( $old ): bool {
+		$hidden     = array_filter( array_filter( (array) $old, 'is_string' ), array( Forms::class, 'hides' ) );
+		$this->asks = $this->asks || $hidden;
+		return (bool) $hidden;
 	}
 
 	/**
@@ -703,8 +808,13 @@ final class FormsEdit {
 			}
 			return '"' . implode( '", "', (array) $value ) . '"';
 		};
+		$line   = $name . ': ' . ( null === $old ? '' : $text( $old ) . ' → ' ) . $text( $new );
+		$hidden = $this->is_hidden( $old );
 		if ( $old !== $new ) {
-			$this->lines[] = $name . ': ' . ( null === $old ? '' : $text( $old ) . ' → ' ) . $text( $new );
+			$this->lines[] = $line;
+		}
+		if ( $hidden || $old !== $new ) {
+			$this->told[] = $hidden ? $name . ': ' . $text( $new ) : $line;
 		}
 	}
 
@@ -714,16 +824,19 @@ final class FormsEdit {
 	 * @param array<string,mixed> $old
 	 */
 	private function text( string $what, array $old, string $text ): void {
-		if ( $text === $old['message'] ) {
-			return;
-		}
-		$name          = '' === $old['name'] ? $what : $what . ' "' . $old['name'] . '"';
-		$this->texts[] = ChangeText::section( $name, $this->is_new ? null : $old['message'], $text );
-		$this->lines[] = $this->is_new
+		$hidden = ! $this->is_new && $this->is_hidden( $old['message'] );
+		$name   = '' === $old['name'] ? $what : $what . ' "' . $old['name'] . '"';
+		$line   = $this->is_new
 			/* translators: %s: which message */
 			? sprintf( __( 'Text of the %s', 'site-switchboard' ), $name )
 			/* translators: %s: which message */
 			: sprintf( __( 'New text of the %s', 'site-switchboard' ), $name );
-		$this->asks = $this->asks || ( ! $this->is_new && Forms::safe_text( $old['message'] ) !== $old['message'] );
+		if ( $text !== $old['message'] ) {
+			$this->texts[] = ChangeText::section( $name, $this->is_new ? null : $old['message'], $text );
+			$this->lines[] = $line;
+		}
+		if ( $hidden || $text !== $old['message'] ) {
+			$this->told[] = $line;
+		}
 	}
 }
