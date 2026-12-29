@@ -17,8 +17,8 @@ Every change is recorded, and you can undo a single edit or a whole agent sessio
 
 Requires WordPress 6.9 and PHP 7.4.
 
-1. Build the zip with `bin/build.sh`, or download it from WordPress.org once the plugin is listed.
-2. Upload it under Plugins → Add New → Upload Plugin and activate it.
+1. Install [Site Switchboard from WordPress.org](https://wordpress.org/plugins/site-switchboard/), or build the zip with `bin/build.sh` and upload it under Plugins → Add New → Upload Plugin.
+2. Activate it.
 3. Add `https://example.com/wp-json/site-switchboard/mcp` to your MCP client as a remote server and sign in.
 
 ## Development
