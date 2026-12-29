@@ -378,9 +378,10 @@ final class Write {
 	 * @param string                       $kind     Its post type or taxonomy.
 	 * @param callable(int):mixed          $snapshot
 	 * @param callable():(int|\WP_Error)   $create
+	 * @param string                       $filter   For what is neither: the first filter its plugin runs with the new id as the second argument.
 	 * @return array{id:int,change_id:int}|\WP_Error
 	 */
-	public static function create( string $name, string $type, string $kind, callable $snapshot, callable $create ) {
+	public static function create( string $name, string $type, string $kind, callable $snapshot, callable $create, string $filter = '' ) {
 		global $wpdb;
 		$made    = 0;
 		$is_term = 0 === strpos( ObjectLock::key( $type, '0' ), 'term:' );
@@ -395,6 +396,13 @@ final class Write {
 			: static function ( $id, $post ) use ( &$made, $kind, $last ): void {
 				$made = 0 === $made && $id > $last && $post->post_type === $kind ? (int) $id : $made;
 			};
+		if ( '' !== $filter ) {
+			$hook   = $filter;
+			$notice = static function ( $value, $id ) use ( &$made ) {
+				$made = 0 === $made ? (int) $id : $made;
+				return $value;
+			};
+		}
 		add_action( $hook, $notice, PHP_INT_MIN, $is_term ? 3 : 2 );
 		try {
 			return self::watched(
@@ -406,9 +414,13 @@ final class Write {
 						'change_id' => self::record( $name, $type, (string) $id, null, $snapshot( $id ) ),
 					);
 				},
-				static function () use ( $name, $type, $snapshot, $is_term, &$made ): int {
+				static function () use ( $name, $type, $snapshot, $is_term, $filter, &$made ): int {
 					ObjectLock::forget( array( ObjectLock::key( $type, (string) $made ) ) );
-					$there = $made > 0 && ( $is_term ? get_term( $made ) instanceof \WP_Term : get_post( $made ) instanceof \WP_Post );
+					if ( '' !== $filter ) {
+						$there = $made > 0 && null !== $snapshot( $made );
+					} else {
+						$there = $made > 0 && ( $is_term ? get_term( $made ) instanceof \WP_Term : get_post( $made ) instanceof \WP_Post );
+					}
 					return $there ? self::record( $name, $type, (string) $made, null, $snapshot( $made ) ) : 0;
 				}
 			);
