@@ -1294,6 +1294,21 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 			$this->assertMatchesRegularExpression( '/^Write to [ij]\*\*\*@[em](?:x|ü)?\*\*\*\.(?:com|de), please$/u', $masked, $address );
 			$this->assertSame( array( array( 9, 9 + strlen( $address ) ) ), Redact::contact_spans( 'Write to ' . $address . ', please' ), $address );
 		}
+		// The same with a dot as an entity, and behind a byte that is not valid text.
+		foreach ( array( 'jane&#46;doe@example.com', 'jane@example&period;com', 'jane&commat;example&#x2e;com', 'jane&amp;period;doe&#64;example&#046;com' ) as $address ) {
+			$addresses[] = $address;
+			$this->assertSame( 'j***@e***.com.', Redact::personal( array( 'text' => $address . '.' ), array(), true )['text'], $address );
+		}
+		foreach ( $addresses as $address ) {
+			$text = "caf\xE9 " . $address . " \xFF b@c.org";
+			$end  = 5 + strlen( $address );
+			$this->assertSame( array( array( 5, $end ), array( $end + 3, $end + 10 ) ), Redact::contact_spans( $text ), $address );
+			$masked = Redact::personal( array( 'text' => $text ), array(), true )['text'];
+			$this->assertMatchesRegularExpression( '/^caf\xE9 [ij]\*\*\*@[^ ]{1,2}\*\*\*\.(?:com|de) \xFF b\*\*\*@c\*\*\*\.org$/', $masked, $address );
+		}
+		// A broken byte in an address is part of it.
+		$this->assertSame( array( array( 0, 16 ) ), Redact::contact_spans( "jos\xE9@example.com" ) );
+		$this->assertSame( array( array( 3, 15 ) ), Redact::contact_spans( 'to jane@exa.com&#46; Bye' ) );
 		$this->assertTrue( Redact::refuses_search( 'jane＠example' ) );
 		$this->assertTrue( Redact::adds_masked( 'i***@ü***.de', '' ) );
 		// A plain address is found as before, also beside bytes that are not valid text.
@@ -1333,13 +1348,18 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 			$fields[]                       = self::text_field( $i + 1, 'Notes ' . $between, array( 'type' => 'textarea' ) );
 			$answers[ (string) ( $i + 1 ) ] = 'pay ' . implode( $between, array( '4111', '1111', '1111', '1112' ) ) . ' code 987';
 		}
+		// Inside a tag, encoded as one, in an attribute, and partly in a tag.
+		foreach ( array( '<%s>', '&lt;%s&gt;', '<b title="%s">x</b>', '<%s' ) as $i => $around ) {
+			$fields[]                        = self::text_field( $i + 13, 'Notes ' . $i, array( 'type' => 'textarea' ) );
+			$answers[ (string) ( $i + 13 ) ] = 'pay ' . sprintf( $around, implode( ' ', array( '4111', '1111', '1111', '1112' ) ) ) . ' code 987';
+		}
 		list( , $entry ) = $this->gravity( $fields, $answers );
 		foreach ( array( false, true ) as $shared ) {
 			if ( $shared ) {
 				$this->share_contacts();
 			}
 			$values = array_column( $this->assertOk( $this->run_ability( 'get-form-entry', array( 'plugin' => 'gravity-forms', 'entry_id' => $entry ) ) )['fields'], 'value' );
-			$this->assertCount( 12, $values );
+			$this->assertCount( 16, $values );
 			foreach ( $values as $i => $value ) {
 				$this->assertDoesNotMatchRegularExpression( '/[0-9]/', $value, $i . ( $shared ? ' shared' : '' ) );
 				$this->assertStringContainsString( 'pay ', $value );
@@ -1379,7 +1399,7 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 		$kind  = new \ReflectionMethod( $forms, 'kind' );
 		$show->setAccessible( true );
 		$kind->setAccessible( true );
-		$pieces = array( '-/', '%40', '1 ', '//', '@', '{', '&#64;', 'a', 'a-', 'a.', '?', '<', '%25', '&amp;', ' ', '=?', "\u{200B}", '1,', '+1', 'a@', '/?', '12/', 'é' );
+		$pieces = array( '-/', '%40', '1 ', '//', '@', '{', '&#64;', '&#46;', 'a&#46;', '&period;', '&commat;', "\xE9", "a\xE9", '<1', '<1>', '&amp;amp;', '&#0', 'a', 'a-', 'a.', '?', '<', '%25', '&amp;', ' ', '=?', "\u{200B}", '1,', '+1', 'a@', '/?', '12/', 'é' );
 		foreach ( array( false, true ) as $shared ) {
 			if ( $shared ) {
 				$this->share_contacts();
@@ -1410,6 +1430,20 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 					)
 				);
 				$this->assertLessThan( 1, microtime( true ) - $start, $piece . ' as a label' );
+			}
+		}
+	}
+
+	public function test_the_shared_email_pattern_reads_hostile_text_in_a_second(): void {
+		foreach ( array( '@', 'a', 'a@', 'a.', 'a@a.', '&#64;', '&#46;', 'a&#46;', '&period;', '&commat;', '&amp;', '&#0', '&#x0', "\xE9", "a\xE9", "\xC3", 'é' ) as $piece ) {
+			foreach ( array( '', "\xFF" ) as $bad ) {
+				$text  = $bad . str_repeat( $piece, (int) ceil( 200000 / strlen( $piece ) ) );
+				$start = microtime( true );
+				foreach ( array( $text, $text . ' x@y.', '&#' . str_repeat( '0', 200000 ) . $text ) as $hostile ) {
+					$this->assertIsArray( Redact::contact_spans( $hostile ), $piece );
+					Redact::personal( array( 'text' => $hostile ), array(), true );
+				}
+				$this->assertLessThan( 1, microtime( true ) - $start, $piece . ( $bad ? ' broken' : '' ) );
 			}
 		}
 	}
