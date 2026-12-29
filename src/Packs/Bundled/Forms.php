@@ -25,7 +25,6 @@ final class Forms {
 
 	private const SECRET_TYPES  = array( 'password', 'creditcard', 'credit-card', 'stripe-credit-card', 'stripe_creditcard', 'square', 'authorize_net', 'paypal-commerce' );
 	private const FILE_TYPES    = array( 'fileupload', 'post_image', 'file', 'file-upload', 'camera', 'signature' );
-	private const CHOICE_TYPES  = array( 'select', 'multiselect', 'radio', 'checkbox', 'consent', 'acceptance', 'gdpr-checkbox', 'quiz', 'rating', 'number', 'date', 'date-time', 'time' );
 	private const SECRET_LABEL  = '/pass[ _-]?(?:word|code|phrase)|\bpwd\b|\bsecret\b|\btoken\b|api[ _-]?key|\bcvv\b|\bcvc\b|card[ _-]?(?:number|no\b)|credit[ _-]?card|\biban\b|sort[ _-]?code|routing[ _-]?number|account[ _-]?number|social[ _-]?security|\bssn\b/i';
 	private const EMAIL_LABEL   = '/e-?mail/i';
 	private const PHONE_LABEL   = '/phone|mobile|\btel\b|whats[ _-]?app|\bfax\b|contact[ _-]?(?:number|no\b)/i';
@@ -35,6 +34,15 @@ final class Forms {
 	private const FIRST_LABEL   = '/first[ _-]?name/i';
 	private const NAME_LABEL    = '/^(?:your|full|contact|sur|last|family)?[ _-]*name\b|\b(?:your|full)[ _-]name\b|\bsurname\b/i';
 	private const LAST_LABEL    = '/(?:last|family)[ _-]?name|\bsurname\b/i';
+
+	/** A default value that fills a field with a detail of the visitor's account or connection. */
+	private const FILLED_WITH = array(
+		'email' => '/\{(?:user:user_email|user_email|author_email|admin_email)\b/i',
+		'name'  => '/\{(?:user:display_name|user_display|user_full_name)\b/i',
+		'first' => '/\{(?:user:first_name|user_first_name)\b/i',
+		'login' => '/\{user:user_login\b/i',
+		'ip'    => '/\{(?:ip|user_ip|user_agent)\b/i',
+	);
 
 	/**
 	 * The Redact::personal() key that masks each kind the way a WooCommerce order is.
@@ -363,7 +371,7 @@ final class Forms {
 			'title'         => self::safe_text( $form['title'] ),
 			'active'        => $form['active'],
 			'changed'       => self::local_date( $form['changed'] ),
-			'version'       => substr( hash( 'sha256', (string) wp_json_encode( $form['raw'] ) ), 0, 16 ),
+			'version'       => substr( wp_hash( (string) wp_json_encode( $form['raw'] ) ), 0, 16 ),
 			'fields'        => array_map( array( __CLASS__, 'safe_definition' ), $form['fields'] ),
 			'notifications' => $notifications,
 			'confirmations' => $confirmations,
@@ -539,18 +547,27 @@ final class Forms {
 	/**
 	 * @param array<int,array<string,mixed>> $fields
 	 * @param bool                           $searching Leave out the notes that stand in for withheld values.
+	 * @param string                         $within    What the field these rows belong to holds.
 	 * @return array<int,array<string,mixed>>
 	 */
-	private static function shown_fields( array $fields, bool $searching = false ): array {
+	private static function shown_fields( array $fields, bool $searching = false, string $within = '' ): array {
 		$out = array();
 		foreach ( $fields as $field ) {
 			$type  = (string) $field['type'];
-			$kind  = self::kind( $type, (string) $field['label'] );
+			$input = (string) ( $field['input'] ?? $type );
+			$kind  = self::kind( $input, (string) $field['label'] );
+			if ( in_array( $type, self::SECRET_TYPES, true ) || 'secret' === $within ) {
+				$kind = 'secret';
+			} elseif ( '' === $kind ) {
+				$kind = self::filled_with( (string) ( $field['default'] ?? '' ) );
+				$kind = '' === $kind ? $within : $kind;
+			}
+			$own   = (array) ( $field['own'] ?? array() );
 			$value = $field['value'];
-			if ( 'repeater' === $type ) {
+			if ( 'repeater' === $input ) {
 				$rows = array();
 				foreach ( (array) $value as $row ) {
-					$rows[] = self::shown_fields( $row, $searching );
+					$rows[] = self::shown_fields( $row, $searching, $kind );
 				}
 				$value = $rows;
 			} elseif ( 'secret' === $kind ) {
@@ -560,11 +577,11 @@ final class Forms {
 			} elseif ( is_array( $value ) ) {
 				$parts = array();
 				foreach ( $value as $part => $item ) {
-					$parts[ $part ] = self::show( self::part_kind( $kind, (string) $part ), $item );
+					$parts[ $part ] = self::show( self::chosen( $item, $own ) ? '' : self::part_kind( $kind, (string) $part ), $item );
 				}
 				$value = $parts;
 			} else {
-				$value = self::show( $kind, $value );
+				$value = self::show( self::chosen( $value, $own ) ? '' : $kind, $value );
 			}
 			if ( $searching && self::NOT_SHARED === $value ) {
 				$value = '';
@@ -577,6 +594,27 @@ final class Forms {
 			);
 		}
 		return $out;
+	}
+
+	/**
+	 * Whether the value is one of the form's own choices rather than something
+	 * a visitor typed.
+	 *
+	 * @param mixed             $value
+	 * @param array<int,string> $own
+	 */
+	private static function chosen( $value, array $own ): bool {
+		return is_scalar( $value ) && in_array( (string) $value, $own, true );
+	}
+
+	private static function filled_with( string $default ): string {
+		foreach ( self::FILLED_WITH as $kind => $pattern ) {
+			if ( 1 === preg_match( $pattern, $default ) ) {
+				return $kind;
+			}
+		}
+		// A detail named in the tag, as in {user:billing_phone}, {query_var key="phone"}, or a copy of another field such as {Phone:3}.
+		return preg_match( '/\{(?:(?:user:|(?:user_meta|query_var) key=["\'])([\w-]+)|([^{}:]+):\d)/i', $default, $named ) ? self::kind( '', str_replace( '_', ' ', $named[1] . ( $named[2] ?? '' ) ) ) : '';
 	}
 
 	/**
@@ -599,9 +637,6 @@ final class Forms {
 		);
 		if ( isset( $typed[ $type ] ) ) {
 			return $typed[ $type ];
-		}
-		if ( in_array( $type, self::CHOICE_TYPES, true ) ) {
-			return '';
 		}
 		$labels = array(
 			'email'   => self::EMAIL_LABEL,
@@ -658,7 +693,11 @@ final class Forms {
 		if ( is_array( $value ) ) {
 			$value = implode( ', ', array_map( 'strval', array_filter( $value, 'is_scalar' ) ) );
 		}
-		$text = self::without_secrets( is_scalar( $value ) ? (string) $value : '' );
+		$text = is_scalar( $value ) ? (string) $value : '';
+		if ( ! Redact::shares_contact_details() ) {
+			$text = self::plain_addresses( $text );
+		}
+		$text = self::without_secrets( $text );
 		if ( isset( self::MASK_KEYS[ $kind ] ) ) {
 			$key = self::MASK_KEYS[ $kind ];
 			return Redact::personal( array( $key => $text ) )[ $key ];
@@ -671,6 +710,45 @@ final class Forms {
 	 */
 	private static function safe_text( $text ): string {
 		return self::show( '', $text );
+	}
+
+	/**
+	 * Makes what masking would miss readable to it, or drops it: an address
+	 * encoded as %40, and the query, fragment and login of a web address.
+	 */
+	private static function plain_addresses( string $text ): string {
+		$text = self::bare_web_addresses( $text );
+		$text = (string) preg_replace_callback(
+			'~[^\s"\'<>]*(?:%(?:25)*40|&#0*64;|&#x0*40;)[^\s"\'<>]*~i',
+			static function ( array $found ): string {
+				return self::decoded( $found[0] );
+			},
+			$text
+		);
+		// Decoding can turn up a web address that was encoded as a whole.
+		return self::bare_web_addresses( $text );
+	}
+
+	private static function bare_web_addresses( string $text ): string {
+		return (string) preg_replace_callback(
+			'~(?:\b[a-z][a-z0-9+.-]*://|(?<![\w:/])//|\bwww\.|(?<![\w.:/])/(?=[^\s"\'<>]*[?#]))[^\s"\'<>]*~i',
+			static function ( array $found ): string {
+				if ( false !== strpos( $found[0], 'gf-download=' ) ) {
+					return __( '[file link not shared]', 'site-switchboard' );
+				}
+				$url = substr( $found[0], 0, strcspn( $found[0], '?#' ) );
+				$url = self::decoded( (string) preg_replace( '~^([a-z][a-z0-9+.-]*:)?//[^/@]*@~i', '$1//', $url ) );
+				return preg_match( '~/(?:gravity_forms|wpforms)/~', $url ) ? __( '[file link not shared]', 'site-switchboard' ) : $url;
+			},
+			$text
+		);
+	}
+
+	private static function decoded( string $text ): string {
+		for ( $i = 0; $i < 3; ++$i ) {
+			$text = rawurldecode( html_entity_decode( $text, ENT_QUOTES, 'UTF-8' ) );
+		}
+		return $text;
 	}
 
 	/**

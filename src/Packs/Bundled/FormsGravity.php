@@ -93,6 +93,9 @@ final class FormsGravity implements FormsSource {
 			'label'    => self::label_of( $field ),
 			'required' => ! empty( $field->isRequired ),
 		);
+		if ( $field->get_input_type() !== $field->type ) {
+			$out['input'] = (string) $field->get_input_type();
+		}
 		$choices = array();
 		foreach ( is_array( $field->choices ) ? $field->choices : array() as $choice ) {
 			$choices[] = (string) ( $choice['text'] ?? '' );
@@ -108,7 +111,7 @@ final class FormsGravity implements FormsSource {
 			}
 			$out['conditions'] = sprintf( '%s when %s of: %s', $logic['actionType'] ?? 'show', $logic['logicType'] ?? 'all', implode( '; ', $rules ) );
 		}
-		if ( 'repeater' === $field->type && is_array( $field->fields ) ) {
+		if ( 'repeater' === $field->get_input_type() && is_array( $field->fields ) ) {
 			$out['fields'] = array_map( array( __CLASS__, 'field_definition' ), array_values( $field->fields ) );
 		}
 		// phpcs:enable
@@ -277,18 +280,83 @@ final class FormsGravity implements FormsSource {
 	private static function values( array $fields, array $entry ): array {
 		$out = array();
 		foreach ( $fields as $field ) {
-			$type = (string) $field->type;
-			if ( in_array( $type, self::DISPLAY_ONLY, true ) ) {
+			$type  = (string) $field->type;
+			$input = (string) $field->get_input_type();
+			if ( in_array( $type, self::DISPLAY_ONLY, true ) || in_array( $input, self::DISPLAY_ONLY, true ) ) {
 				continue;
 			}
-			$out[] = array(
-				'id'    => (string) $field->id,
-				'label' => self::label_of( $field ),
-				'type'  => $type,
-				'value' => self::value( $field, $entry ),
+			$columns = 'list' === $input && ! empty( $field->enableColumns ) && is_array( $field->choices ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Gravity Forms' own property name.
+			$out[]   = array(
+				'id'      => (string) $field->id,
+				'label'   => self::label_of( $field ),
+				'type'    => $type,
+				'input'   => $columns ? 'repeater' : $input,
+				'value'   => $columns ? self::rows( $field, $entry ) : self::value( $field, $entry ),
+				'own'     => self::own_values( $field, $input ),
+				'default' => self::default_of( $field ),
 			);
 		}
 		return $out;
+	}
+
+	/**
+	 * What a choice field stores when a visitor picks from the form's own list.
+	 *
+	 * @param object $field
+	 * @return array<int,string>
+	 */
+	private static function own_values( $field, string $input ): array {
+		if ( 'consent' === $input ) {
+			return array( 'Agreed' );
+		}
+		$out = array();
+		// A list field keeps its columns where other fields keep their choices.
+		foreach ( 'list' !== $input && is_array( $field->choices ) ? $field->choices : array() as $choice ) {
+			foreach ( array( $choice['value'] ?? '', $choice['text'] ?? '' ) as $value ) {
+				if ( '' !== (string) $value ) {
+					$out[] = (string) $value;
+					$out[] = $value . '|' . ( $choice['price'] ?? '' );
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * @param object $field
+	 */
+	private static function default_of( $field ): string {
+		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Gravity Forms' own property name.
+		$defaults = array( $field->defaultValue );
+		foreach ( is_array( $field->inputs ) ? $field->inputs : array() as $input ) {
+			$defaults[] = $input['defaultValue'] ?? '';
+		}
+		return implode( ' ', array_filter( $defaults, 'is_string' ) );
+	}
+
+	/**
+	 * A list with columns, as rows of one labelled value per column.
+	 *
+	 * @param object                  $field
+	 * @param array<int|string,mixed> $entry
+	 * @return array<int,array<int,array<string,mixed>>>
+	 */
+	private static function rows( $field, array $entry ): array {
+		$rows = array();
+		foreach ( self::value( $field, $entry ) as $row ) {
+			$cells = array();
+			$i     = 0;
+			foreach ( (array) $row as $column => $value ) {
+				$cells[] = array(
+					'id'    => $field->id . '.' . ( ++$i ),
+					'label' => (string) $column,
+					'type'  => 'text',
+					'value' => $value,
+				);
+			}
+			$rows[] = $cells;
+		}
+		return $rows;
 	}
 
 	/**
@@ -298,7 +366,7 @@ final class FormsGravity implements FormsSource {
 	 */
 	private static function value( $field, array $entry ) {
 		$id     = (string) $field->id;
-		$type   = (string) $field->type;
+		$type   = (string) $field->get_input_type();
 		$stored = $entry[ $id ] ?? '';
 
 		if ( 'repeater' === $type ) {
@@ -310,7 +378,16 @@ final class FormsGravity implements FormsSource {
 		}
 		if ( 'fileupload' === $type || 'post_image' === $type ) {
 			$files = is_string( $stored ) ? json_decode( $stored, true ) : null;
-			return array_values( array_filter( is_array( $files ) ? $files : array( $stored ) ) );
+			$files = array_filter( is_array( $files ) ? $files : array( $stored ) );
+			// A post image keeps its captions after the address.
+			return array_values(
+				array_map(
+					static function ( $file ) {
+						return explode( '|:|', (string) $file )[0];
+					},
+					$files
+				)
+			);
 		}
 		if ( 'multiselect' === $type ) {
 			$chosen = is_string( $stored ) ? json_decode( $stored, true ) : null;

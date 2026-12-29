@@ -258,11 +258,18 @@ final class FormsWPForms implements FormsSource {
 			if ( in_array( $type, self::NOT_FIELDS, true ) ) {
 				continue;
 			}
+			$own = array();
+			foreach ( (array) ( $definition['choices'] ?? array() ) as $choice ) {
+				$own[] = (string) ( $choice['label'] ?? '' );
+				$own[] = (string) ( $choice['value'] ?? '' );
+			}
 			$fields[] = array(
-				'id'    => (string) ( $field['id'] ?? $id ),
-				'label' => self::label_of( array( 'name' => $field['name'] ?? '' ) + $definition, (string) $id ),
-				'type'  => $type,
-				'value' => self::value( $type, $field ),
+				'id'      => (string) ( $field['id'] ?? $id ),
+				'label'   => self::label_of( array( 'name' => $field['name'] ?? '' ) + $definition, (string) $id ),
+				'type'    => $type,
+				'value'   => self::value( $type, $field ),
+				'own'     => array_values( array_filter( $own, 'strlen' ) ),
+				'default' => (string) ( $definition['default_value'] ?? '' ),
 			);
 		}
 		return array(
