@@ -824,21 +824,22 @@ final class Forms {
 	 * Whether 13 digits follow each other with at most five characters, and no
 	 * letter, between one and the next. A date, a price with thousands and
 	 * cents, a currency sign and the plus of a phone number end a run, so the
-	 * numbers of an ordinary message don't add up to a card.
+	 * numbers of an ordinary message don't add up to a card. What stands in a
+	 * tag counts too, so the text is read both with its tags and without.
 	 */
 	private static function holds_card( string $text ): bool {
+		$text  = self::decoded( $text );
 		$plain = preg_replace(
 			array(
-				'/<[^<>]*>/',
 				'/[\p{Cf}\p{M}]+/u',
 				'/\s+/u',
 				'/' . self::DATE . '|(?<![\p{N}.,])\d{1,3}(?:(?:,\d{3}){1,2}\.|(?:\.\d{3}){1,2},)\d\d(?!\p{N})|(?<!\p{N})[+\p{Sc}]|\p{Sc}(?!\p{N})/u',
 			),
-			array( ' ', '', ' ', 'x' ),
-			self::decoded( $text )
+			array( '', ' ', 'x' ),
+			array( $text, preg_replace( '/<[^<>]*>/', ' ', $text ) ?? $text )
 		);
-		// The pattern engine gave up, so nothing is known about the text.
-		return null === $plain || 0 !== preg_match( '/\p{N}(?:[^\p{L}\p{N}]{0,5}+\p{N}){12}/u', $plain );
+		// With one of the two gone, the pattern engine gave up and nothing is known about the text.
+		return 2 !== count( $plain ) || array() !== preg_grep( '/\p{N}(?:[^\p{L}\p{N}]{0,5}+\p{N}){12}/u', $plain );
 	}
 
 	private static function local_date( string $gmt ): string {
