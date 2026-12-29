@@ -101,6 +101,8 @@ final class Journal {
 
 	private static string $last_error = '';
 
+	private static int $unrecorded = 0;
+
 	/** @var array<int,array<string,mixed>> */
 	private static array $skipped = array();
 
@@ -124,6 +126,7 @@ final class Journal {
 	/**
 	 * @param mixed $before Snapshot before the change, null when the object was created.
 	 * @param mixed $after  Snapshot after the change, null when the object was deleted.
+	 * @return int 0 when the database did not take the entry, for example because it is too large.
 	 */
 	public static function record( string $ability, string $object_type, string $object_id, $before, $after ): int {
 		global $wpdb;
@@ -152,8 +155,23 @@ final class Journal {
 			array( '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%d', '%s' )
 		);
 		$change_id = (int) $wpdb->insert_id;
-		if ( ! ( self::BRIDGED === $object_type && is_array( $after ) && ! empty( $after['failed'] ) ) ) {
+		$changed   = ! ( self::BRIDGED === $object_type && is_array( $after ) && ! empty( $after['failed'] ) );
+		if ( $changed ) {
 			Guard::writes_done();
+		}
+		if ( $change_id <= 0 ) {
+			// The row of a batch only groups its items, which have entries of their own.
+			self::$unrecorded += $changed && WooCommerceBulk::BATCH_TYPE !== $object_type ? 1 : 0;
+			Audit::log(
+				'change_not_recorded',
+				array(
+					'ability'     => $ability,
+					'object_type' => $object_type,
+					'object_id'   => $object_id,
+					'reason'      => 'insert_failed',
+				)
+			);
+			return 0;
 		}
 
 		Audit::log(
@@ -167,6 +185,13 @@ final class Journal {
 		);
 
 		return $change_id;
+	}
+
+	/**
+	 * How many changes this request saved that have no entry.
+	 */
+	public static function unrecorded(): int {
+		return self::$unrecorded;
 	}
 
 	/**

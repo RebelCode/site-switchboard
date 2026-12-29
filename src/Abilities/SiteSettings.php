@@ -171,6 +171,7 @@ final class SiteSettings {
 				}
 			);
 			if ( is_wp_error( $changed ) ) {
+				$change_ids = array_filter( $change_ids );
 				/* translators: %s: comma-separated change ids */
 				$earlier = $change_ids ? ' ' . sprintf( __( 'The settings before it were saved: change %s.', 'site-switchboard' ), '#' . implode( ', #', $change_ids ) ) : '';
 				return new \WP_Error( $changed->get_error_code(), $name . ': ' . $changed->get_error_message() . $earlier, $changed->get_error_data() );

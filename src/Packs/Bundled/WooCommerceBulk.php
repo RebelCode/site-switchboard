@@ -597,7 +597,9 @@ final class WooCommerceBulk {
 		$failed = array();
 		$ids    = array();
 		$added  = static function ( int $change_id ) use ( &$ids ): void {
-			$ids[] = $change_id;
+			if ( $change_id > 0 ) {
+				$ids[] = $change_id;
+			}
 		};
 		$watch  = Unfinished::watch(
 			static function () use ( $batch, &$ids ): void {
@@ -658,7 +660,7 @@ final class WooCommerceBulk {
 			'failed'        => $failed,
 			'skipped'       => $plan['skipped'],
 		);
-		if ( $ids ) {
+		if ( $ids && $batch > 0 ) {
 			$out['batch_id'] = $batch;
 		}
 		return $out;

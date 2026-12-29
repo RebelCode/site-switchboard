@@ -15,6 +15,9 @@ defined( 'ABSPATH' ) || exit;
 
 final class Write {
 
+	/** Result field that says a saved change is missing from the history. */
+	public const HISTORY_NOTE = 'history_note';
+
 	private const LIST_OPS = array( 'add', 'remove', 'set' );
 
 	private const POST_COLUMNS = array(
@@ -364,10 +367,10 @@ final class Write {
 					'change_id' => $record( $after ),
 				);
 			},
-			static function () use ( $snapshot, $record, $type, $id, $before ): int {
+			static function () use ( $snapshot, $record, $type, $id, $before ): ?int {
 				ObjectLock::forget( array( ObjectLock::key( $type, $id ) ) );
 				$now = $snapshot();
-				return Journal::same( $type, $before, $now ) ? 0 : $record( $now );
+				return Journal::same( $type, $before, $now ) ? null : $record( $now );
 			}
 		);
 	}
@@ -406,10 +409,10 @@ final class Write {
 						'change_id' => self::record( $name, $type, (string) $id, null, $snapshot( $id ) ),
 					);
 				},
-				static function () use ( $name, $type, $snapshot, $is_term, &$made ): int {
+				static function () use ( $name, $type, $snapshot, $is_term, &$made ): ?int {
 					ObjectLock::forget( array( ObjectLock::key( $type, (string) $made ) ) );
 					$there = $made > 0 && ( $is_term ? get_term( $made ) instanceof \WP_Term : get_post( $made ) instanceof \WP_Post );
-					return $there ? self::record( $name, $type, (string) $made, null, $snapshot( $made ) ) : 0;
+					return $there ? self::record( $name, $type, (string) $made, null, $snapshot( $made ) ) : null;
 				}
 			);
 		} finally {
@@ -419,7 +422,7 @@ final class Write {
 
 	/**
 	 * @param callable():mixed $work   Saves and records.
-	 * @param callable():int   $settle Records what a save that wasn't finished left behind. 0 when it left nothing.
+	 * @param callable():?int  $settle Records what a save that wasn't finished left behind. Null when it left nothing, 0 when the entry failed.
 	 * @return mixed
 	 */
 	private static function watched( string $type, callable $work, callable $settle ) {
@@ -432,7 +435,7 @@ final class Write {
 			Unfinished::done( $watch );
 			throw $e;
 		} catch ( \Throwable $e ) {
-			$none   = ' ' . __( 'Nothing was changed.', 'site-switchboard' );
+			$none   = ' ' . __( 'It changed nothing.', 'site-switchboard' );
 			$result = new \WP_Error(
 				'site_switchboard_save_stopped',
 				__( 'An error stopped this save.', 'site-switchboard' ),
@@ -444,7 +447,7 @@ final class Write {
 		}
 		if ( is_wp_error( $result ) ) {
 			$change_id = $settle();
-			if ( $change_id ) {
+			if ( null !== $change_id ) {
 				// The adapter leaves the data of an error out of its answer, so the id has to be in the message.
 				$result = new \WP_Error( $result->get_error_code(), $result->get_error_message() . ' ' . self::left_behind( $type, $change_id ), array_merge( (array) $result->get_error_data(), array( 'change_id' => $change_id ) ) );
 			} elseif ( '' !== $none ) {
@@ -456,11 +459,51 @@ final class Write {
 	}
 
 	private static function left_behind( string $type, int $change_id ): string {
+		if ( $change_id <= 0 ) {
+			return self::not_in_history();
+		}
 		return Packs::can_undo( $type )
 			/* translators: %d: change id */
 			? sprintf( __( 'What was saved before that is change #%d, which the site owner can undo on the Activity screen.', 'site-switchboard' ), $change_id )
 			/* translators: %d: change id */
 			: sprintf( __( 'What was saved before that is change #%d.', 'site-switchboard' ), $change_id );
+	}
+
+	private static function not_in_history(): string {
+		return __( 'What was saved before that could not be added to the change history, so it can\'t be undone there. Read it again before you repeat the call.', 'site-switchboard' );
+	}
+
+	/**
+	 * Runs a call, and has its result say so when something it saved is
+	 * missing from the change history.
+	 *
+	 * @return mixed What the call returned.
+	 */
+	public static function with_history_note( callable $call ) {
+		$before  = Journal::unrecorded();
+		$result  = $call();
+		$missing = Journal::unrecorded() - $before;
+		if ( 0 === $missing ) {
+			return $result;
+		}
+		if ( is_wp_error( $result ) ) {
+			$message = $result->get_error_message();
+			$note    = self::not_in_history();
+			return false !== strpos( $message, $note ) ? $result : new \WP_Error( $result->get_error_code(), $message . ' ' . $note, $result->get_error_data() );
+		}
+		if ( is_array( $result ) && self::is_map( $result ) ) {
+			$result[ self::HISTORY_NOTE ] = sprintf(
+				/* translators: %d: number of changes */
+				_n(
+					'This call saved %d change that could not be added to the change history (its change_id is 0). It is in place, so don\'t repeat it, but it can\'t be undone there.',
+					'This call saved %d changes that could not be added to the change history (their change_id is 0). They are in place, so don\'t repeat them, but they can\'t be undone there.',
+					$missing,
+					'site-switchboard'
+				),
+				$missing
+			);
+		}
+		return $result;
 	}
 
 	/**
