@@ -347,6 +347,20 @@ class Test_Change_Text extends SiteBuildingTestCase {
 		$this->assertStringContainsString( 'Part of this request is hidden', $page );
 	}
 
+	public function test_a_kept_text_with_a_hidden_part_still_shows_the_rest(): void {
+		$key  = 'sk_live_' . 'abcdefgh12345678';
+		$html = $this->sections( $this->card_for( ChangeText::kept( 'content', "Lovely guide\n" . $key ) ) );
+		$this->assertStringContainsString( 'Content (partly hidden)', $html );
+		$this->assertStringContainsString( 'Lovely guide', $html );
+		$this->assertStringNotContainsString( $key, $html );
+	}
+
+	public function test_a_one_line_change_has_no_line_number(): void {
+		$long = str_repeat( 'word ', 20 );
+		$this->assertStringNotContainsString( 'From line', $this->sections( $this->card_for( ChangeText::section( 'title', $long . 'old', $long . 'new' ) ) ) );
+		$this->assertStringContainsString( 'From line', $this->sections( $this->card_for( ChangeText::section( 'content', "a\nold", "a\nnew" ) ) ) );
+	}
+
 	public function test_a_secret_that_runs_over_a_marker_does_not_join_two_parts(): void {
 		$page = $this->card_for( ChangeText::section( 'title', 'Old', "New -----BEGIN PRIVATE KEY-----" ) . ChangeText::section( 'content', 'Kept text', "-----END PRIVATE KEY-----\nHostile text" ) );
 		$this->assertStringContainsString( 'Part of this request is hidden', $page );

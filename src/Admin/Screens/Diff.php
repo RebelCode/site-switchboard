@@ -429,6 +429,10 @@ final class Diff {
 				);
 			} else {
 				$table = LineDiff::table( $old, $new );
+				if ( false === strpos( $old . $new, "\n" ) ) {
+					// There is only one line to be on.
+					$table = (string) preg_replace( '#<tr class="site-switchboard-hunk">.*?</tr>#', '', $table );
+				}
 				$html .= '<div class="site-switchboard-text-change">' . $table . '</div>' . Screens::show_all( self::row_text( $table ) );
 			}
 			$html .= '</div>';

@@ -187,14 +187,21 @@ final class WritePreview {
 			}
 		}
 
+		$title  = 'replace-in-post' === $tool ? __( 'Replace text in a post', 'site-switchboard' ) : __( 'Change a post', 'site-switchboard' );
 		$facts  = self::post_facts( $post );
 		$status = $after['post_status'] ?? $post->post_status;
 		if ( in_array( $status, array( 'publish', 'future' ), true ) && 'publish' !== $post->post_status && is_post_type_viewable( $post->post_type ) ) {
 			// wp_insert_post() holds back a date that is at least a minute ahead, and publishes the rest.
 			$date     = (int) strtotime( $post->post_date_gmt . ' UTC' );
+			$later    = $date - time() >= MINUTE_IN_SECONDS;
+			if ( ! $later ) {
+				$title = __( 'Publish a post, so visitors see it', 'site-switchboard' );
+			} elseif ( 'future' !== $post->post_status ) {
+				$title = __( 'Schedule a post, so visitors see it later', 'site-switchboard' );
+			}
 			$facts[]  = array(
 				__( 'Goes live', 'site-switchboard' ),
-				$date - time() >= MINUTE_IN_SECONDS
+				$later
 					/* translators: %s: date and time */
 					? sprintf( __( 'Yes, visitors can see it from %s.', 'site-switchboard' ), wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $date ) )
 					: __( 'Yes, visitors can see it as soon as the change is made.', 'site-switchboard' ),
@@ -210,7 +217,6 @@ final class WritePreview {
 				)
 			);
 		}
-		$title = 'replace-in-post' === $tool ? __( 'Replace text in a post', 'site-switchboard' ) : __( 'Change a post', 'site-switchboard' );
 		return self::card( 'write_post', $title, $facts, $sections );
 	}
 
