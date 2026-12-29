@@ -284,7 +284,7 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 		);
 	}
 
-	private function wpforms_store( int $form, int $count = 1 ): void {
+	private function wpforms_store( int $form, int $count = 1, array $stored = array() ): void {
 		$rows = array();
 		for ( $i = $count; $i > 0; $i-- ) {
 			$rows[ $i ] = (object) array(
@@ -297,7 +297,7 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 				'ip_address' => '203.0.113.77',
 				'user_agent' => 'Mozilla/5.0',
 				'fields'     => wp_json_encode(
-					array(
+					$stored ? $stored : array(
 						'0' => array(
 							'id'    => 0,
 							'type'  => 'name',
@@ -635,6 +635,329 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 		$this->assertHidesContacts( $json );
 		$this->assertHoldsNoSecret( $json );
 		$this->assertSame( '***56', array_column( $one['fields'], 'value', 'label' )['Phone number'] );
+	}
+
+	/**
+	 * @param array<int,array<string,mixed>> $fields
+	 * @param array<int|string,mixed>        $values
+	 * @param array<string,mixed>            $form
+	 * @return array{0:int,1:int} Form and entry ID.
+	 */
+	private function gravity( array $fields, array $values, array $form = array() ): array {
+		$id = \GFAPI::add_form(
+			$form + array(
+				'title'  => 'Gaps',
+				'fields' => $fields,
+			)
+		);
+		$this->assertNotWPError( $id );
+		$entry = \GFAPI::add_entry( $values + array( 'form_id' => $id ) );
+		$this->assertNotWPError( $entry );
+		return array( (int) $id, (int) $entry );
+	}
+
+	/**
+	 * @return array<string,mixed> Label => value of one Gravity Forms entry.
+	 */
+	private function values( int $entry ): array {
+		$result = $this->assertOk( $this->run_ability( 'get-form-entry', array( 'plugin' => 'gravity-forms', 'entry_id' => $entry ) ) );
+		return array_column( $result['fields'], 'value', 'label' );
+	}
+
+	private function found( int $form, string $term ): int {
+		return $this->assertOk(
+			$this->run_ability(
+				'list-form-entries',
+				array(
+					'plugin'  => 'gravity-forms',
+					'form_id' => $form,
+					'search'  => $term,
+				)
+			)
+		)['total'];
+	}
+
+	public function test_what_a_visitor_types_into_a_choice_or_number_field_is_masked_by_its_label(): void {
+		$this->need( 'gravity' );
+		$choices = array(
+			array(
+				'text'  => 'Call my office',
+				'value' => 'office',
+			),
+		);
+		list( $form, $entry ) = $this->gravity(
+			array(
+				array(
+					'id'    => 1,
+					'type'  => 'number',
+					'label' => 'Phone number',
+				),
+				array(
+					'id'                => 2,
+					'type'              => 'radio',
+					'label'             => 'Which phone',
+					'choices'           => $choices,
+					'enableOtherChoice' => true,
+				),
+				array(
+					'id'      => 3,
+					'type'    => 'radio',
+					'label'   => 'Phone preference',
+					'choices' => $choices,
+				),
+				array(
+					'id'                => 4,
+					'type'              => 'radio',
+					'label'             => 'Best email',
+					'choices'           => $choices,
+					'enableOtherChoice' => true,
+				),
+				array(
+					'id'     => 5,
+					'type'   => 'consent',
+					'label'  => 'Email me news',
+					'inputs' => array(
+						array(
+							'id'    => '5.1',
+							'label' => 'Consent',
+						),
+					),
+				),
+			),
+			array(
+				'1'   => '79123456',
+				'2'   => '7955 1234',
+				'3'   => 'office',
+				'4'   => 'ann at example dot org',
+				'5.1' => '1',
+			)
+		);
+		$values = $this->values( $entry );
+		$this->assertSame( '***56', $values['Phone number'] );
+		$this->assertSame( '***34', $values['Which phone'] );
+		$this->assertSame( 'office', $values['Phone preference'] );
+		$this->assertSame( '[redacted]', $values['Best email'] );
+		$this->assertSame( 'Agreed', $values['Email me news'] );
+		foreach ( array( '79123456', '7955', 'example dot' ) as $term ) {
+			$this->assertSame( 0, $this->found( $form, $term ), $term );
+		}
+		$this->assertSame( 1, $this->found( $form, 'office' ) );
+	}
+
+	public function test_web_addresses_lose_their_query_and_encoded_addresses_are_masked(): void {
+		$this->need( 'gravity' );
+		list( $form, $entry ) = $this->gravity(
+			array(
+				array(
+					'id'    => 1,
+					'type'  => 'website',
+					'label' => 'Website',
+				),
+				array(
+					'id'    => 2,
+					'type'  => 'textarea',
+					'label' => 'Notes',
+				),
+			),
+			array(
+				'1'          => 'https://bob:pw@example.com/u/ann%40example.org/page?email=ann%40example.org#ann',
+				'2'          => 'see /quote?who=ann%2540example.org or ann%40example.org or ann&#64;example.org',
+				'source_url' => 'https://example.com/contact%20us?email=ann%40example.org&name=Ann',
+			),
+			array(
+				'confirmations' => array(
+					'c1' => array(
+						'id'   => 'c1',
+						'name' => 'Thanks',
+						'type' => 'redirect',
+						'url'  => 'https://example.com/thanks?to=ann%40example.org',
+					),
+				),
+				'notifications' => array(
+					'n1' => array(
+						'id'      => 'n1',
+						'name'    => 'Admin',
+						'to'      => '{admin_email}',
+						'toType'  => 'email',
+						'subject' => 'New',
+						'message' => 'Open https://example.com/x?who=ann%40example.org',
+					),
+				),
+			)
+		);
+		$full = $this->assertOk( $this->run_ability( 'get-form-entry', array( 'plugin' => 'gravity-forms', 'entry_id' => $entry ) ) );
+		$this->assertSame( 'https://example.com/contact us', $full['source_url'] );
+		$this->assertSame( 'https://example.com/u/a***@e***.org/page', $full['fields'][0]['value'] );
+		$definition = $this->assertOk( $this->run_ability( 'get-form', array( 'plugin' => 'gravity-forms', 'form_id' => $form ) ) );
+		$this->assertSame( 'https://example.com/thanks', $definition['confirmations'][0]['url'] );
+		foreach ( array( $this->json( $full ), $this->json( $definition ) ) as $json ) {
+			foreach ( array( 'ann%', 'ann@', 'ann&#', 'who=', 'bob' ) as $hidden ) {
+				$this->assertStringNotContainsString( $hidden, $json, $hidden );
+			}
+		}
+		foreach ( array( 'ann', 'example.org?', 'who=', 'bob' ) as $term ) {
+			$this->assertSame( 0, $this->found( $form, $term ), $term );
+		}
+
+		$this->share_contacts();
+		$shared = $this->assertOk( $this->run_ability( 'get-form-entry', array( 'plugin' => 'gravity-forms', 'entry_id' => $entry ) ) );
+		$this->assertStringContainsString( 'name=Ann', $shared['source_url'] );
+	}
+
+	public function test_fields_are_classified_by_how_gravity_stores_them(): void {
+		$this->need( 'gravity' );
+		$custom = static function ( int $id, string $input, string $label ): array {
+			return array(
+				'id'        => $id,
+				'type'      => 'post_custom_field',
+				'inputType' => $input,
+				'label'     => $label,
+			);
+		};
+		list( , $entry ) = $this->gravity(
+			array(
+				$custom( 1, 'email', 'Reach me' ),
+				$custom( 2, 'phone', 'Or here' ),
+				$custom( 3, 'fileupload', 'Attachment' ),
+				$custom( 4, 'list', 'Rooms' ),
+			),
+			array(
+				'1' => self::EMAIL,
+				'2' => self::PHONE,
+				'3' => 'https://example.com/uploads/plan.pdf',
+				'4' => serialize( array( 'Attic' ) ),
+			)
+		);
+		$values = $this->values( $entry );
+		$this->assertSame( 'j***@e***.com', $values['Reach me'] );
+		$this->assertSame( '***56', $values['Or here'] );
+		$this->assertSame( '1 uploaded file, link not shared', $values['Attachment'] );
+		$this->assertSame( array( 'Attic' ), $values['Rooms'] );
+	}
+
+	public function test_each_column_of_a_list_is_masked_like_a_field(): void {
+		$this->need( 'gravity' );
+		$columns = array();
+		foreach ( array( 'Name', 'Phone', 'Email', 'Room' ) as $column ) {
+			$columns[] = array(
+				'text'  => $column,
+				'value' => $column,
+			);
+		}
+		list( $form, $entry ) = $this->gravity(
+			array(
+				array(
+					'id'            => 1,
+					'type'          => 'list',
+					'label'         => 'People',
+					'enableColumns' => true,
+					'choices'       => $columns,
+				),
+			),
+			array(
+				'1' => serialize(
+					array(
+						array(
+							'Name'  => 'Jane Doe',
+							'Phone' => self::PHONE,
+							'Email' => self::EMAIL,
+							'Room'  => 'Attic',
+						),
+					)
+				),
+			)
+		);
+		$row = $this->values( $entry )['People'][0];
+		$this->assertSame( array( 'J. Doe', '***56', 'j***@e***.com', 'Attic' ), array_column( $row, 'value' ) );
+		$this->assertSame( 0, $this->found( $form, '7912' ) );
+		$this->assertSame( 0, $this->found( $form, 'jane' ) );
+		$this->assertSame( 1, $this->found( $form, 'Attic' ) );
+	}
+
+	public function test_filled_in_merge_tags_and_file_links_are_not_passed_on(): void {
+		$this->need( 'gravity' );
+		$hidden = static function ( int $id, string $default, string $label ): array {
+			return array(
+				'id'           => $id,
+				'type'         => 'hidden',
+				'label'        => $label,
+				'defaultValue' => $default,
+			);
+		};
+		list( , $entry ) = $this->gravity(
+			array(
+				$hidden( 1, '{user:display_name}', 'Member' ),
+				$hidden( 2, '{user:billing_phone}', 'Ref' ),
+				$hidden( 3, '{Plans:9}', 'Copy' ),
+				$hidden( 4, '{Phone:9}', 'Again' ),
+			),
+			array(
+				'1' => 'Jane Doe',
+				'2' => self::PHONE,
+				'3' => 'https://example.com/wp-content/uploads/gravity_forms/1-abc/plan.pdf, https://example.com/?gf-download=plan.pdf',
+				'4' => self::PHONE,
+			)
+		);
+		$values = $this->values( $entry );
+		$this->assertSame( 'J. Doe', $values['Member'] );
+		$this->assertSame( '***56', $values['Ref'] );
+		$this->assertSame( '***56', $values['Again'] );
+		$this->assertStringNotContainsString( 'plan.pdf', $values['Copy'] );
+	}
+
+	public function test_wpforms_other_answers_and_filled_in_tags_are_masked(): void {
+		$this->need( 'wpforms' );
+		$choices = array( '1' => array( 'label' => 'At the office' ) );
+		$data    = array(
+			'fields' => array(
+				'1' => array(
+					'id'      => '1',
+					'type'    => 'radio',
+					'label'   => 'Phone',
+					'choices' => $choices,
+				),
+				'2' => array(
+					'id'      => '2',
+					'type'    => 'checkbox',
+					'label'   => 'Phones',
+					'choices' => $choices,
+				),
+				'3' => array(
+					'id'            => '3',
+					'type'          => 'hidden',
+					'label'         => 'Ref',
+					'default_value' => '{user_email}',
+				),
+			),
+		);
+		$form    = wp_insert_post(
+			array(
+				'post_type'    => 'wpforms',
+				'post_status'  => 'publish',
+				'post_title'   => 'Other',
+				'post_content' => wp_slash( wp_json_encode( $data ) ),
+			)
+		);
+		$answers = array(
+			'1' => '7955 1234',
+			'2' => "At the office\n7955 5678",
+			'3' => 'ann at example',
+		);
+		$fields  = array();
+		foreach ( $answers as $id => $value ) {
+			$fields[ $id ] = array(
+				'id'    => $id,
+				'type'  => $data['fields'][ $id ]['type'],
+				'name'  => $data['fields'][ $id ]['label'],
+				'value' => $value,
+			);
+		}
+		$this->wpforms_store( $form, 1, $fields );
+		$one    = $this->assertOk( $this->run_ability( 'get-form-entry', array( 'plugin' => 'wpforms', 'entry_id' => 1 ) ) );
+		$values = array_column( $one['fields'], 'value', 'label' );
+		$this->assertSame( '***34', $values['Phone'] );
+		$this->assertSame( array( 'At the office', '***78' ), $values['Phones'] );
+		$this->assertSame( '[redacted]', $values['Ref'] );
 	}
 
 	public function test_no_permission_no_forms(): void {
