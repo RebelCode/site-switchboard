@@ -1424,12 +1424,11 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 	}
 
 	/** @dataProvider plugins */
-	public function test_an_outside_address_split_by_a_block_asks( string $plugin ): void {
-		$id = $this->form( $plugin );
-		foreach ( array( 'Go to other<br>.example/pay', '<p>Go to other.</p><p>example/pay</p>' ) as $text ) {
-			$asked = $this->update( $plugin, $id, array( array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ), 'message' => $text ) ) );
-			$this->assertAsks( $asked, $text );
-			$this->assertStringContainsString( 'other.example/pay', $this->card_of( $asked ), $text );
+	public function test_paragraphs_that_end_and_start_with_a_word_are_no_address( string $plugin ): void {
+		$id   = $this->form( $plugin );
+		$name = '{field:' . $this->id_of( $plugin, 'name' ) . '}';
+		foreach ( array( '<p>We answer today.</p><p>Thanks for writing.</p>', "<p>Hello $name</p><p>We answer today.</p><p>Thanks.</p>", "Line one.<br>Line two, $name.<br>Line three." ) as $text ) {
+			$this->assertOk( $this->update( $plugin, $id, array( array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ), 'message' => $text ) ) ) );
 		}
 	}
 
@@ -1610,8 +1609,9 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 			$card = $this->card_of( $asked );
 			foreach ( $lines as $line ) {
 				$this->assertStringContainsString( trim( (string) wp_json_encode( $line, JSON_UNESCAPED_SLASHES ), '"' ), $card );
-				$this->assertStringContainsString( preg_replace( '/([a-z])\w*@example/', '$1***@e***', $line ), $asked->get_error_message() );
+				$this->assertStringContainsString( strtok( $line, '.' ) . '.', $asked->get_error_message() );
 			}
+			$this->assertStringNotContainsString( 'This change affects', $asked->get_error_message() );
 			$this->assertOnlyTheCardShows( $addresses, $asked );
 			$this->assertStringNotContainsString( 'help@example.com', $card );
 		}

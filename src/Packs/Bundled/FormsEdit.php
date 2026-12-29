@@ -404,10 +404,11 @@ final class FormsEdit {
 			$this->asks = true;
 			foreach ( array_intersect_key( $use['addresses'] ?? array(), array_flip( $gone ) ) as $choice => $addresses ) {
 				/* translators: 1: text of a choice, 2: such as: the notification "Admin", 3: email addresses */
-				$line          = sprintf( __( 'The choice "%1$s" decides who gets %2$s. This change affects %3$s.', 'site-switchboard' ), $choice, $use['place'], implode( ', ', $addresses ) );
-				$this->lines[] = $line;
+				$this->lines[] = sprintf( __( 'The choice "%1$s" decides who gets %2$s. This change affects %3$s.', 'site-switchboard' ), $choice, $use['place'], implode( ', ', $addresses ) );
 				if ( ! $this->is_hidden( $field['choices'] ) ) {
-					$this->told[] = $line;
+					// What stands behind a choice is not always an address, so masking could miss it.
+					/* translators: 1: text of a choice, 2: such as: the notification "Admin" */
+					$this->told[] = sprintf( __( 'The choice "%1$s" decides who gets %2$s.', 'site-switchboard' ), $choice, $use['place'] );
 				}
 			}
 		}

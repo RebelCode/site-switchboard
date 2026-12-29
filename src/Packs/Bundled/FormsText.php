@@ -168,9 +168,8 @@ final class FormsText {
 		$text  = self::with_plain_tags( self::decoded( $text ), $mark );
 		$links = implode( ' ', (array) preg_replace( self::LINK, '$2', preg_grep( self::LINK, self::markup( $text ) ) ) );
 		// Some programs read an address across an inline tag or a character that doesn't show, others end it there.
-		// A plain text version loses the tags of blocks too.
-		foreach ( array( array( '', ' ' ), array( ' ', ' ' ), array( '', '' ) ) as list( $gap, $between ) ) {
-			$read = self::without_own_addresses( self::without_markup( self::folded( $text, $gap ), $gap, $between ) . ' ' . $links );
+		foreach ( array( '', ' ' ) as $gap ) {
+			$read = self::without_own_addresses( self::without_markup( self::folded( $text, $gap ), $gap ) . ' ' . $links );
 			foreach ( explode( ' ', self::whole( preg_replace( '/[\s<>"\']+/', ' ', $read ) ) ) as $word ) {
 				$word = trim( $word, '().,;:!?[]{}' );
 				if ( self::has_address( $word ) ) {
