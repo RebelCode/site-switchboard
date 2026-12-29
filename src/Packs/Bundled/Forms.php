@@ -121,7 +121,7 @@ final class Forms {
 			'api_version' => 1,
 			'label'       => __( 'Forms', 'site-switchboard' ),
 			'version'     => SITE_SWITCHBOARD_VERSION,
-			'description' => __( 'Read, create, change and copy contact forms, and read what was sent through them, in Gravity Forms, Contact Form 7 and WPForms. Sort the entries of Gravity Forms.', 'site-switchboard' ),
+			'description' => __( 'Read, create, change and copy contact forms, and read what was sent through them, in Gravity Forms, Contact Form 7 and WPForms. Mark, star, trash and annotate the entries of Gravity Forms.', 'site-switchboard' ),
 			'requires'    => array(
 				'plugin' => array( 'gravityforms/gravityforms.php', 'contact-form-7/wp-contact-form-7.php', 'wpforms-lite/wpforms.php', 'wpforms/wpforms.php' ),
 				'name'   => __( 'Gravity Forms, Contact Form 7 or WPForms', 'site-switchboard' ),

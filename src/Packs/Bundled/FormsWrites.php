@@ -607,6 +607,125 @@ final class FormsWrites {
 	}
 
 	/**
+	 * What a change in the history did to a form, in words: a label, the text
+	 * before and the text after. Empty when there is nothing it can say.
+	 *
+	 * @param mixed $before
+	 * @param mixed $after
+	 * @return array<int,array{0:string,1:string,2:string}>
+	 */
+	public static function summary( string $type, string $ability, $before, $after ): array {
+		$writer = self::writer_of( $type );
+		if ( ! $writer || ( ! is_array( $before ) && ! is_array( $after ) ) ) {
+			return array();
+		}
+		try {
+			$old = is_array( $before ) ? self::parts( $writer, $before ) : array();
+			$new = is_array( $after ) ? self::parts( $writer, $after ) : array();
+		} catch ( \Throwable $e ) {
+			return array();
+		}
+		$rows = array();
+		$made = ! $old;
+		if ( $made ) {
+			$rows[] = array( __( 'Form', 'site-switchboard' ), '', Registry::PREFIX . 'set-form-status' === $ability ? __( 'Taken out of the trash', 'site-switchboard' ) : __( 'Created', 'site-switchboard' ) );
+		} elseif ( ! $new ) {
+			return array( array( __( 'Form', 'site-switchboard' ), '', __( 'Moved to the trash', 'site-switchboard' ) ) );
+		}
+		foreach ( $new + $old as $key => $part ) {
+			$was   = $old[ $key ][1] ?? '';
+			$now   = $new[ $key ][1] ?? '';
+			$field = 1 === preg_match( '/^(field [^ ]+) /', $key, $found ) ? $found[1] : '';
+			// A field that comes or goes is one line, and a new form is told without the settings and texts of each part.
+			if ( '' !== $field && ( $made || ! isset( $old[ $field ], $new[ $field ] ) ) ) {
+				continue;
+			}
+			if ( $made && preg_match( '/ (subject|message)$/', $key ) ) {
+				continue;
+			}
+			if ( 'order' === $key && ! $made ) {
+				// Only a move counts here: a field that comes or goes has its own line.
+				$ids = array_keys( array_intersect_key( $old, $new ) );
+				if ( array_values( array_intersect( array_keys( $old ), $ids ) ) === array_values( array_intersect( array_keys( $new ), $ids ) ) ) {
+					continue;
+				}
+			}
+			if ( $was !== $now ) {
+				$name = $part[0];
+				if ( 0 === strpos( $key, 'field ' ) && '' === $field && ! $made ) {
+					$name = '' === $now ? __( 'Removed field', 'site-switchboard' ) : ( '' === $was ? __( 'New field', 'site-switchboard' ) : $name );
+				}
+				if ( $made && 0 === strpos( $key, 'field ' ) ) {
+					continue;
+				}
+				$rows[] = array( $name, $was, $now );
+			}
+		}
+		return $rows;
+	}
+
+	/**
+	 * The parts of a form a person knows, each with its name and its text.
+	 *
+	 * @param array<string,mixed> $form
+	 * @return array<string,array{0:string,1:string}>
+	 */
+	private static function parts( FormsWriter $writer, array $form ): array {
+		$writer->open( $form );
+		$yes_no = static function ( bool $value ): string {
+			return $value ? __( 'Yes', 'site-switchboard' ) : __( 'No', 'site-switchboard' );
+		};
+		$out    = array();
+		$names  = array(
+			'title'       => __( 'Title', 'site-switchboard' ),
+			'description' => __( 'Description', 'site-switchboard' ),
+			'submit_text' => __( 'Text of the submit button', 'site-switchboard' ),
+		);
+		foreach ( array_intersect_key( $writer->settings(), $names ) as $key => $value ) {
+			$out[ $key ] = array( $names[ $key ], (string) $value );
+		}
+		if ( $writer instanceof FormsGravityWriter ) {
+			$out['live'] = array( __( 'Visitors can send it', 'site-switchboard' ), $yes_no( $writer->is_live() ) );
+		}
+		$settings = array(
+			'required'    => __( 'required', 'site-switchboard' ),
+			'choices'     => __( 'choices', 'site-switchboard' ),
+			'placeholder' => __( 'placeholder', 'site-switchboard' ),
+			'help'        => __( 'help text', 'site-switchboard' ),
+		);
+		$order    = array();
+		foreach ( $writer->fields() as $field ) {
+			$id                    = 'field ' . $field['id'];
+			$order[]               = $field['label'];
+			$out[ $id ]            = array( __( 'Field', 'site-switchboard' ), (string) $field['label'] );
+			foreach ( $settings as $key => $name ) {
+				$value = $field[ $key ] ?? '';
+				$value = is_bool( $value ) ? $yes_no( $value ) : implode( "\n", (array) $value );
+				/* translators: 1: field label, 2: setting, such as "help text" */
+				$out[ $id . ' ' . $key ] = array( sprintf( __( 'Field "%1$s", %2$s', 'site-switchboard' ), $field['label'], $name ), $value );
+			}
+		}
+		$out['order'] = array( __( 'Fields, in order', 'site-switchboard' ), implode( "\n", $order ) );
+		foreach ( $writer->notifications() as $mail ) {
+			$id                   = 'mail ' . $mail['id'];
+			$out[ $id ]           = array( __( 'Who gets the email', 'site-switchboard' ), FormsEdit::mail_line( $mail ) );
+			/* translators: %s: name of a notification */
+			$out[ $id . ' subject' ] = array( sprintf( __( 'Subject of "%s"', 'site-switchboard' ), $mail['name'] ), (string) $mail['subject'] );
+			/* translators: %s: name of a notification */
+			$out[ $id . ' message' ] = array( sprintf( __( 'Message of "%s"', 'site-switchboard' ), $mail['name'] ), (string) $mail['message'] );
+		}
+		foreach ( $writer->confirmations() as $ending ) {
+			$id         = 'ending ' . $ending['id'];
+			$out[ $id ] = array( __( 'What visitors get after sending', 'site-switchboard' ), FormsEdit::ending_line( $ending ) );
+			if ( 'message' === $ending['type'] ) {
+				/* translators: %s: name of a confirmation */
+				$out[ $id . ' message' ] = array( sprintf( __( 'Message of "%s"', 'site-switchboard' ), $ending['name'] ), (string) $ending['message'] );
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * @param mixed $before
 	 * @param mixed $after
 	 * @return array{0:mixed,1:mixed}
