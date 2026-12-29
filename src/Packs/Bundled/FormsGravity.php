@@ -4,17 +4,13 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Packs\Bundled;
 
+use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
+
 defined( 'ABSPATH' ) || exit;
 
 final class FormsGravity implements FormsSource {
 
 	private const DISPLAY_ONLY = array( 'html', 'section', 'page', 'captcha' );
-
-	/**
-	 * Merge tags that say nothing about the visitor, from GFCommon. A number
-	 * after a colon makes it a copy of another field instead.
-	 */
-	private const HARMLESS_TAGS = '/\{(?:date_mdy|date_dmy|form_id|form_title|entry_id|post_id|embed_post:ID|embed_post:post_title|(?:today|date_created|date_updated|payment_date)(?::(?![^{}]*:[0-9])(?![0-9])[^{}]*)?)\}/';
 
 	public function label(): string {
 		return 'Gravity Forms';
@@ -30,7 +26,24 @@ final class FormsGravity implements FormsSource {
 			self::READ_FORM    => array( 'gravityforms_edit_forms' ),
 			self::READ_ENTRIES => array( 'gravityforms_view_entries' ),
 		);
-		return (bool) \GFCommon::current_user_can_any( $caps[ $what ] );
+		return \GFCommon::current_user_can_any( $caps[ $what ] ) || self::is_administrator_under_ceiling();
+	}
+
+	/**
+	 * Gravity Forms gives administrators full access while a request runs, so
+	 * no role stores it and the role ceiling drops it. Its rule is applied here
+	 * instead: with the Members plugin it holds only while no Gravity Forms
+	 * capability is given out by hand.
+	 */
+	private static function is_administrator_under_ceiling(): bool {
+		$user = wp_get_current_user();
+		if ( 'administrator' !== RoleCeiling::active_role() || RoleCeiling::active_user_id() !== $user->ID ) {
+			return false;
+		}
+		if ( empty( $user->allcaps['administrator'] ) && ! ( is_multisite() && is_super_admin( $user->ID ) ) ) {
+			return false;
+		}
+		return ! \GFForms::has_members_plugin() || ! array_filter( array_intersect_key( $user->allcaps, array_flip( \GFCommon::all_caps() ) ) );
 	}
 
 	public function keeps_entries(): bool {
@@ -72,8 +85,9 @@ final class FormsGravity implements FormsSource {
 			return null;
 		}
 		$fields = array();
+		$picks  = self::choice_fields( (array) ( $form['fields'] ?? array() ) );
 		foreach ( (array) ( $form['fields'] ?? array() ) as $field ) {
-			$fields[] = self::field_definition( $field );
+			$fields[] = self::field_definition( $field, $picks );
 		}
 		$row = \GFFormsModel::get_form( $form_id );
 		return array(
@@ -88,10 +102,28 @@ final class FormsGravity implements FormsSource {
 	}
 
 	/**
-	 * @param object $field
+	 * The IDs of the fields whose answers are the form's own choices.
+	 *
+	 * @param array<int,object> $fields
+	 * @return array<int,int>
+	 */
+	private static function choice_fields( array $fields ): array {
+		$out = array();
+		foreach ( $fields as $field ) {
+			if ( 'list' !== $field->get_input_type() && ! empty( $field->choices ) ) {
+				$out[] = (int) $field->id;
+			}
+			$out = array_merge( $out, self::choice_fields( is_array( $field->fields ) ? $field->fields : array() ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * @param object         $field
+	 * @param array<int,int> $picks
 	 * @return array<string,mixed>
 	 */
-	private static function field_definition( $field ): array {
+	private static function field_definition( $field, array $picks ): array {
 		// phpcs:disable WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Gravity Forms' own property names.
 		$out     = array(
 			'id'       => (string) $field->id,
@@ -113,12 +145,15 @@ final class FormsGravity implements FormsSource {
 		if ( is_array( $logic ) && ! empty( $logic['rules'] ) ) {
 			$rules = array();
 			foreach ( $logic['rules'] as $rule ) {
-				$rules[] = sprintf( 'field %s %s "%s"', $rule['fieldId'] ?? '', $rule['operator'] ?? 'is', $rule['value'] ?? '' );
+				$id      = $rule['fieldId'] ?? '';
+				$rules[] = sprintf( 'field %s %s %s', $id, $rule['operator'] ?? 'is', Forms::rule_value( $rule['value'] ?? '', in_array( (int) $id, $picks, true ) ) );
 			}
 			$out['conditions'] = sprintf( '%s when %s of: %s', $logic['actionType'] ?? 'show', $logic['logicType'] ?? 'all', implode( '; ', $rules ) );
 		}
 		if ( 'repeater' === $field->get_input_type() && is_array( $field->fields ) ) {
-			$out['fields'] = array_map( array( __CLASS__, 'field_definition' ), array_values( $field->fields ) );
+			foreach ( $field->fields as $part ) {
+				$out['fields'][] = self::field_definition( $part, $picks );
+			}
 		}
 		// phpcs:enable
 		return $out;
@@ -291,18 +326,25 @@ final class FormsGravity implements FormsSource {
 			if ( in_array( $type, self::DISPLAY_ONLY, true ) || in_array( $input, self::DISPLAY_ONLY, true ) ) {
 				continue;
 			}
-			$columns = 'list' === $input && ! empty( $field->enableColumns ) && is_array( $field->choices ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Gravity Forms' own property name.
-			$out[]   = array(
+			$value = self::value( $field, $entry );
+			$row   = array(
 				'id'      => (string) $field->id,
 				'label'   => self::label_of( $field ),
 				'type'    => $type,
-				'input'   => $columns ? 'repeater' : $input,
-				'value'   => $columns ? self::rows( $field, $entry ) : self::value( $field, $entry ),
+				'input'   => $input,
+				'value'   => $value,
 				'own'     => self::own_values( $field, $input ),
 				'default' => self::default_of( $field ),
 				'names'   => self::names_of( $field ),
+				'secret'  => ! empty( $field->enablePasswordInput ), // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Gravity Forms' own property name.
 			);
-			$out[ count( $out ) - 1 ]['opaque'] = self::is_opaque( $field, $out[ count( $out ) - 1 ]['default'] );
+			if ( 'repeater' === $input ) {
+				$row['rows'] = $value;
+			} elseif ( 'list' === $input && array_filter( $value, 'is_array' ) ) {
+				// Rows with columns stay in old entries after the columns are turned off.
+				$row['rows'] = self::rows( $row );
+			}
+			$out[] = $row;
 		}
 		return $out;
 	}
@@ -324,6 +366,8 @@ final class FormsGravity implements FormsSource {
 				if ( '' !== (string) $value ) {
 					$out[] = (string) $value;
 					$out[] = $value . '|' . ( $choice['price'] ?? '' );
+					// How a category is stored.
+					$out[] = $value . ':' . ( $choice['value'] ?? '' );
 				}
 			}
 		}
@@ -340,14 +384,6 @@ final class FormsGravity implements FormsSource {
 			$defaults[] = $input['defaultValue'] ?? '';
 		}
 		return implode( ' ', array_filter( $defaults, 'is_string' ) );
-	}
-
-	/**
-	 * @param object $field
-	 */
-	private static function is_opaque( $field, string $filled ): bool {
-		// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Gravity Forms' own property name.
-		return ! empty( $field->allowsPrepopulate ) || false !== strpos( (string) preg_replace( self::HARMLESS_TAGS, '', $filled ), '{' );
 	}
 
 	/**
@@ -370,19 +406,17 @@ final class FormsGravity implements FormsSource {
 	/**
 	 * A list with columns, as rows of one labelled value per column.
 	 *
-	 * @param object                  $field
-	 * @param array<int|string,mixed> $entry
+	 * @param array<string,mixed> $field
 	 * @return array<int,array<int,array<string,mixed>>>
 	 */
-	private static function rows( $field, array $entry ): array {
+	private static function rows( array $field ): array {
 		$rows = array();
-		foreach ( self::value( $field, $entry ) as $row ) {
+		foreach ( $field['value'] as $row ) {
 			$cells = array();
-			$i     = 0;
 			foreach ( (array) $row as $column => $value ) {
 				$cells[] = array(
-					'id'    => $field->id . '.' . ( ++$i ),
-					'label' => (string) $column,
+					'id'    => $field['id'] . '.' . ( count( $cells ) + 1 ),
+					'label' => is_string( $column ) ? $column : $field['label'],
 					'type'  => 'text',
 					'value' => $value,
 				);

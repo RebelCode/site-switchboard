@@ -23,38 +23,41 @@ final class Forms {
 
 	private const NOT_SHARED = '[not shared]';
 
-	private const SECRET_TYPES  = array( 'password', 'creditcard', 'credit-card', 'stripe-credit-card', 'stripe_creditcard', 'square', 'authorize_net', 'paypal-commerce' );
-	private const FILE_TYPES    = array( 'fileupload', 'post_image', 'file', 'file-upload', 'camera', 'signature' );
-	/** Types whose numbers are clearly not a phone number. */
-	private const NOT_PHONE_TYPES = array( 'date', 'date-time', 'time', 'quantity', 'number-slider', 'rating', 'price', 'product', 'singleproduct', 'hiddenproduct', 'option', 'total', 'shipping', 'singleshipping', 'donation', 'calculation', 'currency', 'payment-single', 'payment-multiple', 'payment-select', 'payment-checkbox', 'payment-total' );
+	private const SECRET_TYPE = '/password|credit[_-]?card|^(?:square|authorize_net|paypal-commerce)$/i';
+	private const FILE_TYPES  = array( 'fileupload', 'post_image', 'file', 'file-upload', 'camera', 'signature' );
+	private const LONG_TYPES  = array( 'textarea', 'richtext', 'post_content', 'post_excerpt' );
 
-	/**
-	 * Label and field name patterns, in English, Spanish, Portuguese, French,
-	 * German, Italian and Dutch. They are matched without accents.
-	 */
-	private const SECRET_LABEL  = '/pass[ -]?(?:word|code|phrase)|\bpwd\b|\bsecret\b|\btoken\b|api[ -]?key|\bcvv\b|\bcvc\b|card[ -]?(?:number|no\b)|\bcc[ -](?:number|csc|exp)|credit[ -]?card|\biban\b|sort[ -]?code|routing[ -]?number|account[ -]?number|social[ -]?security|\bssn\b|licen[cs]e[ -]?key|\buser[ -]pass\b|activation[ -]key|session[ -]tokens|contrasena|\bclave\b|\bsenha\b|mot de passe|passwort|kennwort|wachtwoord|parola d.?ordine/iu';
-	private const EMAIL_LABEL   = '/e[ -]?mail|\bcorreo\b|courriel|correio|e[ -]?posta|posta elettronica/iu';
-	private const PHONE_LABEL   = '/phone|mobile|\btel\b|whats[ -]?app|\bfax\b|contact[ -]?(?:number|no\b)|telefon|telefoon|telemovel|\bmovil\b|celular|cellulare|\bportable\b|\bhandy(?:nummer)?\b|\bmobil(?:nummer)?\b|\bmobiel|\bgsm\b|rufnummer|numero de contacto/iu';
-	private const IP_LABEL      = '/\bip\b|ip[ -]?address/iu';
-	private const ADDRESS_LABEL = '/address|\bstreet\b|post(?:al)?[ -]?code|\bzip\b|direccion|endereco|\bmorada\b|adresse|anschrift|indirizzo|\badres\b|\bstraat|strasse|\bcalle\b|\brue\b|codigo[ -]postal|code postal|postleitzahl|\bplz\b|codice postale|\bcep\b|\bcap\b/iu';
-	private const LOGIN_LABEL   = '/user[ -]?name|\blogin\b/iu';
-	private const FIRST_LABEL   = '/first[ -]?name|given[ -]name|primer nombre|nombre de pila|primeiro nome|prenom|vorname|nome di battesimo|voornaam|^(?:(?:tu|su|seu) )?(?:nombre|nome)\b/iu';
-	private const NAME_LABEL    = '/^(?:your|full|contact|sur|last|family)?[ -]*name\b|\b(?:your|full)[ -]name\b|\bsurname\b/iu';
-	private const LAST_LABEL    = '/(?:last|family)[ -]?name|\bsurname\b/iu';
+	/** Types that hold a date, a time, a rating, consent, a quantity or money. */
+	private const HARMLESS_TYPES = array( 'date', 'date-time', 'time', 'rating', 'net_promoter_score', 'likert_scale', 'consent', 'gdpr-checkbox', 'quantity', 'number-slider', 'calculation', 'price', 'product', 'singleproduct', 'hiddenproduct', 'option', 'total', 'shipping', 'singleshipping', 'donation', 'payment-single', 'payment-multiple', 'payment-select', 'payment-checkbox', 'payment-total' );
 
-	/**
-	 * The Redact::personal() key that masks each kind the way a WooCommerce order is.
-	 */
+	/** The Redact::personal() key that masks a type the way a WooCommerce order is. */
 	private const MASK_KEYS = array(
 		'email'   => 'email',
 		'phone'   => 'phone',
+		'tel'     => 'phone',
 		'name'    => 'full_name',
-		'first'   => 'first_name',
 		'address' => 'address_1',
-		'zip'     => 'postcode',
 		'ip'      => 'ip',
-		'login'   => 'username',
 	);
+
+	/**
+	 * Words in a label or field name as plain_name() leaves it, in English,
+	 * Spanish, Portuguese, French, German, Italian and Dutch.
+	 */
+	private const SECRET_WORDS = '/pass ?(?:word|code|phrase)|\bpass?wd\b|\bpwd\b|\bsecret\b|\btoken\b|\bpin(?: ?code)?\b|\b(?:cvv|cvc|csc)\b|(?:security|access|verification) ?code|card ?(?:number|no\b|exp)|\bcc (?:number|csc|exp)|(?:credit|debit) ?card|\biban\b|sort ?code|routing ?number|account ?number|social ?security|\bssn\b|(?:api|licen[cs]e|activation|access|private) ?key|\buser pass\b|session tokens|contrasena|\bclave\b|\bsenha\b|mot de passe|pass?wort|kennwort|wachtwoord|parola d ordine|codigo de (?:segur|acces)|code (?:de securite|d acces)|codice di (?:sicurezza|accesso)|(?:sicherheits|zugangs|beveiligings|toegangs)code|pruf(?:nummer|ziffer)|numero d[eoa] (?:la )?(?:tarjeta|cartao|carte)|numero della carta|(?:karten|kaart)nummer|kreditkarte/iu';
+	private const CONTACT_WORDS = '/e ?mail|\bcorreo\b|courriel|correio|\be ?posta\b|posta elettronica|phone|telef|telem|\btel\b|mobile|\bmovil\b|\bmobil(?:nummer)?\b|\bmobiel|celular|cellulare|\bcell\b|\bportable\b|\bhandy(?:nummer)?\b|\bgsm\b|rufnummer|whats ?app|\bfax\b|contact ?(?:number|no\b)|numero de contact|\bip\b|address|adres|anschrift|direccion|endereco|\bmorada\b|indirizzo|domicil|\bstreet\b|\bstraat|stras+e|\bcalle\b|\brue\b|house (?:number|no\b)|hausnummer|huisnummer|post ?code|postal|postleitzahl|\bzip|\bplz\b|\bcep\b|\bcap\b|\blog ?in\b/iu';
+	private const NAME_WORDS    = '/names?\b|naam\b|namen\b|\bnombres?\b|\bnoms?\b|prenoms?\b|\bnom[ei]\b|nominativo|apellido|apelido|cognome/iu';
+
+	/**
+	 * A label is harmless when it names one of the first and, beside it, says
+	 * only the second. "Reference" alone may be a person, and "Firma" is a
+	 * signature in Spanish and Italian.
+	 */
+	private const HARMLESS_WORDS = '/\b(?:subjects?|topics?|company|organi[sz]ation|business|department|products?|services?|orders?(?: reference)?|(?:reference|ref|invoice|booking|item|model) (?:number|no|nr|id|code)|sizes?|colou?rs?|quantity|qty|amount|budget|city|town|state|region|province|county|country|web ?sites?|web ?page|home ?page|url|asunto|tema|empresa|compania|organizacion|productos?|servicios?|pedido|numero de (?:referencia|factura|fatura|reference|facture)|talla|tamano|color|cantidad|presupuesto|ciudad|provincia|pais|(?:sitio|pagina) web|assunto|companhia|organizacao|produtos?|servicos?|encomenda|tamanho|cor|quantidade|orcamento|cidade|regiao|sujet|objet|societe|entreprise|organisme|produits?|commande|taille|couleur|quantite|ville|pays|site (?:web|internet)|betreff|thema|unternehmen|produkte?|dienstleistung|bestellung|auftrag|(?:bestell|auftrags|rechnungs|artikel|referenz)nummer|groe?s+e|farbe|menge|anzahl|stadt|ort|land|(?:web|internet)seite|oggetto|argomento|azienda|societa|ditta|organizzazione|prodott[oi]|serviz[io]|ordine|numero di (?:riferimento|fattura)|taglia|dimensione|colore|quantita|citta|paese|regione|sito(?: web| internet)?|onderwerp|bedrijf|organisatie|producten|dienst|bestelling|(?:bestel|order|factuur|referentie)nummer|maat|kleur|aantal|hoeveelheid|stad|plaats|regio)\b/iu';
+	private const FILLER_WORDS   = '/\b(?:a|an|the|this|your|our|my|of|or|and|in|is|are|which|what|please|choose|select|enter|preferred|desired|optional|required|number|no|nr|id|code|type|you|need|want|interested|el|la|los|las|un|una|de|del|do|da|dos|das|y|e|o|ou|u|tu|su|seu|sua|que|numero|num|le|les|du|des|d|l|et|votre|quel|quelle|der|die|den|dem|ihr|ihre|dein|deine|und|oder|welche|welches|nummer|il|lo|di|della|dell|tuo|tua|suo|sua|quale|het|een|van|uw|je|jouw|en|welk|welke)\b/iu';
+
+	/** A date with a four digit year, which is neither a phone number nor part of a card. */
+	private const DATE = '(?<!\p{N})(?<!\p{N}[.\/-])(?:(?:19|20)\d\d[.\/-]\d\d?[.\/-]\d\d?|\d\d?[.\/-]\d\d?[.\/-](?:19|20)\d\d)(?![.\/-]?\p{N})';
 
 	/**
 	 * @return array<string,FormsSource>
@@ -503,7 +506,7 @@ final class Forms {
 	}
 
 	/**
-	 * The first few filled fields, enough to tell entries apart.
+	 * The first few fields with something to show, enough to tell entries apart.
 	 *
 	 * @param array<string,mixed> $entry
 	 * @return array<string,mixed>
@@ -511,8 +514,8 @@ final class Forms {
 	private static function entry_row( array $entry ): array {
 		$summary = array();
 		foreach ( self::shown_fields( $entry['fields'] ) as $field ) {
-			if ( is_string( $field['value'] ) && '' !== $field['value'] && count( $summary ) < 5 ) {
-				$value     = $field['value'];
+			$value = $field['value'];
+			if ( is_string( $value ) && '' !== $value && self::NOT_SHARED !== $value && count( $summary ) < 5 ) {
 				$summary[] = array(
 					'label' => $field['label'],
 					'value' => strlen( $value ) > 200 ? wp_html_excerpt( $value, 200, '...' ) : $value,
@@ -534,9 +537,12 @@ final class Forms {
 		array_walk_recursive(
 			$shown,
 			static function ( $value, $key ) use ( $term, &$found ): void {
-				if ( ! in_array( $key, array( 'id', 'label', 'type' ), true ) && is_string( $value ) && false !== mb_stripos( $value, $term ) ) {
-					$found = true;
+				if ( in_array( $key, array( 'id', 'label', 'type' ), true ) ) {
+					return;
 				}
+				// The notes that stand in for what was left out are not the visitor's words.
+				$value = str_replace( array( self::NOT_SHARED, '[redacted]', self::file_note() ), "\n", (string) $value );
+				$found = $found || false !== mb_stripos( $value, $term );
 			}
 		);
 		return $found;
@@ -544,54 +550,45 @@ final class Forms {
 
 	/**
 	 * @param array<int,array<string,mixed>> $fields
-	 * @param bool                           $searching Leave out the notes that stand in for withheld values.
-	 * @param string                         $within    What the field these rows belong to holds.
+	 * @param bool                           $searching Leave out the count that stands in for files.
+	 * @param array<int,string>              $around    The names of the field these are part of.
 	 * @return array<int,array<string,mixed>>
 	 */
-	private static function shown_fields( array $fields, bool $searching = false, string $within = '' ): array {
+	private static function shown_fields( array $fields, bool $searching = false, array $around = array() ): array {
 		$out = array();
 		foreach ( $fields as $field ) {
-			$type  = (string) $field['type'];
-			$input = (string) ( $field['input'] ?? $type );
-			$kind  = self::kind( $input, array_merge( array( (string) $field['label'] ), (array) ( $field['names'] ?? array() ) ) );
-			if ( in_array( $type, self::SECRET_TYPES, true ) || 'secret' === $within || self::withheld( $field ) ) {
-				$kind = 'secret';
-			} elseif ( '' === $kind ) {
-				$kind = $within;
-			}
-			$own    = (array) ( $field['own'] ?? array() );
-			$value  = $field['value'];
-			$shaped = ! in_array( $type, self::NOT_PHONE_TYPES, true ) && ! in_array( $input, self::NOT_PHONE_TYPES, true );
-			if ( 'repeater' === $input ) {
-				$rows = array();
-				foreach ( (array) $value as $row ) {
-					$rows[] = self::shown_fields( $row, $searching, $kind );
+			$kind = self::kind( $field, $around );
+			$own  = (array) ( $field['own'] ?? array() );
+			if ( isset( $field['rows'] ) && 'secret' !== $kind ) {
+				$value = array();
+				foreach ( $field['rows'] as $row ) {
+					$value[] = self::shown_fields( $row, $searching, array_merge( $around, self::names( $field ) ) );
 				}
-				$value = $rows;
-			} elseif ( 'secret' === $kind ) {
-				$value = $searching || array() === $value || '' === $value ? '' : self::NOT_SHARED;
 			} elseif ( 'file' === $kind ) {
-				$value = $searching ? '' : self::files( (array) $value );
-			} elseif ( is_array( $value ) ) {
-				$parts = array();
-				foreach ( $value as $part => $item ) {
-					$parts[ $part ] = self::answer( self::part_kind( $kind, (string) $part ), $item, $own, $shaped );
+				$value = self::files( (array) $field['value'], $searching );
+			} elseif ( 'secret' !== $kind && is_array( $field['value'] ?? '' ) ) {
+				$value = array();
+				foreach ( $field['value'] as $part => $item ) {
+					$value[ $part ] = self::answer( 'address' === $kind && in_array( $part, array( 'city', 'state', 'country' ), true ) ? 'text' : $kind, $item, $own );
 				}
-				$value = $parts;
 			} else {
-				$value = self::answer( $kind, $value, $own, $shaped );
+				$value = self::answer( $kind, $field['rows'] ?? $field['value'] ?? '', $own );
 			}
 			// A card typed across the parts of one field shows in none of them alone.
-			if ( 'file' !== $kind && is_array( $field['value'] ) && self::holds_card( implode( ' ', self::typed( $field['value'] ) ) ) ) {
-				$value = self::scrubbed( $value );
-			}
-			if ( $searching && self::NOT_SHARED === $value ) {
-				$value = '';
+			if ( 'file' !== $kind && is_array( $value ) && self::holds_card( self::typed( $field ) ) ) {
+				array_walk_recursive(
+					$value,
+					static function ( &$item, $key ): void {
+						if ( ! in_array( $key, array( 'id', 'label', 'type' ), true ) ) {
+							$item = self::without_digits( (string) $item );
+						}
+					}
+				);
 			}
 			$out[] = array(
 				'id'    => (string) $field['id'],
 				'label' => self::safe_text( $field['label'] ),
-				'type'  => $type,
+				'type'  => (string) $field['type'],
 				'value' => $value,
 			);
 		}
@@ -601,155 +598,113 @@ final class Forms {
 	/**
 	 * Everything typed into a field with parts, rows or a list, in order.
 	 *
-	 * @param mixed $value
-	 * @return array<int,string>
+	 * @param array<string,mixed> $field
 	 */
-	private static function typed( $value ): array {
-		if ( ! is_array( $value ) ) {
-			return is_scalar( $value ) ? array( (string) $value ) : array();
+	private static function typed( array $field ): string {
+		$text = '';
+		foreach ( $field['rows'] ?? array() as $row ) {
+			$text .= ' ' . implode( ' ', array_map( array( __CLASS__, 'typed' ), $row ) );
 		}
-		$out = array();
-		foreach ( $value as $item ) {
-			// A row's cell is a field of its own, of which only the value was typed.
-			$out = array_merge( $out, self::typed( is_array( $item ) && array_key_exists( 'value', $item ) ? $item['value'] : $item ) );
-		}
-		return $out;
-	}
-
-	/**
-	 * A shown value with every digit taken out, its cells' names left alone.
-	 *
-	 * @param mixed $value
-	 * @return mixed
-	 */
-	private static function scrubbed( $value ) {
-		if ( ! is_array( $value ) ) {
-			return is_string( $value ) ? self::without_digits( $value ) : $value;
-		}
-		foreach ( $value as $key => $item ) {
-			if ( ! in_array( $key, array( 'id', 'label', 'type' ), true ) ) {
-				$value[ $key ] = self::scrubbed( $item );
+		$values = isset( $field['rows'] ) ? array() : (array) $field['value'];
+		array_walk_recursive(
+			$values,
+			static function ( $value ) use ( &$text ): void {
+				$text .= is_scalar( $value ) ? ' ' . $value : '';
 			}
-		}
-		return $value;
+		);
+		return $text;
 	}
 
 	/**
-	 * One typed or chosen value. A choice that is the form's own stays as it
-	 * is, and a value that is only a phone number is masked whatever its field
-	 * is called.
+	 * One typed or chosen value. A choice that is the form's own stays as it is.
 	 *
 	 * @param mixed             $value
 	 * @param array<int,string> $own
 	 */
-	private static function answer( string $kind, $value, array $own, bool $shaped ): string {
-		if ( is_scalar( $value ) && in_array( (string) $value, $own, true ) ) {
-			$kind = '';
-		} elseif ( '' === $kind && $shaped && is_scalar( $value ) && self::is_phone_shaped( (string) $value ) ) {
-			$kind = 'phone';
+	private static function answer( string $kind, $value, array $own ): string {
+		if ( null === $value || '' === $value || array() === $value ) {
+			return '';
 		}
-		return self::show( $kind, $value );
-	}
-
-	private static function is_phone_shaped( string $value ): bool {
-		$value = trim( $value );
-		if ( '' === $value || false !== filter_var( $value, FILTER_VALIDATE_IP ) ) {
-			return false;
+		// What can't be read is withheld.
+		if ( 'secret' === $kind || ! is_scalar( $value ) ) {
+			return self::NOT_SHARED;
 		}
-		$mark = '[+\p{Zs}\s.\-\p{Pd}()\/\[\]]*';
-		// Broken UTF-8 can't be judged, so it is masked.
-		return 0 !== preg_match( '/^' . $mark . '(?:\p{Nd}' . $mark . '){7,15}$/u', $value );
+		$value = (string) $value;
+		return self::show( in_array( self::decoded( $value ), array_map( array( __CLASS__, 'decoded' ), $own ), true ) ? 'plain' : $kind, $value );
 	}
 
 	/**
-	 * Whether a value was, or may have been, filled in by something this can't
-	 * see into: a merge tag that is not known to be harmless, or a prefill
-	 * parameter. While contact details are shared only a secret one is held back.
+	 * How to show what a field holds: "secret" and "file" by their own rules,
+	 * a key of MASK_KEYS masked, "text" with what is personal inside it masked,
+	 * "plain" as the form's own text is, and "withheld" not at all.
 	 *
 	 * @param array<string,mixed> $field
+	 * @param array<int,string>   $around
 	 */
-	private static function withheld( array $field ): bool {
-		if ( ! Redact::shares_contact_details() ) {
-			return ! empty( $field['opaque'] );
-		}
-		$tags = self::plain_name( (string) ( $field['default'] ?? '' ) );
-		return null === $tags || 1 === preg_match( self::SECRET_LABEL, $tags );
-	}
-
-	/**
-	 * What a field holds, from its type, or from its label or field name where
-	 * the plugin or its free version has no type for it.
-	 *
-	 * @param array<int,string> $names The label first, then the field's machine names.
-	 */
-	private static function kind( string $type, array $names ): string {
-		$typed = array(
-			'email'   => 'email',
-			'phone'   => 'phone',
-			'tel'     => 'phone',
-			'name'    => 'name',
-			'address' => 'address',
-		);
-		$plain = array_map( array( __CLASS__, 'plain_name' ), array_values( array_filter( $names, 'strlen' ) ) );
-		if ( in_array( $type, self::SECRET_TYPES, true ) || in_array( null, $plain, true ) || preg_grep( self::SECRET_LABEL, $plain ) ) {
+	private static function kind( array $field, array $around = array() ): string {
+		$input = (string) ( $field['input'] ?? $field['type'] );
+		$types = array( (string) $field['type'], $input );
+		$names = array_map( array( __CLASS__, 'plain_name' ), self::names( $field ) );
+		// A merge tag in the default says what the field was filled with.
+		preg_match_all( '/\{[^{}]*\}/', (string) ( $field['default'] ?? '' ), $tags );
+		$all = array_merge( $names, array_map( array( __CLASS__, 'plain_name' ), array_merge( $tags[0], $around ) ) );
+		if ( ! empty( $field['secret'] ) || preg_grep( self::SECRET_TYPE, $types ) || in_array( null, $all, true ) || preg_grep( self::SECRET_WORDS, $all ) ) {
 			return 'secret';
 		}
-		if ( in_array( $type, self::FILE_TYPES, true ) ) {
+		if ( in_array( $input, self::FILE_TYPES, true ) ) {
 			return 'file';
 		}
-		if ( isset( $typed[ $type ] ) ) {
-			return $typed[ $type ];
+		if ( isset( self::MASK_KEYS[ $input ] ) ) {
+			return $input;
 		}
-		$patterns = array(
-			'email'   => self::EMAIL_LABEL,
-			'phone'   => self::PHONE_LABEL,
-			'ip'      => self::IP_LABEL,
-			'address' => self::ADDRESS_LABEL,
-			'login'   => self::LOGIN_LABEL,
-			'first'   => self::FIRST_LABEL,
-		);
-		foreach ( $plain as $name ) {
-			foreach ( $patterns as $kind => $pattern ) {
-				if ( 1 === preg_match( $pattern, $name ) ) {
-					return $kind;
-				}
-			}
-			// A message box headed "name of your project" is not a person's name.
-			if ( 'textarea' !== $type && 1 !== preg_match( self::LAST_LABEL, $name ) && 1 === preg_match( self::NAME_LABEL, trim( $name ) ) ) {
-				return 'name';
-			}
+		if ( Redact::shares_contact_details() ) {
+			return 'text';
 		}
-		return '';
+		$known   = $field['known'] ?? true;
+		$contact = (bool) preg_grep( self::CONTACT_WORDS, $all );
+		if ( $known && array_intersect( $types, self::HARMLESS_TYPES ) ) {
+			return 'plain';
+		}
+		if ( $known && ! $contact && 'number' === $input && is_scalar( $field['value'] ) && 1 === preg_match( '/^[^\p{L}\p{N}]*+(?:\p{N}[^\p{L}\p{N}]*+){1,6}$/u', (string) $field['value'] ) ) {
+			return 'plain';
+		}
+		if ( $contact || preg_grep( self::NAME_WORDS, $all ) ) {
+			return 'withheld';
+		}
+		return ( $known && in_array( $input, self::LONG_TYPES, true ) ) || array_filter( $names, array( __CLASS__, 'is_harmless' ) ) ? 'text' : 'withheld';
 	}
 
 	/**
-	 * A label or field name without accents, or null when it is not valid UTF-8.
+	 * The label and the other names a field goes by.
+	 *
+	 * @param array<string,mixed> $field
+	 * @return array<int,string>
+	 */
+	private static function names( array $field ): array {
+		return array_merge( array( (string) $field['label'] ), $field['names'] ?? array() );
+	}
+
+	/**
+	 * A label or field name as words, without accents or marks, or null when
+	 * it is not valid UTF-8.
 	 */
 	private static function plain_name( string $name ): ?string {
-		if ( 1 !== preg_match( '//u', $name ) ) {
-			return null;
-		}
-		return preg_replace( '/\p{Mn}+/u', '', str_replace( '_', ' ', remove_accents( $name ) ) );
+		$name = preg_replace( '/\p{M}+/u', '', $name );
+		// userEmail and address1 are two words each.
+		return null === $name ? null : preg_replace( array( '/(?<=\p{Ll})(?=\p{Lu})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/u', '/[^\p{L}\p{N}]+/u' ), ' ', remove_accents( $name, 'en_US' ) );
 	}
 
-	/**
-	 * An address keeps its town, region and country, as a WooCommerce order does.
-	 */
-	private static function part_kind( string $kind, string $part ): string {
-		if ( 'address' !== $kind ) {
-			return $kind;
-		}
-		if ( 'zip' === $part ) {
-			return 'zip';
-		}
-		return in_array( $part, array( 'city', 'state', 'country' ), true ) ? '' : 'address';
+	private static function is_harmless( string $name ): bool {
+		$rest = preg_replace( self::HARMLESS_WORDS, '', $name, -1, $count );
+		return $count > 0 && '' === trim( (string) preg_replace( array( self::FILLER_WORDS, '/\p{N}+/u' ), '', (string) $rest ) );
 	}
 
 	/**
 	 * @param array<int|string,mixed> $files
 	 * @return mixed
 	 */
-	private static function files( array $files ) {
+	private static function files( array $files, bool $searching ) {
+		$files = array_filter( $files );
 		if ( ! $files ) {
 			return '';
 		}
@@ -757,166 +712,133 @@ final class Forms {
 			return array_values( array_map( 'esc_url_raw', array_filter( $files, 'is_string' ) ) );
 		}
 		/* translators: %d: number of files */
-		return sprintf( _n( '%d uploaded file, link not shared', '%d uploaded files, links not shared', count( $files ), 'site-switchboard' ), count( $files ) );
+		return $searching ? '' : sprintf( _n( '%d uploaded file, link not shared', '%d uploaded files, links not shared', count( $files ), 'site-switchboard' ), count( $files ) );
+	}
+
+	private static function show( string $kind, string $text ): string {
+		$shared = Redact::shares_contact_details();
+		if ( 'withheld' === $kind ) {
+			return self::NOT_SHARED;
+		}
+		if ( ! $shared ) {
+			$text = self::readable( $text );
+		}
+		// A card takes every digit with it, so its code and expiry go wherever they stand.
+		if ( 'ip' !== $kind && self::holds_card( $text ) ) {
+			$text = self::without_digits( $text );
+		}
+		$text = Redact::mask( $text );
+		if ( ! $shared && 'name' === $kind ) {
+			$text = self::without_phones( $text );
+		}
+		$key  = self::MASK_KEYS[ $kind ] ?? 'text';
+		$text = Redact::personal( array( $key => $text ), array(), true )[ $key ];
+		// After the emails and IP addresses, whose digits are no phone number.
+		return ! $shared && 'text' === $kind ? self::without_phones( $text ) : $text;
 	}
 
 	/**
+	 * Text of the form itself, such as a label.
+	 */
+	private static function safe_text( string $text ): string {
+		return self::show( 'plain', $text );
+	}
+
+	/**
+	 * The text as a person reads it, so masking misses nothing that is encoded,
+	 * its web addresses without login, query and fragment.
+	 */
+	private static function readable( string $text ): string {
+		// Over the whole text first: a password may hold characters that end an address.
+		$text = (string) preg_replace( '~//[^/\s]*@~', '//', str_replace( '&nbsp;', ' ', $text ) );
+		$text = (string) preg_replace_callback(
+			'~[^\s"\'<>]++~',
+			static function ( array $found ): string {
+				if ( false === strpbrk( $found[0], '%&?#/' ) ) {
+					return $found[0];
+				}
+				$word = (string) preg_replace( '~//[^/\s]*@~', '//', self::decoded( $found[0] ) );
+				if ( 1 === preg_match( '~gf-download=|/(?:gravity_forms|wpforms)/~', $word ) ) {
+					return self::file_note();
+				}
+				return (string) preg_replace( '~(/[^/?#]*|\.\p{L}{2,})[?#].*|[?#][^?#=]*=.*~su', '$1', $word );
+			},
+			$text
+		);
+		// Characters that don't show would split an address or a number in two.
+		return (string) preg_replace( '/(?<=[!-~])\p{Cf}++|(?<!\p{Cf})\p{Cf}++(?=[!-~])/u', '', $text );
+	}
+
+	/**
+	 * The value a condition compares with. It is quoted only for a field with
+	 * choices, as it can be a password or an address anywhere else.
+	 *
 	 * @param mixed $value
 	 */
-	private static function show( string $kind, $value ): string {
-		if ( is_array( $value ) ) {
-			$value = implode( ', ', array_map( 'strval', array_filter( $value, 'is_scalar' ) ) );
-		}
-		$text = is_scalar( $value ) ? (string) $value : '';
-		if ( ! Redact::shares_contact_details() ) {
-			$text = self::plain_addresses( $text );
-		}
-		$text = self::without_secrets( $text );
-		if ( isset( self::MASK_KEYS[ $kind ] ) ) {
-			$key = self::MASK_KEYS[ $kind ];
-			return Redact::personal( array( $key => $text ) )[ $key ];
-		}
-		return Redact::personal( array( 'text' => $text ), array(), true )['text'];
+	public static function rule_value( $value, bool $is_choice ): string {
+		$value = is_scalar( $value ) ? (string) $value : '';
+		return $is_choice || '' === $value ? '"' . $value . '"' : self::NOT_SHARED;
 	}
 
-	/**
-	 * @param mixed $text
-	 */
-	private static function safe_text( $text ): string {
-		return self::show( '', $text );
-	}
-
-	/**
-	 * Makes what masking would miss readable to it, or drops it: an address
-	 * encoded as %40, and the query, fragment and login of a web address.
-	 */
-	private static function plain_addresses( string $text ): string {
-		$text = self::bare_web_addresses( $text );
-		$text = (string) preg_replace_callback(
-			'~[^\s"\'<>]*(?:%(?:25)*40|&#0*64;|&#x0*40;)[^\s"\'<>]*~i',
-			static function ( array $found ): string {
-				return self::decoded( $found[0] );
-			},
-			$text
-		);
-		// Decoding can turn up a web address that was encoded as a whole.
-		return self::bare_web_addresses( $text );
-	}
-
-	private static function without_login( string $text ): string {
-		return (string) preg_replace( '~//[^/\s]*@~', '//', $text );
-	}
-
-	private static function bare_web_addresses( string $text ): string {
-		// Over the whole text first: a password may hold characters that end an address.
-		$text = self::without_login( $text );
-		return (string) preg_replace_callback(
-			'~(?:\b[a-z][a-z0-9+.-]*://|(?<![\w:/])//|\bwww\.|(?<![\w.:/])/(?=[^\s"\'<>]*[?#]))[^\s"\'<>]*~i',
-			static function ( array $found ): string {
-				if ( false !== strpos( $found[0], 'gf-download=' ) ) {
-					return __( '[file link not shared]', 'site-switchboard' );
-				}
-				// The login goes first: a password may hold "?" or "#".
-				$url = self::without_login( $found[0] );
-				$url = self::decoded( substr( $url, 0, strcspn( $url, '?#' ) ) );
-				// Decoding can turn up an encoded "@".
-				$url = self::without_login( $url );
-				return preg_match( '~/(?:gravity_forms|wpforms)/~', $url ) ? __( '[file link not shared]', 'site-switchboard' ) : $url;
-			},
-			$text
-		);
+	private static function file_note(): string {
+		return __( '[file link not shared]', 'site-switchboard' );
 	}
 
 	private static function decoded( string $text ): string {
-		for ( $i = 0; $i < 3; ++$i ) {
-			$text = rawurldecode( html_entity_decode( $text, ENT_QUOTES, 'UTF-8' ) );
+		for ( $i = 0; $i < 3 && false !== strpbrk( $text, '%&' ); ++$i ) {
+			$text = (string) preg_replace_callback(
+				'/(?:%[0-9a-f]{2})++/i',
+				static function ( array $found ): string {
+					$plain = rawurldecode( $found[0] );
+					return 1 === preg_match( '//u', $plain ) ? $plain : $found[0];
+				},
+				html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' )
+			);
 		}
 		return $text;
 	}
 
 	/**
-	 * Credentials, and card numbers typed into an ordinary box. A text holding
-	 * a card loses every digit, so its code and expiry go wherever they stand.
+	 * Seven or more digits with only the marks of a phone number between them
+	 * are taken for one, unless they are a date or the whole text is a code
+	 * such as "ORD-2026-00123".
 	 */
-	private static function without_secrets( string $text ): string {
-		$text = Redact::mask( $text );
-		return self::holds_card( $text ) ? self::without_digits( $text ) : $text;
+	private static function without_phones( string $text ): string {
+		if ( 1 === preg_match( '~^\s*[A-Z]{1,6}[-_/#]?\d[\dA-Z_/-]*\s*$~', $text ) ) {
+			return $text;
+		}
+		return (string) preg_replace_callback(
+			'/' . self::DATE . '(*SKIP)(*F)|(?<!\p{N})[+(]?\p{N}(?:[\h().\[\]\/\p{Pd}+]{0,4}+\p{N}){6,}+/u',
+			static function ( array $found ): string {
+				return Redact::personal( array( 'phone' => $found[0] ) )['phone'];
+			},
+			$text
+		);
 	}
 
 	private static function without_digits( string $text ): string {
-		return (string) preg_replace( '/\p{Nd}+/u', '[redacted]', $text );
+		return (string) preg_replace( '/\p{N}+/u', '[redacted]', $text );
 	}
 
 	/**
-	 * Digits joined by spaces, dots and dashes make one run. Runs are also
-	 * read line by line, so a number on the line before doesn't hide a card.
+	 * Whether 13 digits follow each other with at most five characters, and no
+	 * letter, between one and the next. A date, a price with thousands and
+	 * cents, a currency sign and the plus of a phone number end a run, so the
+	 * numbers of an ordinary message don't add up to a card.
 	 */
 	private static function holds_card( string $text ): bool {
-		$lines = preg_split( '/\R/u', $text );
-		// The pattern engine gave up, so nothing is known about the text.
-		if ( false === $lines ) {
-			return true;
-		}
-		foreach ( array_merge( array( $text ), $lines ) as $line ) {
-			if ( false === preg_match_all( '/\p{Nd}(?:[\s\p{Z}\p{Pd}.]*+\p{Nd})*+/u', $line, $runs ) ) {
-				return true;
-			}
-			foreach ( $runs[0] as $run ) {
-				$digits = (string) preg_replace( '/\P{Nd}+/u', '', $run );
-				// Digits of another script can't be put through the check, so a long run of them is taken for a card.
-				if ( 1 === preg_match( '/[^0-9]/', $digits ) ? 1 === preg_match( '/\p{Nd}{13}/u', $digits ) : self::is_card_run( $digits ) ) {
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
-	/**
-	 * A run of a card's length that passes the Luhn check, or one holding a
-	 * known brand's number. Very long runs are taken to hold one.
-	 */
-	private static function is_card_run( string $digits ): bool {
-		$length = strlen( $digits );
-		if ( $length > 200 || ( $length >= 13 && $length <= 19 && self::passes_luhn( $digits ) ) ) {
-			return true;
-		}
-		for ( $start = 0; $start <= $length - 13; ++$start ) {
-			for ( $size = 13; $size <= 19 && $start + $size <= $length; ++$size ) {
-				$number = substr( $digits, $start, $size );
-				if ( self::is_brand_length( $number ) && self::passes_luhn( $number ) ) {
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
-	private static function is_brand_length( string $number ): bool {
-		$lengths = array(
-			'/^4/'                                          => array( 13, 16, 19 ),
-			'/^(?:5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720)/' => array( 16 ),
-			'/^3[47]/'                                      => array( 15 ),
-			'/^3[0689]/'                                    => array( 14 ),
-			'/^35/'                                         => array( 16 ),
-			'/^9792/'                                       => array( 16 ),
-			'/^(?:220[0-4]|50|5[6-8]|6)/'                   => range( 13, 19 ),
+		$plain = preg_replace(
+			array(
+				'/<[^<>]*>/',
+				'/[\p{Cf}\p{M}]+/u',
+				'/\s+/u',
+				'/' . self::DATE . '|(?<![\p{N}.,])\d{1,3}(?:(?:,\d{3}){1,2}\.|(?:\.\d{3}){1,2},)\d\d(?!\p{N})|(?<!\p{N})[+\p{Sc}]|\p{Sc}(?!\p{N})/u',
+			),
+			array( ' ', '', ' ', 'x' ),
+			self::decoded( $text )
 		);
-		foreach ( $lengths as $start => $allowed ) {
-			if ( 1 === preg_match( $start, $number ) && in_array( strlen( $number ), $allowed, true ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private static function passes_luhn( string $number ): bool {
-		$sum = 0;
-		foreach ( str_split( strrev( $number ) ) as $i => $digit ) {
-			$digit = (int) $digit * ( 1 + $i % 2 );
-			$sum  += $digit > 9 ? $digit - 9 : $digit;
-		}
-		return 0 === $sum % 10;
+		// The pattern engine gave up, so nothing is known about the text.
+		return null === $plain || 0 !== preg_match( '/\p{N}(?:[^\p{L}\p{N}]{0,5}+\p{N}){12}/u', $plain );
 	}
 
 	private static function local_date( string $gmt ): string {

@@ -12,9 +12,6 @@ defined( 'ABSPATH' ) || exit;
  */
 final class FormsWPForms implements FormsSource {
 
-	/** Smart tags that say nothing about the visitor, from WPForms' SmartTags. */
-	private const HARMLESS_TAGS = '/\{(?:form_id|form_name|page_title|page_id|entry_id|site_name|(?:date|entry_date|unique_value)(?: [a-z_]+="[^"{}]*")*)\}/';
-
 	private const NOT_FIELDS = array( 'html', 'content', 'divider', 'pagebreak', 'entry-preview', 'internal-information', 'captcha', 'recaptcha' );
 
 	public function label(): string {
@@ -98,7 +95,7 @@ final class FormsWPForms implements FormsSource {
 		$data   = self::data( $post );
 		$fields = array();
 		foreach ( (array) ( $data['fields'] ?? array() ) as $field ) {
-			$fields[] = self::field_definition( (array) $field );
+			$fields[] = self::field_definition( (array) $field, $data['fields'] );
 		}
 		return array(
 			'title'         => (string) $post->post_title,
@@ -124,10 +121,11 @@ final class FormsWPForms implements FormsSource {
 	}
 
 	/**
-	 * @param array<string,mixed> $field
+	 * @param array<string,mixed>     $field
+	 * @param array<int|string,mixed> $others The form's fields.
 	 * @return array<string,mixed>
 	 */
-	private static function field_definition( array $field ): array {
+	private static function field_definition( array $field, array $others ): array {
 		$id  = (string) ( $field['id'] ?? '' );
 		$out = array(
 			'id'       => $id,
@@ -146,7 +144,8 @@ final class FormsWPForms implements FormsSource {
 			foreach ( (array) $field['conditionals'] as $group ) {
 				$rules = array();
 				foreach ( (array) $group as $rule ) {
-					$rules[] = sprintf( 'field %s %s "%s"', $rule['field'] ?? '', $rule['operator'] ?? '==', $rule['value'] ?? '' );
+					$about   = $rule['field'] ?? '';
+					$rules[] = sprintf( 'field %s %s %s', $about, $rule['operator'] ?? '==', Forms::rule_value( $rule['value'] ?? '', ! empty( $others[ explode( '_', (string) $about )[0] ]['choices'] ) ) );
 				}
 				$groups[] = implode( ' and ', $rules );
 			}
@@ -255,9 +254,12 @@ final class FormsWPForms implements FormsSource {
 		$stored = wpforms_decode( (string) ( $row->fields ?? '' ) );
 		$fields = array();
 		foreach ( is_array( $stored ) ? $stored : array() as $id => $field ) {
-			$field      = (array) $field;
-			$definition = (array) ( $data['fields'][ $field['id'] ?? $id ] ?? array() );
-			$type       = (string) ( $field['type'] ?? $definition['type'] ?? '' );
+			// What is not a field as WPForms stores one is passed on as a value of nothing known.
+			$field = is_array( $field ) ? $field : array( 'value' => $field );
+			$id    = self::text( $field['id'] ?? $id );
+			// A repeated field is stored as "7_2": the second copy of field 7.
+			$definition = (array) ( $data['fields'][ explode( '_', $id )[0] ] ?? array() );
+			$type       = self::text( $field['type'] ?? $definition['type'] ?? '' );
 			if ( in_array( $type, self::NOT_FIELDS, true ) ) {
 				continue;
 			}
@@ -266,17 +268,17 @@ final class FormsWPForms implements FormsSource {
 				$own[] = (string) ( $choice['label'] ?? '' );
 				$own[] = (string) ( $choice['value'] ?? '' );
 			}
-			$filled   = self::defaults_of( $definition );
+			$name     = self::text( $field['name'] ?? '' );
 			$fields[] = array(
-				'id'      => (string) ( $field['id'] ?? $id ),
-				'label'   => self::label_of( array( 'name' => $field['name'] ?? '' ) + $definition, (string) $id ),
+				'id'      => $id,
+				'label'   => self::label_of( array( 'name' => $name ) + $definition, $id ),
+				'names'   => array( $name ),
 				'type'    => $type,
+				'known'   => array() !== $definition,
 				'value'   => self::value( $type, $field ),
-				'own'     => array_values( array_filter( $own, 'strlen' ) ),
-				'default' => $filled,
-				// With filling from the address bar on, a hidden field holds whatever a link put there.
-				'opaque'  => false !== strpos( (string) preg_replace( self::HARMLESS_TAGS, '', $filled ), '{' )
-					|| ( 'hidden' === $type && ! empty( $data['settings']['dynamic_population'] ) ),
+				'own'     => $own,
+				// Every default the field has, its parts' included.
+				'default' => implode( ' ', array_filter( array_intersect_key( $definition, array_flip( preg_grep( '/default(?:_value)?$/', array_keys( $definition ) ) ) ), 'is_string' ) ),
 			);
 		}
 		return array(
@@ -294,18 +296,10 @@ final class FormsWPForms implements FormsSource {
 	}
 
 	/**
-	 * Every default the field has, its parts' included.
-	 *
-	 * @param array<string,mixed> $definition
+	 * @param mixed $value
 	 */
-	private static function defaults_of( array $definition ): string {
-		$defaults = array();
-		foreach ( $definition as $key => $value ) {
-			if ( is_string( $value ) && preg_match( '/default(?:_value)?$/', (string) $key ) ) {
-				$defaults[] = $value;
-			}
-		}
-		return implode( ' ', array_filter( $defaults, 'strlen' ) );
+	private static function text( $value ): string {
+		return is_scalar( $value ) ? (string) $value : '';
 	}
 
 	/**
@@ -321,11 +315,12 @@ final class FormsWPForms implements FormsSource {
 			$address = array();
 			foreach ( array( 'address1' => 'street', 'address2' => 'street2', 'city' => 'city', 'state' => 'state', 'postal' => 'zip', 'country' => 'country' ) as $key => $part ) {
 				if ( ! empty( $field[ $key ] ) ) {
-					$address[ $part ] = (string) $field[ $key ];
+					$address[ $part ] = $field[ $key ];
 				}
 			}
 			return $address ? $address : $value;
 		}
-		return is_string( $value ) && 'checkbox' === $type ? array_values( array_filter( explode( "\n", $value ), 'strlen' ) ) : $value;
+		$several = 'checkbox' === $type || ( 'select' === $type && is_string( $value ) && false !== strpos( $value, "\n" ) );
+		return is_string( $value ) && $several ? array_values( array_filter( explode( "\n", $value ), 'strlen' ) ) : $value;
 	}
 }
