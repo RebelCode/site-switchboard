@@ -770,7 +770,7 @@ final class Forms {
 	 * Whether safe_text() keeps any of it from the agent.
 	 */
 	public static function hides( string $text ): bool {
-		return self::decoded( self::safe_text( $text ) ) !== self::decoded( $text );
+		return self::decoded( self::safe_text( $text ) ) !== self::decoded( str_replace( '&nbsp;', ' ', $text ) );
 	}
 
 	/**

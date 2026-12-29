@@ -1368,6 +1368,8 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 				$this->assertStringContainsString( 'visitor-answer', $read, 'the plugin did send something' );
 				if ( 1 === preg_match( '~other\.example/\S*visitor-answer~', $read ) ) {
 					$leaks[] = $change['action'] . ': ' . $text;
+				} elseif ( '' === $code ) {
+					$this->assertOk( $result );
 				} else {
 					$this->assertRefused( $code, $result, $text );
 				}
@@ -1389,14 +1391,18 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 	}
 
 	/** @dataProvider plugins */
-	public function test_an_address_split_by_the_tags_of_a_block_gets_no_answer( string $plugin ): void {
+	public function test_words_on_both_sides_of_a_block_never_close_up( string $plugin ): void {
 		$texts = array(
 			'other<br>.example/?e={field:%s}',
 			'<p>other</p><p>.example/?e={field:%s}</p>',
 			'<ul><li>other.</li><li>example/{field:%s}</li></ul>',
-			'other.example/<br><b>{field:%s}</b>',
+			'Gracias.<br>Atentamente,<br>{field:%s}',
+			'<p>Tel:</p><p>{field:%s}</p>',
+			'<ul><li>{date}</li><li>{field:%s}</li></ul>',
 		);
-		$this->assertSame( array(), $this->leaks( $plugin, 'tag_in_address', $texts ) );
+		$this->assertSame( array(), $this->leaks( $plugin, '', $texts ) );
+		$id = $this->form( $plugin );
+		$this->assertAsks( $this->update( $plugin, $id, array( array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ), 'message' => 'other.example/<br><b>{field:' . $this->id_of( $plugin, 'name' ) . '}</b>' ) ) ), 'an outside address' );
 	}
 
 	/** @dataProvider plugins */
@@ -1421,6 +1427,13 @@ class Test_Packs_Forms_Write extends AbilitiesTestCase {
 		if ( 'contact-form-7' !== $plugin ) {
 			$this->assertRefused( 'bad_url', $this->update( $plugin, $id, array( array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ), 'url' => 'https://example.org/?a&#60' ) ) ) );
 		}
+	}
+
+	/** @dataProvider plugins */
+	public function test_a_fixed_space_in_the_old_text_hides_nothing( string $plugin ): void {
+		$id  = $this->form_with_messages( $plugin, 'x', 'Thanks,&nbsp;we got it' );
+		$end = array( 'action' => 'confirmation', 'confirmation' => $this->id_of( $plugin, 'end' ) );
+		$this->assertOk( $this->update( $plugin, $id, array( $end + array( 'message' => 'Thanks, we have it' ) ) ) );
 	}
 
 	/** @dataProvider plugins */
