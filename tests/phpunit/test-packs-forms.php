@@ -899,10 +899,9 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 			)
 		);
 		$values = $this->values( $entry );
-		$this->assertSame( 'J. Doe', $values['Member'] );
-		$this->assertSame( '***56', $values['Ref'] );
-		$this->assertSame( '***56', $values['Again'] );
-		$this->assertStringNotContainsString( 'plan.pdf', $values['Copy'] );
+		foreach ( array( 'Member', 'Ref', 'Again', 'Copy' ) as $label ) {
+			$this->assertSame( '[not shared]', $values[ $label ], $label );
+		}
 	}
 
 	public function test_wpforms_other_answers_and_filled_in_tags_are_masked(): void {
@@ -957,7 +956,231 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 		$values = array_column( $one['fields'], 'value', 'label' );
 		$this->assertSame( '***34', $values['Phone'] );
 		$this->assertSame( array( 'At the office', '***78' ), $values['Phones'] );
-		$this->assertSame( '[redacted]', $values['Ref'] );
+		$this->assertSame( '[not shared]', $values['Ref'] );
+	}
+
+	private static function text_field( int $id, string $label, array $more = array() ): array {
+		return $more + array(
+			'id'    => $id,
+			'type'  => 'text',
+			'label' => $label,
+		);
+	}
+
+	public function test_a_value_shaped_like_a_phone_number_is_masked_whatever_its_field_is_called(): void {
+		$this->need( 'gravity' );
+		$fields               = array(
+			self::text_field( 1, 'Ligar para' ),
+			self::text_field( 2, 'Bel mij' ),
+			array(
+				'id'    => 3,
+				'type'  => 'textarea',
+				'label' => 'Notes',
+			),
+			array(
+				'id'    => 4,
+				'type'  => 'date',
+				'label' => 'When',
+			),
+			array(
+				'id'    => 5,
+				'type'  => 'quantity',
+				'label' => 'How many',
+			),
+			self::text_field( 6, 'Order' ),
+		);
+		list( $form, $entry ) = $this->gravity(
+			$fields,
+			array(
+				'1' => '+356 (79) 12-34.56',
+				'2' => "79\u{00A0}12\u{00A0}34\u{00A0}57",
+				'3' => 'Call after six on 7912 3458 please',
+				'4' => '2026-03-01',
+				'5' => '1000000',
+				'6' => 'A-1234567',
+			)
+		);
+		$values = $this->values( $entry );
+		$this->assertSame( '***56', $values['Ligar para'] );
+		$this->assertSame( '***57', $values['Bel mij'] );
+		$this->assertSame( 'Call after six on 7912 3458 please', $values['Notes'] );
+		$this->assertSame( '2026-03-01', $values['When'] );
+		$this->assertSame( '1000000', $values['How many'] );
+		$this->assertSame( 'A-1234567', $values['Order'] );
+		$this->assertSame( 0, $this->found( $form, '12-34' ) );
+	}
+
+	public function test_labels_and_field_names_in_other_languages_are_recognised(): void {
+		$this->need( 'gravity' );
+		$labels = array(
+			'Teléfono'              => '***56',
+			'Numéro de TÉLÉPHONE'   => '***56',
+			'Handynummer'           => '***56',
+			'Correo'                => '[redacted]',
+			'Courriel'              => '[redacted]',
+			'Móvil'                 => '***56',
+			'Telemóvel'             => '***56',
+			'Dirección'             => '[redacted]',
+			'Endereço'              => '[redacted]',
+			'Code postal'           => '[redacted]',
+			'Indirizzo'             => '[redacted]',
+			'Prénom'                => 'n.',
+			'Voornaam'              => 'n.',
+			'Contraseña'            => '[not shared]',
+			'Mot de passe'          => '[not shared]',
+		);
+		$fields = array();
+		$answers = array();
+		$id      = 0;
+		foreach ( $labels as $label => $shown ) {
+			++$id;
+			$fields[]               = self::text_field( $id, $label );
+			$answers[ (string) $id ] = 'nine 123456';
+		}
+		// Named by the field rather than by the label.
+		$fields[]                = self::text_field( 20, 'A', array( 'adminLabel' => 'user_email' ) );
+		$fields[]                = self::text_field( 21, 'B', array( 'autocompleteAttribute' => 'tel-national' ) );
+		$fields[]                = self::text_field(
+			22,
+			'C',
+			array(
+				'inputName'         => 'postal_code',
+				'allowsPrepopulate' => false,
+			)
+		);
+		$answers                += array(
+			'20' => 'nine 123456',
+			'21' => 'nine 123456',
+			'22' => 'nine 123456',
+		);
+		list( $form, $entry )    = $this->gravity( $fields, $answers );
+		$result                  = $this->assertOk( $this->run_ability( 'get-form-entry', array( 'plugin' => 'gravity-forms', 'entry_id' => $entry ) ) );
+		$shown                   = array_column( $result['fields'], 'value' );
+		$this->assertSame( array_merge( array_values( $labels ), array( '[redacted]', '***56', '[redacted]' ) ), $shown );
+		$this->assertSame( 0, $this->found( $form, 'nine' ) );
+	}
+
+	public function test_a_label_that_is_not_valid_text_is_treated_as_secret(): void {
+		$kind = new \ReflectionMethod( \RebelCode\SiteSwitchboard\Packs\Bundled\Forms::class, 'kind' );
+		$kind->setAccessible( true );
+		$this->assertSame( 'secret', $kind->invoke( null, 'text', array( "Tel\xC3 broken" ) ) );
+		$this->assertSame( 'phone', $kind->invoke( null, 'text', array( "Te\u{0301}le\u{0301}phone" ) ) );
+	}
+
+	public function test_card_numbers_go_with_whatever_is_typed_after_them(): void {
+		$this->need( 'gravity' );
+		$typed                = array(
+			'code'    => '4111 1111 1111 1111 123',
+			'slash'   => '4111 1111 1111 1111 12/27',
+			'before'  => 'ref 2026 0042 4111 1111 1111 1111',
+			'dotted'  => '4111.1111.1111.1111',
+			'spaced'  => "3782\u{00A0}822463\u{2009}10005, cvv 9876",
+			'long'    => str_repeat( '12345 ', 50 ),
+			'order'   => 'order 1122 1122 1122 1122',
+		);
+		$fields               = array();
+		$answers              = array();
+		$id                   = 0;
+		foreach ( $typed as $label => $value ) {
+			++$id;
+			$fields[]                = self::text_field( $id, $label );
+			$answers[ (string) $id ] = $value;
+		}
+		list( $form, $entry ) = $this->gravity( $fields, $answers );
+		$values               = $this->values( $entry );
+		foreach ( array( 'code', 'slash', 'dotted', 'long' ) as $label ) {
+			$this->assertSame( '[redacted]', trim( $values[ $label ] ), $label );
+		}
+		$this->assertSame( 'ref [redacted]', $values['before'] );
+		$this->assertSame( '[redacted]', $values['spaced'] );
+		$this->assertSame( 'order 1122 1122 1122 1122', $values['order'] );
+		foreach ( array( '1111', '10005', '12/27', '9876' ) as $term ) {
+			$this->assertSame( 0, $this->found( $form, $term ), $term );
+		}
+	}
+
+	public function test_a_login_never_survives_in_a_web_address(): void {
+		$this->need( 'gravity' );
+		$typed   = array(
+			'hash'     => 'https://bob:p#w@example.org/a',
+			'question' => 'https://bob:p?w@example.org/a',
+			'encoded'  => 'https://bob:pw%40example.org/a',
+			'bare'     => 'ftp://bob@example.org/a',
+			'quote'    => 'https://bob:p"w@example.org/a',
+		);
+		$fields  = array();
+		$answers = array();
+		$id      = 0;
+		foreach ( $typed as $label => $value ) {
+			++$id;
+			$fields[]                = self::text_field( $id, $label );
+			$answers[ (string) $id ] = $value;
+		}
+		list( , $entry ) = $this->gravity( $fields, $answers );
+		foreach ( $this->values( $entry ) as $label => $value ) {
+			$this->assertStringNotContainsString( 'bob', $value, $label );
+			$this->assertStringContainsString( 'example.org/a', $value, $label );
+		}
+	}
+
+	public function test_a_field_filled_by_anything_unknown_is_withheld(): void {
+		$this->need( 'gravity' );
+		$hidden  = static function ( int $id, string $label, array $more ): array {
+			return $more + array(
+				'id'    => $id,
+				'type'  => 'hidden',
+				'label' => $label,
+			);
+		};
+		$filled  = static function ( string $default ): array {
+			return array( 'defaultValue' => $default );
+		};
+		$fields  = array(
+			$hidden( 1, 'two', $filled( '{user:display_name} {user:billing_phone}' ) ),
+			$hidden( 2, 'copy', $filled( '{:3}' ) ),
+			$hidden( 3, 'colon', $filled( '{today: really:3}' ) ),
+			$hidden( 4, 'prefill', array( 'allowsPrepopulate' => true ) ),
+			$hidden( 5, 'date', $filled( '{today:format:d/m} {form_title} {entry_id}' ) ),
+			$hidden( 6, 'key', $filled( '{user_meta:api_key}' ) ),
+			array(
+				'id'     => 7,
+				'type'   => 'name',
+				'label'  => 'part',
+				'inputs' => array(
+					array(
+						'id'           => '7.3',
+						'label'        => 'First',
+						'defaultValue' => '{user:first_name}',
+					),
+					array(
+						'id'    => '7.6',
+						'label' => 'Last',
+					),
+				),
+			),
+		);
+		$answers = array(
+			'1'   => 'Jane Doe',
+			'2'   => 'Jane Doe',
+			'3'   => 'Jane Doe',
+			'4'   => 'Jane Doe',
+			'5'   => '01/03 Gaps 7',
+			'6'   => 'plainword',
+			'7.3' => 'Jane',
+			'7.6' => 'Doe',
+		);
+		list( $form, $entry ) = $this->gravity( $fields, $answers );
+		$values               = $this->values( $entry );
+		foreach ( array( 'two', 'copy', 'colon', 'prefill', 'key', 'part' ) as $label ) {
+			$this->assertSame( '[not shared]', $values[ $label ], $label );
+		}
+		$this->assertSame( '01/03 Gaps 7', $values['date'] );
+		$this->assertSame( 0, $this->found( $form, 'Doe' ) );
+
+		$this->share_contacts();
+		$values = $this->values( $entry );
+		$this->assertSame( 'Jane Doe', $values['two'] );
+		$this->assertSame( '[not shared]', $values['key'] );
 	}
 
 	public function test_no_permission_no_forms(): void {
