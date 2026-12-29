@@ -437,7 +437,7 @@ class Test_Packs_Forms_Actions extends AbilitiesTestCase {
 		);
 		$asked = $this->assertRefused( 'approval_required', $this->copy( 'gravity-forms', $id ) );
 		$card  = wp_json_encode( $this->card( $asked ) );
-		$this->assertStringContainsString( 'addonkept', $card );
+		$this->assertStringContainsString( '"Addonkept"', $card );
 		$this->assertStringNotContainsString( 'addon-setting-value', $card );
 		$made  = $this->approved(
 			function () use ( $id ) {
@@ -445,8 +445,8 @@ class Test_Packs_Forms_Actions extends AbilitiesTestCase {
 			}
 		);
 		$notes = implode( ' ', $made['notes'] );
-		$this->assertStringContainsString( 'same accounts: addonkept.', $notes );
-		$this->assertStringContainsString( 'in the form editor: addonleft.', $notes );
+		$this->assertStringContainsString( 'same accounts: Addonkept.', $notes );
+		$this->assertStringContainsString( 'in the form editor: Addonleft.', $notes );
 		$this->assertStringContainsString( 'The copy is inactive', $notes );
 		$this->assertSame( '0', $this->whole( 'gravity-forms', $made['form_id'] )['is_active'] );
 		$this->assertSame( '1', $this->whole( 'gravity-forms', $id )['is_active'] );
