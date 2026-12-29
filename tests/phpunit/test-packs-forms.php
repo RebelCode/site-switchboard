@@ -5,6 +5,8 @@ namespace RebelCode\SiteSwitchboard\Tests;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Support;
 use RebelCode\SiteSwitchboard\Auth\RoleCeiling;
+use RebelCode\SiteSwitchboard\Packs\Bundled\Forms;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsEdit;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Settings;
 
@@ -751,6 +753,31 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 		$this->assertSame( 1, $this->found( $form, 'office' ) );
 	}
 
+	public function test_a_redirect_shows_no_login_and_nothing_it_passes_on(): void {
+		$urls = array(
+			'https://example.com/thanks?n={Your name:1}&ref=x' => 'https://example.com/thanks',
+			'https://example.com?to=ann@example.org&ref=x'     => 'https://example.com',
+			'https://example.com:8080#ann@example.org'         => 'https://example.com:8080',
+			'//example.com/a?b'                                => '//example.com/a',
+			'/thanks?to=ann@example.org'                       => '/thanks',
+			'thanks/?a=b c'                                    => 'thanks/',
+			'https://bob@example.com/a'                        => '[not shared]',
+			'https://bob:le?ft@example.com/a'                  => '[not shared]',
+			'https://bob:le#ft@example.com/a'                  => '[not shared]',
+			'https://bob:le ft@example.com/a'                  => '[not shared]',
+			'https://bob:le/ft@example.com/a'                  => '[not shared]',
+			'https://{Your name:1}:pw@example.com/a'           => '[not shared]',
+			'https://bob:left&#64;example.com/a'               => '[not shared]',
+			'https:/\\bob:left@example.com/a'                  => '[not shared]',
+			'/\\bob:left@example.com/a'                        => '[not shared]',
+		);
+		$line = array( 'name' => 'End', 'type' => 'redirect', 'page_id' => 0, 'message' => '', 'query' => 'x={Your name:1}' );
+		foreach ( $urls as $url => $shown ) {
+			$this->assertSame( $shown, Forms::bare_address( $url ), $url );
+			$this->assertSame( '"End": sent to ' . $shown, FormsEdit::ending_line( $line + array( 'url' => $url ) ), $url );
+		}
+	}
+
 	public function test_web_addresses_lose_their_query_and_encoded_addresses_are_masked(): void {
 		$this->need( 'gravity' );
 		list( $form, $entry ) = $this->gravity(
@@ -777,7 +804,7 @@ class Test_Packs_Forms extends AbilitiesTestCase {
 						'id'   => 'c1',
 						'name' => 'Thanks',
 						'type' => 'redirect',
-						'url'  => 'https://bob:left?over#pw@example.com/thanks?to=ann%40example.org&n={Your name:1}&ref=left over',
+						'url'  => 'https://example.com/thanks?to=ann%40example.org&n={Your name:1}&ref=left over',
 					),
 				),
 				'notifications' => array(

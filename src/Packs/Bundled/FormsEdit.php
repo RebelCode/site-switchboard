@@ -299,7 +299,7 @@ final class FormsEdit {
 		// What stands behind the address can pass on answers. The owner reads it, the agent never does.
 		$whole = static function ( string $url ) use ( $ending ): string {
 			if ( ! Redact::is_unmasked() ) {
-				return (string) preg_replace( '/[?#].*/s', '', $url );
+				return Forms::bare_address( $url );
 			}
 			$parts = explode( '#', $url, 2 );
 			if ( '' !== $ending['query'] ) {

@@ -478,7 +478,8 @@ class Test_Migration_Easy_Mcp_Ai extends TestCase {
 	}
 
 	public function test_activity_history_is_imported_with_original_time_and_no_ip(): void {
-		$id = $this->audit( array( 'created_at' => gmdate( 'Y-m-d H:i:s', time() - 86400 ), 'tool_name' => 'wp_replace_in_post', 'result_status' => 'error', 'error_message' => 'Not found' ) );
+		$then = gmdate( 'Y-m-d H:i:s', time() - 86400 );
+		$id   = $this->audit( array( 'created_at' => $then, 'tool_name' => 'wp_replace_in_post', 'result_status' => 'error', 'error_message' => 'Not found' ) );
 
 		$this->source->run( $this->source->plan() );
 
@@ -487,7 +488,7 @@ class Test_Migration_Easy_Mcp_Ai extends TestCase {
 		$this->assertNotNull( $row );
 		$this->assertSame( 'imported:easy-mcp-ai', $row['client_id'] );
 		$this->assertSame( (int) $this->admin_id, (int) $row['user_id'] );
-		$this->assertSame( gmdate( 'Y-m-d H:i:s', time() - 86400 ), $row['created_at'] );
+		$this->assertSame( $then, $row['created_at'] );
 		$data = json_decode( $row['data'], true );
 		$this->assertSame( 'replace_in_post', $data['tool'] );
 		$this->assertSame( 'error', $data['status'] );

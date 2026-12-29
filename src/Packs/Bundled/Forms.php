@@ -373,8 +373,7 @@ final class Forms {
 		foreach ( $form['confirmations'] as $confirmation ) {
 			unset( $confirmation['query'] );
 			if ( isset( $confirmation['url'] ) ) {
-				// A form tag in it can hold a space, so this can't be left to the words safe_text() looks at.
-				$confirmation['url'] = (string) preg_replace( array( '~//[^/\s]*@~', '/[?#].*/s' ), array( '//', '' ), $confirmation['url'] );
+				$confirmation['url'] = self::bare_address( $confirmation['url'] );
 			}
 			foreach ( array( 'name', 'message', 'url' ) as $key ) {
 				if ( isset( $confirmation[ $key ] ) ) {
@@ -786,6 +785,19 @@ final class Forms {
 	 */
 	public static function safe_text( string $text ): string {
 		return self::show( 'plain', $text );
+	}
+
+	/**
+	 * A whole web address without what it passes on. One that could hold a login
+	 * is not shown at all. A form tag in it can hold a space, so this can't be
+	 * left to the words safe_text() looks at.
+	 */
+	public static function bare_address( string $url ): string {
+		$plain = '~^(?:(?:https?:)?//[\p{L}\p{N}.-]+(?::\d+)?(?=[/?#]|$)|/(?![/\\\\]))[^?#]*~iuD';
+		if ( 1 === preg_match( $plain, $url, $found ) ) {
+			return $found[0];
+		}
+		return false === strpos( self::decoded( $url ), '@' ) ? (string) preg_replace( '/[?#].*/s', '', $url ) : self::NOT_SHARED;
 	}
 
 	/**
