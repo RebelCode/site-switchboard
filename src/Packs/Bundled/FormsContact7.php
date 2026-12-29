@@ -100,12 +100,11 @@ final class FormsContact7 implements FormsSource {
 	 */
 	private static function labels( string $template ): array {
 		$out = array();
-		preg_match_all( '#<label[^>]*>(.*?)</label>#s', $template, $blocks );
-		foreach ( $blocks[1] as $block ) {
-			if ( ! preg_match( '/\[[a-z_]+\*?\s+([A-Za-z][\w:.-]*)/', $block, $tag ) ) {
+		foreach ( array_slice( explode( '</label>', $template ), 0, -1 ) as $part ) {
+			if ( ! preg_match( '#<label[^<>]*>(.*)#s', $part, $block ) || ! preg_match( '/\[[a-z_]+\*?\s+([A-Za-z][\w:.-]*)/', $block[1], $tag ) ) {
 				continue;
 			}
-			$text = trim( (string) preg_replace( '/\s+/', ' ', wp_strip_all_tags( (string) preg_replace( '/\[[^\]]*\]/', '', $block ) ) ) );
+			$text = trim( (string) preg_replace( '/\s+/', ' ', wp_strip_all_tags( (string) preg_replace( '/\[[^\]]*\]/', '', $block[1] ) ) ) );
 			if ( '' !== $text ) {
 				$out[ $tag[1] ] = $text;
 			}
