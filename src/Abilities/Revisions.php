@@ -166,7 +166,8 @@ final class Revisions {
 		list( $post, $revision ) = $found;
 
 		$kept = array( $revision->ID, $revision->post_modified_gmt );
-		foreach ( array_keys( _wp_post_revision_fields( $revision ) ) as $field ) {
+		// Three of them by default. Another plugin can have WordPress keep the others too.
+		foreach ( array( 'post_title', 'post_content', 'post_excerpt', 'post_content_filtered', 'post_password', 'post_mime_type', 'comment_status', 'ping_status', 'menu_order' ) as $field ) {
 			$kept[ $field ] = array( $post->$field, $revision->$field );
 		}
 		$meta = wp_post_revision_meta_keys( $post->post_type );

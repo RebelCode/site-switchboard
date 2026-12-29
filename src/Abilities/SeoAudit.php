@@ -142,7 +142,7 @@ final class SeoAudit {
 		}
 		$sums .= ", SUM({$any}) AS listed";
 
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- every value was prepared above; only column and table names are interpolated.
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- every value was prepared above; only column and table names are interpolated.
 		$counts = (array) $wpdb->get_row( "SELECT COUNT(*) AS total{$sums} FROM {$wpdb->posts} WHERE {$where}", ARRAY_A );
 		$rows   = (array) $wpdb->get_results(
 			'SELECT ID, post_title' . implode(
@@ -209,7 +209,7 @@ final class SeoAudit {
 		list( $limit ) = Support::paging( $input );
 		$after         = max( 0, (int) ( $input['after_id'] ?? 0 ) );
 		$where         = self::where( $type, $status );
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- $where is prepared.
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $where is prepared.
 		$total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE {$where}" );
 		$rest  = $wpdb->prepare( 'ID > %d ORDER BY ID ASC LIMIT %d', $after, self::BATCH + 1 );
 		$ids   = array_map( 'intval', $wpdb->get_col( "SELECT ID FROM {$wpdb->posts} WHERE {$where} AND {$rest}" ) );

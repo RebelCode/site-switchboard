@@ -22,7 +22,9 @@ final class RawSave {
 			kses_remove_filters();
 		}
 		if ( $stripping ) {
-			wp_custom_css_remove_filters();
+			foreach ( array( 'content_save_pre', 'content_filtered_save_pre' ) as $hook ) {
+				remove_filter( $hook, 'wp_strip_custom_css_from_blocks', 8 );
+			}
 		}
 		try {
 			return $save();
@@ -31,7 +33,9 @@ final class RawSave {
 				kses_init_filters();
 			}
 			if ( $stripping ) {
-				wp_custom_css_kses_init_filters();
+				foreach ( array( 'content_save_pre', 'content_filtered_save_pre' ) as $hook ) {
+					add_filter( $hook, 'wp_strip_custom_css_from_blocks', 8 );
+				}
 			}
 		}
 	}
