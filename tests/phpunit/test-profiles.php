@@ -682,6 +682,9 @@ class Test_Profiles extends AbilitiesTestCase {
 	}
 
 	public function test_editorial_leaves_out_other_plugins_tools_such_as_woocommerce_orders(): void {
+		if ( ! class_exists( '\Automattic\WooCommerce\Internal\Abilities\Domain\OrdersQuery' ) ) {
+			$this->markTestSkipped( 'This WooCommerce version has no order query tool yet.' );
+		}
 		$profile = $this->profile( array( 'preset' => Presets::EDITORIAL ) );
 		$this->assertTrue( function_exists( 'wp_get_ability' ) && null !== wp_get_ability( 'woocommerce/orders-query' ), 'WooCommerce registers its order query tool in the test site' );
 		foreach ( array( 'woocommerce/orders-query', 'woocommerce/products-query', 'woocommerce/order-update-status', 'yoast-seo/set-xml-sitemap-status' ) as $tool ) {

@@ -80,6 +80,9 @@ class Test_WooCommerce_Adapter extends TestCase {
 		if ( class_exists( '\Automattic\WooCommerce\Internal\MCP\McpEndpointRemoval' ) ) {
 			$this->markTestSkipped( 'WooCommerce 11.3 removed its own MCP endpoint.' );
 		}
+		if ( ! class_exists( '\Automattic\WooCommerce\Internal\MCP\MCPAdapterProvider' ) ) {
+			$this->markTestSkipped( 'This WooCommerce version has no MCP server of its own yet.' );
+		}
 		$provider = wc_get_container()->get( \Automattic\WooCommerce\Internal\MCP\MCPAdapterProvider::class );
 		if ( $provider->is_initialized() && false === has_action( 'mcp_adapter_init', array( $provider, 'initialize_mcp_server' ) ) ) {
 			add_action( 'mcp_adapter_init', array( $provider, 'initialize_mcp_server' ) );

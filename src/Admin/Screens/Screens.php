@@ -25,6 +25,7 @@ final class Screens {
 		add_action( 'admin_notices', array( MigrateScreen::class, 'maybe_notice' ) );
 		add_action( 'admin_notices', array( RunBanner::class, 'render' ), 1 );
 		Actions::boot();
+		SiteGuideScreen::boot();
 	}
 
 	public static function slug( string $page ): string {
@@ -129,8 +130,11 @@ final class Screens {
 			'undo_coupon_published' => array( 'error', __( 'The undo did not finish: the coupon is still published, so shoppers can use it. Another plugin may be setting its status. Check the coupon in WooCommerce.', 'site-switchboard' ) ),
 			'undo_coupon_scheduled' => array( 'error', __( 'The undo did not finish: the coupon is scheduled and goes live on its date. Another plugin may be setting its status. Check the coupon in WooCommerce.', 'site-switchboard' ) ),
 			'undo_coupon_unpublished' => array( 'error', __( 'The undo did not finish: the coupon is not published, so shoppers cannot use it. Another plugin may be setting its status. Check the coupon in WooCommerce.', 'site-switchboard' ) ),
+			'undo_busy'       => array( 'error', __( 'An agent is changing this right now, so nothing was undone. Try again in a few seconds.', 'site-switchboard' ) ),
 			'undo_failed'     => array( 'error', __( 'That change could not be undone.', 'site-switchboard' ) ),
 			'undo_code_in_use' => array( 'error', __( 'That change could not be undone: another coupon now uses the code it would restore. Change or remove that coupon first.', 'site-switchboard' ) ),
+			'undo_code_not_allowed' => array( 'error', __( 'That change was not undone: it would put back code, such as a script, that your account may not place. Ask an administrator who may post unfiltered HTML.', 'site-switchboard' ) ),
+			'undo_trash_off' => array( 'error', __( 'That change was not undone: the Trash is turned off on this site, so undoing it would delete what the agent created for good. Delete it yourself if you want it gone.', 'site-switchboard' ) ),
 			'session_undone'  => array( 'success', __( 'Session undone.', 'site-switchboard' ) ),
 			'session_nothing' => array( 'warning', __( 'Nothing in that session could be undone.', 'site-switchboard' ) ),
 			'undo_conflict'   => array( 'warning', __( 'Not undone: this was changed again after the agent\'s edit, and undoing it would overwrite the newer version. Check the change below and use Force undo if you still want it.', 'site-switchboard' ) ),
@@ -147,6 +151,7 @@ final class Screens {
 			'tools_saved'     => array( 'success', __( 'Tools saved.', 'site-switchboard' ) ),
 			'readonly_on'     => array( 'success', __( 'Read-only mode is on.', 'site-switchboard' ) ),
 			'readonly_off'    => array( 'success', __( 'Read-only mode is off.', 'site-switchboard' ) ),
+			'guide_saved'     => array( 'success', __( 'Site guide saved.', 'site-switchboard' ) ),
 			'settings_saved'  => array( 'success', __( 'Settings saved.', 'site-switchboard' ) ),
 			'digest_saved'    => array( 'success', __( 'Weekly digest settings saved.', 'site-switchboard' ) ),
 			'digest_invalid'  => array( 'warning', __( 'Weekly digest settings saved. Some recipients weren\'t valid email addresses and were left out.', 'site-switchboard' ) ),
@@ -204,7 +209,28 @@ final class Screens {
 
 	public static function tool_html( string $ability ): string {
 		$label = self::tool_label( $ability );
-		return esc_html( $label ) . ( $label === $ability ? '' : ' <code class="site-switchboard-muted">' . esc_html( $ability ) . '</code>' );
+		return esc_html( $label ) . ( $label === $ability ? '' : ' <code class="site-switchboard-muted">' . self::breakable( $ability ) . '</code>' );
+	}
+
+	/**
+	 * A tool name or code, escaped, that may wrap after "/", "_" and "-".
+	 * <wbr> adds nothing to copied text.
+	 */
+	public static function breakable( string $name ): string {
+		return (string) preg_replace( '#[/_-](?=.)#', '$0<wbr>', esc_html( $name ) );
+	}
+
+	/**
+	 * The "Show all" box that goes right after a long change. Without it the
+	 * change is never cut, so it is printed only for one that is sure to be.
+	 */
+	public static function show_all( string $text ): string {
+		$rows = 0;
+		foreach ( explode( "\n", $text ) as $line ) {
+			// No screen shows more than about 140 characters on a row.
+			$rows += max( 1, (int) ceil( mb_strlen( $line ) / 140 ) );
+		}
+		return $rows > 30 ? '<label class="site-switchboard-more"><input type="checkbox"> ' . esc_html__( 'Show all', 'site-switchboard' ) . '</label>' : '';
 	}
 
 	public static function client_label( string $client_id, int $user_id = 0 ): string {

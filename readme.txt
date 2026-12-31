@@ -4,7 +4,7 @@ Tags: mcp, ai agent, abilities api, model context protocol, content management
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.5.0
+Stable tag: 0.6.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -39,6 +39,10 @@ Every change the agent makes is recorded. You can review a session change by cha
 * Custom fields and the block structure of a post, read and edited block by block
 * Works with Advanced Custom Fields: read and update field values on posts and terms
 * Works with Yoast SEO: read and update a post's SEO title, description, focus keyword, canonical and robots settings
+* Works with Elementor: read and edit pages, elements, page settings and the site style
+* Works with Gravity Forms, Contact Form 7 and WPForms: create, edit and copy forms, and read entries where the plugin keeps them
+* Block templates, template parts, synced patterns and global styles
+* A site guide you write, which connected agents read first
 * Read-only access to the site's REST API, run with the connected user's permissions
 * The debug log, for administrators, with passwords and keys masked
 * Media: upload from a URL or a file, edit alt text and captions
@@ -61,7 +65,7 @@ Site Switchboard has no account, no licence check, no update server and no analy
 
 The plugin makes no request to a service run by its authors. It connects to the following only when you use the feature that needs it.
 
-The AI client you connect (Claude, ChatGPT, Cursor, VS Code or any other MCP client). You choose and connect the client. The client calls your site's MCP endpoint, and the plugin returns what the agent asked for: post content, media details, settings, and similar data, limited by the role ceiling and the tools you leave on. That data is then processed by the provider of the client you connected, under that provider's terms. The plugin sends nothing until a client you connected makes a request. Customer contact details stay masked unless you turn on sharing.
+The AI client you connect (Claude, ChatGPT, Cursor, VS Code or any other MCP client). You choose and connect the client. The client calls your site's MCP endpoint, and the plugin returns what the agent asked for: post content, media details, settings, form entries and similar data, limited by the role ceiling and the tools you leave on. That data is then processed by the provider of the client you connected, under that provider's terms. The plugin sends nothing until a client you connected makes a request. Customer contact details stay masked unless you turn on sharing.
 
 * Anthropic (Claude): [Terms](https://www.anthropic.com/legal/consumer-terms), [Privacy](https://www.anthropic.com/legal/privacy)
 * OpenAI (ChatGPT): [Terms](https://openai.com/policies/terms-of-use), [Privacy](https://openai.com/policies/privacy-policy)
@@ -92,7 +96,7 @@ Any client that supports remote MCP servers, including Claude.ai, Claude Desktop
 
 = Can I undo what the agent did? =
 
-Yes. Open Site Switchboard → Activity, pick the session and undo one change or all of them. Undo puts posts, pages, products, terms, menus, settings and order fields back the way they were. Refunds and status changes ask for your approval before they run.
+Yes. Open Site Switchboard → Activity, pick the session and undo one change or all of them. Undo puts posts, pages, Elementor designs, templates, forms, products, terms, menus, settings and order fields back the way they were. Refunds and status changes ask for your approval before they run.
 
 = Can the agent delete my content? =
 
@@ -116,6 +120,23 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 6. The connection doctor tests the path an AI client takes to your site and explains anything that would block it.
 
 == Changelog ==
+
+= 0.6.0 =
+* New: Elementor. Read a page's structure, edit, add, move and remove elements, change page settings and the site style, and undo each change.
+* New: forms. Create, edit, copy, turn off and trash forms in Gravity Forms, Contact Form 7 and WPForms, and read the entries those plugins keep. In Gravity Forms, agents can also mark, star, trash and annotate entries.
+* New: block templates, template parts, synced patterns and global styles, with undo.
+* New: create a menu and assign it to a location.
+* New: SEO titles and descriptions for categories and tags, SEO data for many posts in one read, and an SEO audit.
+* New: a site guide. Write down what agents should know about your site, and connected agents read it first.
+* New: setup steps for Codex, OpenCode, OpenClaw and Antigravity on the Connect screen.
+* Approval cards show what will change: the old and new text line by line, the product and its price, every link in a menu, who gets a form's emails.
+* An approval counts only for what the card showed. When the item changes in the meantime, the agent has to ask again.
+* Two changes of the same item at the same moment no longer overwrite each other. The second is told to read the item again.
+* A save that fails half-way is in the change history, so you can undo what it left behind.
+* Changing who gets a form's emails, where visitors go after sending, or a published synced pattern always asks for approval.
+* With the Trash turned off, a request to trash a post is refused, so nothing is deleted for good.
+* Email addresses with accents or in encoded form are masked too, and other people's details are masked in data exports.
+* The Approvals, Activity and Connect screens work better on phones, tablets and in right-to-left languages.
 
 = 0.5.0 =
 * New: find-in-post counts and locates text in up to 20 posts, with the block each match is in.

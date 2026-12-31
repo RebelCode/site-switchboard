@@ -93,6 +93,7 @@ final class CustomFieldGroups {
 						)
 					),
 					'write'       => array( __CLASS__, 'plan' ),
+					'state_version' => array( __CLASS__, 'state' ),
 					'permission'  => array( __CLASS__, 'can_target' ),
 					'risk'        => 'destructive',
 					'object_type' => 'acf',
@@ -119,6 +120,42 @@ final class CustomFieldGroups {
 			}
 		}
 		return 1 === count( $given ) ? $given[0] : null;
+	}
+
+	/**
+	 * What a call would change, as field name to the value now, the value after
+	 * and the names of the fields nested in it.
+	 *
+	 * @param array<string,mixed> $input
+	 * @return array{0:string,1:int,2:array<string,array{0:mixed,1:mixed,2:array<string,string>}>}|null Post or term, its ID and the fields.
+	 */
+	public static function proposed( array $input ): ?array {
+		$selector = self::selector( $input );
+		if ( null === $selector || ! self::can_access( $selector ) ) {
+			return null;
+		}
+		$values  = Support::arr( $input['values'] ?? null );
+		$changes = Support::arr( $input['field_changes'] ?? null );
+		$defined = self::target_fields( $selector );
+		$names   = array_map( 'strval', array_keys( $values + $changes ) );
+		if ( array_diff( $names, array_keys( $defined ) ) ) {
+			return null;
+		}
+		$fields = array();
+		foreach ( self::snapshot( $selector, $names ) as $name => $now ) {
+			$aliases = self::sub_names( $defined[ $name ] );
+			if ( array_key_exists( $name, $values ) ) {
+				$fields[ $name ] = array( $now, $values[ $name ], $aliases );
+				continue;
+			}
+			$list = Write::list_patch( is_array( $now ) ? $now : ( null === $now || '' === $now || false === $now ? array() : array( $now ) ), $changes[ $name ], true, (string) $name );
+			if ( is_wp_error( $list ) ) {
+				return null;
+			}
+			$fields[ $name ] = array( $now, $list, $aliases );
+		}
+		list( $kind, $id ) = self::split( $selector );
+		return array( $kind, $id, $fields );
 	}
 
 	/**
@@ -336,6 +373,17 @@ final class CustomFieldGroups {
 
 	public static function version( string $selector ): string {
 		return Write::hash( self::snapshot( $selector, array_map( 'strval', array_keys( self::target_fields( $selector ) ) ) ) );
+	}
+
+	/**
+	 * What an approval is bound to: the fields the call changes.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	public static function state( array $input ): string {
+		$selector = self::selector( $input );
+		$names    = array_keys( Support::arr( $input['values'] ?? null ) + Support::arr( $input['field_changes'] ?? null ) );
+		return null === $selector ? '' : Write::exact( self::snapshot( $selector, array_map( 'strval', $names ) ) );
 	}
 
 	/**

@@ -46,6 +46,12 @@ class Test_OAuth extends TestCase {
 		$GLOBALS['wp_rest_application_password_uuid']   = null;
 		$GLOBALS['wp_rest_application_password_status'] = null;
 		BearerAuth::reset();
+		// The consent screen keeps the request it handled until the page ends.
+		foreach ( array( 'request' => null, 'error' => '', 'return_url' => '' ) as $name => $value ) {
+			$prop = new \ReflectionProperty( ConsentScreen::class, $name );
+			$prop->setAccessible( true );
+			$prop->setValue( null, $value );
+		}
 		parent::tear_down();
 	}
 

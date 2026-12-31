@@ -122,7 +122,10 @@ final class Seo {
 		return '' !== self::plugin();
 	}
 
-	private static function plugin(): string {
+	/**
+	 * The supported SEO plugin in use, or an empty string.
+	 */
+	public static function plugin(): string {
 		$found = '';
 		if ( defined( 'WPSEO_VERSION' ) && class_exists( 'WPSEO_Meta' ) ) {
 			$found = 'yoast';
@@ -287,14 +290,21 @@ final class Seo {
 			'abilities'   => array(
 				'get-post-seo'    => array(
 					'label'       => __( 'Get post SEO', 'site-switchboard' ),
-					'description' => __( 'Read the SEO title, meta description, focus keyword, canonical URL, robots settings, social titles and primary terms of a post. Values are as stored, so variables are not expanded.', 'site-switchboard' ),
-					'input'       => array( 'post_id' => $post_id ),
-					'required'    => array( 'post_id' ),
+					'description' => __( 'Read the SEO title, meta description, focus keyword, canonical URL, robots settings, social titles and primary terms of a post, or of up to 100 posts with post_ids. Values are as stored, so variables are not expanded.', 'site-switchboard' ),
+					'input'       => array(
+						'post_id'  => $post_id,
+						'post_ids' => array(
+							'type'     => 'array',
+							'items'    => $post_id,
+							'maxItems' => 100,
+						),
+					),
 					'execute'     => array( __CLASS__, 'get' ),
 					'permission'  => array( Posts::class, 'can_edit' ),
 					'risk'        => 'read',
 					'idempotent'  => true,
 				),
+				'audit-seo'       => SeoAudit::definition(),
 				'update-post-seo' => array(
 					'label'         => __( 'Update post SEO', 'site-switchboard' ),
 					'description'   => __( 'Set the SEO fields of a post. Only the fields you pass change; an empty string clears a field. Pass expected (the version from get-post-seo) to refuse the change if the post was edited since you read it. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
@@ -333,10 +343,40 @@ final class Seo {
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function get( $input = null ) {
-		$post = Posts::allowed_post( (int) ( Support::arr( $input )['post_id'] ?? 0 ) );
-		if ( null === $post ) {
-			return Support::not_found( 'post' );
+		$input = Support::arr( $input );
+		if ( ! empty( $input['post_ids'] ) ) {
+			return self::get_many( array_slice( array_values( array_unique( array_map( 'intval', (array) $input['post_ids'] ) ) ), 0, 100 ) );
 		}
+		$post = Posts::allowed_post( (int) ( $input['post_id'] ?? 0 ) );
+		return null === $post ? Support::not_found( 'post' ) : self::fields_of( $post );
+	}
+
+	/**
+	 * @param array<int,int> $ids
+	 * @return array<string,mixed>
+	 */
+	private static function get_many( array $ids ): array {
+		_prime_post_caches( $ids, true, true );
+		$items   = array();
+		$skipped = array();
+		foreach ( $ids as $id ) {
+			$post = Posts::allowed_post( $id );
+			if ( null === $post || ! current_user_can( 'edit_post', $id ) ) {
+				$skipped[] = $id;
+				continue;
+			}
+			$items[] = self::fields_of( $post );
+		}
+		return array(
+			'items'   => $items,
+			'skipped' => $skipped,
+		);
+	}
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	private static function fields_of( \WP_Post $post ): array {
 		$out    = array(
 			'id'      => $post->ID,
 			'version' => Write::post_version( $post->ID ),
@@ -350,6 +390,32 @@ final class Seo {
 
 		$out['primary_terms'] = (object) self::primary_terms( $post, $aioseo );
 		return $out;
+	}
+
+	/**
+	 * Where the active plugin keeps the fields an audit checks, as post meta
+	 * keys. Null when they are not post meta.
+	 *
+	 * @return array<string,string>|null
+	 */
+	public static function audit_keys(): ?array {
+		return 'aioseo' === self::plugin() ? null : array_intersect_key( self::adapter()['text'], array_flip( SeoAudit::FIELDS ) );
+	}
+
+	/**
+	 * @return array<string,string> The audited fields of one post, as stored.
+	 */
+	public static function audit_values( int $post_id ): array {
+		$state = self::aioseo_state( $post_id );
+		$out   = array();
+		foreach ( SeoAudit::FIELDS as $name ) {
+			$out[ $name ] = (string) ( $state[ self::adapter()['text'][ $name ] ] ?? '' );
+		}
+		return $out;
+	}
+
+	public static function label(): string {
+		return (string) self::adapter()['label'];
 	}
 
 	/**

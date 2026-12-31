@@ -474,20 +474,29 @@ final class Posts {
 			'post_parent'  => (int) ( $input['parent'] ?? 0 ),
 			'post_author'  => get_current_user_id(),
 		);
-		$id      = wp_insert_post( wp_slash( $postarr ), true );
-		if ( is_wp_error( $id ) ) {
-			return $id;
+		$made    = Write::create(
+			Registry::PREFIX . 'create-post',
+			'post',
+			$type,
+			array( Journal::class, 'snapshot_post' ),
+			static function () use ( $postarr, $input ) {
+				$id = wp_insert_post( wp_slash( $postarr ), true );
+				if ( is_wp_error( $id ) ) {
+					return $id;
+				}
+				$plan  = Write::prepare_extras( get_post( $id ), $input );
+				$extra = is_wp_error( $plan ) ? $plan : Write::apply_extras( $id, $plan );
+				if ( $extra ) {
+					wp_delete_post( $id, true );
+					return $extra;
+				}
+				return $id;
+			}
+		);
+		if ( is_wp_error( $made ) ) {
+			return $made;
 		}
-		$plan  = Write::prepare_extras( get_post( $id ), $input );
-		$extra = is_wp_error( $plan ) ? $plan : Write::apply_extras( $id, $plan );
-		if ( $extra ) {
-			wp_delete_post( $id, true );
-			return $extra;
-		}
-
-		$change_id = Write::record( Registry::PREFIX . 'create-post', 'post', (string) $id, null, Journal::snapshot_post( $id ) );
-		$post      = get_post( $id );
-		return array_merge( self::row( $post, null ), array( 'change_id' => $change_id ) );
+		return array_merge( self::row( get_post( $made['id'] ), null ), array( 'change_id' => $made['change_id'] ) );
 	}
 
 	/**
@@ -517,6 +526,9 @@ final class Posts {
 		}
 		if ( 'trash' === $post->post_status ) {
 			return Support::error( 'already_trashed', __( 'That post is already in the trash.', 'site-switchboard' ), 409 );
+		}
+		if ( ! EMPTY_TRASH_DAYS ) {
+			return Support::error( 'trash_off', __( 'The Trash is turned off on this site, so this would delete the post for good. Nothing was changed.', 'site-switchboard' ), 409 );
 		}
 		return self::move( $post, 'trash-post', $input, true, 'wp_trash_post', 'trash_failed', __( 'The post could not be trashed.', 'site-switchboard' ) );
 	}

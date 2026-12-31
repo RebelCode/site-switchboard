@@ -46,7 +46,8 @@ abstract class AbilitiesTestCase extends TestCase {
 	}
 
 	protected function assertOk( $result ): array {
-		$this->assertNotWPError( $result );
+		$data = is_wp_error( $result ) ? $result->get_error_data() : null;
+		$this->assertNotWPError( $result, (string) ( $data['exception_message'] ?? '' ) );
 		$this->assertIsArray( $result );
 		return $result;
 	}

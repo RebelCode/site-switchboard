@@ -29,6 +29,7 @@ final class Menu {
 			self::SLUG . '-activity'    => __( 'Activity', 'site-switchboard' ),
 			self::SLUG . '-approvals'   => __( 'Approvals', 'site-switchboard' ),
 			self::SLUG . '-tools'       => __( 'Tools', 'site-switchboard' ),
+			self::SLUG . '-site-guide'  => __( 'Site guide', 'site-switchboard' ),
 			self::SLUG . '-connections' => __( 'Connections', 'site-switchboard' ),
 			self::SLUG . '-audit'       => __( 'Audit log', 'site-switchboard' ),
 			self::SLUG . '-settings'    => __( 'Settings', 'site-switchboard' ),

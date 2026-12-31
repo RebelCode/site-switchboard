@@ -12,6 +12,7 @@ use RebelCode\SiteSwitchboard\Doctor\Htaccess;
 use RebelCode\SiteSwitchboard\Doctor\Http;
 use RebelCode\SiteSwitchboard\Doctor\Probe;
 use RebelCode\SiteSwitchboard\Doctor\Vendors;
+use RebelCode\SiteSwitchboard\Server;
 use RebelCode\SiteSwitchboard\Settings;
 
 class Test_Doctor extends TestCase {
@@ -627,9 +628,9 @@ class Test_Doctor extends TestCase {
 		$this->assertSame( '', ob_get_clean() );
 	}
 
-	public function test_clients_cover_all_six_with_sources(): void {
+	public function test_clients_are_all_listed_with_sources(): void {
 		$clients = Clients::all( 'https://a.test/wp-json/site-switchboard/mcp' );
-		$this->assertSame( array( 'claude-ai', 'claude-desktop', 'claude-code', 'chatgpt', 'cursor', 'vscode' ), array_column( $clients, 'id' ) );
+		$this->assertSame( array( 'claude-ai', 'claude-desktop', 'claude-code', 'chatgpt', 'cursor', 'vscode', 'codex', 'opencode', 'openclaw', 'antigravity' ), array_column( $clients, 'id' ) );
 		foreach ( $clients as $client ) {
 			$this->assertStringStartsWith( 'https://', $client['source'] );
 			$this->assertNotEmpty( $client['steps'] );
@@ -642,6 +643,68 @@ class Test_Doctor extends TestCase {
 		$this->assertNotNull( json_decode( $by_id['vscode']['basic'] ) );
 	}
 
+	public function test_added_client_snippets_parse_and_hold_the_server_address(): void {
+		// Plain permalinks put a query string in the address.
+		foreach ( array( 'https://a.test/wp-json/site-switchboard/mcp', 'http://a.test/index.php?rest_route=/site-switchboard/mcp' ) as $url ) {
+			$by_id = array_column( Clients::all( $url ), null, 'id' );
+			$basic = 'Basic ' . Clients::BASIC_PLACEHOLDER;
+
+			foreach ( array( 'snippet', 'basic' ) as $kind ) {
+				$codex = $this->parse_toml_table( $by_id['codex'][ $kind ] );
+				$this->assertSame( $url, $codex['mcp_servers.site-switchboard']['url'] );
+
+				$opencode = json_decode( $by_id['opencode'][ $kind ], true )['mcp']['servers']['site-switchboard'];
+				$this->assertSame( array( 'remote', $url ), array( $opencode['type'], $opencode['url'] ) );
+
+				$openclaw = json_decode( $by_id['openclaw'][ $kind ], true )['mcp']['servers']['site-switchboard'];
+				$this->assertSame( array( $url, 'streamable-http' ), array( $openclaw['url'], $openclaw['transport'] ) );
+
+				$antigravity = json_decode( $by_id['antigravity'][ $kind ], true )['mcpServers']['site-switchboard'];
+				$this->assertSame( $url, $antigravity['serverUrl'] );
+			}
+
+			$this->assertSame( array( 'Authorization' => $basic ), $this->parse_toml_table( $by_id['codex']['basic'] )['mcp_servers.site-switchboard']['http_headers'] );
+			foreach ( array( 'opencode', 'openclaw' ) as $id ) {
+				$this->assertSame( $basic, json_decode( $by_id[ $id ]['basic'], true )['mcp']['servers']['site-switchboard']['headers']['Authorization'], $id );
+			}
+			$this->assertSame( $basic, json_decode( $by_id['antigravity']['basic'], true )['mcpServers']['site-switchboard']['headers']['Authorization'] );
+			$this->assertFalse( json_decode( $by_id['opencode']['basic'], true )['mcp']['servers']['site-switchboard']['oauth'] );
+			// OpenClaw ignores a static Authorization header when "auth" is "oauth".
+			$this->assertArrayNotHasKey( 'auth', json_decode( $by_id['openclaw']['basic'], true )['mcp']['servers']['site-switchboard'] );
+		}
+	}
+
+	public function test_page_renders_each_added_client_with_its_snippets(): void {
+		ob_start();
+		Page::render();
+		$html = (string) ob_get_clean();
+
+		$by_id = array_column( Clients::all( Server::endpoint_url() ), null, 'id' );
+		foreach ( array( 'codex', 'opencode', 'openclaw', 'antigravity' ) as $id ) {
+			$this->assertStringContainsString( 'id="site-switchboard-client-' . $id . '"', $html );
+			$this->assertStringContainsString( '<pre>' . esc_html( $by_id[ $id ]['snippet'] ) . '</pre>', $html );
+			$this->assertStringContainsString( '<pre data-site-switchboard-basic>' . esc_html( $by_id[ $id ]['basic'] ) . '</pre>', $html );
+		}
+	}
+
+	/**
+	 * The part of TOML the snippets use: one table of strings and inline tables of strings.
+	 */
+	private function parse_toml_table( string $toml ): array {
+		$lines = explode( "\n", $toml );
+		$this->assertSame( 1, preg_match( '/^\[([A-Za-z0-9_.-]+)\]$/', (string) array_shift( $lines ), $header ), $toml );
+		$table = array();
+		foreach ( $lines as $line ) {
+			if ( preg_match( '/^([A-Za-z0-9_-]+) = \{ ("[^"]*") = ("[^"]*") \}$/', $line, $m ) ) {
+				$table[ $m[1] ] = array( json_decode( $m[2] ) => json_decode( $m[3] ) );
+				continue;
+			}
+			$this->assertSame( 1, preg_match( '/^([A-Za-z0-9_-]+) = ("(?:[^"\\\\]|\\\\.)*")$/', $line, $m ), $line );
+			$table[ $m[1] ] = json_decode( $m[2] );
+		}
+		return array( $header[1] => $table );
+	}
+
 	public function test_server_vars_reads_only_the_named_keys_unslashed(): void {
 		$saved                             = $_SERVER;
 		$_SERVER['HTTP_CF_VISITOR']        = '{\"scheme\":\"https\"}';
@@ -652,5 +715,23 @@ class Test_Doctor extends TestCase {
 
 		$this->assertSame( array( 'HTTP_CF_VISITOR' => '{"scheme":"https"}' ), $vars );
 		$this->assertSame( 'pass', Checks::https( 'https://a.test', 'https://a.test', array( 'HTTPS' => 'on' ), false )['status'] );
+	}
+
+	public function test_an_application_password_is_only_sent_to_a_file_in_the_home_folder(): void {
+		$by_id = array_column( Clients::all( 'https://a.test/wp-json/site-switchboard/mcp' ), null, 'id' );
+		foreach ( array(
+			'cursor'      => array( '~/.cursor/mcp.json', 'project' ),
+			'opencode'    => array( '~/.config/opencode/opencode.json', 'project' ),
+			'antigravity' => array( '~/.gemini/config/mcp_config.json', 'workspace' ),
+		) as $id => list( $home, $shared ) ) {
+			$steps = implode( ' ', $by_id[ $id ]['steps'] );
+			$this->assertStringContainsString( $home, $steps, $id );
+			$this->assertStringNotContainsString( $shared, $steps, $id );
+			$password = implode( ' ', preg_grep( '/Application Password/', $by_id[ $id ]['notes'] ) );
+			$this->assertStringContainsString( $home, $password, $id );
+			$this->assertStringNotContainsString( $shared, $password, $id );
+			// Signing in with the browser leaves no password in the file.
+			$this->assertStringContainsString( $shared, implode( ' ', $by_id[ $id ]['notes'] ), $id );
+		}
 	}
 }

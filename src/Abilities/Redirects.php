@@ -10,6 +10,9 @@ final class Redirects {
 
 	public const TYPE = 'yoast_redirect';
 
+	/** Where Yoast SEO Premium keeps all redirects. */
+	public const OPTION = 'wpseo-premium-redirects-base';
+
 	private const CODES = array( 301, 302 );
 
 	public static function active(): bool {

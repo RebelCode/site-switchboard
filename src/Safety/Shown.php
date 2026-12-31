@@ -5,6 +5,7 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Safety;
 
 use RebelCode\SiteSwitchboard\Abilities\Redact;
+use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -33,6 +34,17 @@ final class Shown {
 		self::compare( $raw, $input, '', $hidden );
 
 		$raw_preview = Preview::decode( (string) ( $row['preview'] ?? '' ) );
+		if ( SiteGuide::shows_in_full( (string) ( $row['ability'] ?? '' ), $raw, $raw_preview ) ) {
+			$input         = $raw;
+			$input['text'] = SiteGuide::mark( (string) $input['text'] );
+			return array(
+				'input'       => $input,
+				'preview'     => $raw_preview,
+				'raw_input'   => $raw,
+				'raw_preview' => $raw_preview,
+				'hidden'      => array(),
+			);
+		}
 		$preview     = null === $raw_preview ? null : self::scrub( $raw_preview );
 		if ( $preview !== $raw_preview ) {
 			$hidden[] = __( 'the summary of what it will do', 'site-switchboard' );

@@ -8,6 +8,7 @@ use RebelCode\SiteSwitchboard\Abilities\Posts;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Support;
 use RebelCode\SiteSwitchboard\Abilities\Write;
+use RebelCode\SiteSwitchboard\Safety\Journal;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -168,6 +169,7 @@ final class WooCommerce {
 						),
 						'required'    => array( 'product_id' ),
 						'write'       => array( __CLASS__, 'plan_price' ),
+						'preview'     => array( WooCommerceWrites::class, 'preview_field' ),
 						'state_version' => array( WooCommerceWrites::class, 'product_state' ),
 						'permission'  => array( __CLASS__, 'can_edit_product' ),
 						'risk'        => 'write',
@@ -196,6 +198,7 @@ final class WooCommerce {
 						),
 						'required'    => array( 'product_id' ),
 						'write'       => array( __CLASS__, 'plan_stock' ),
+						'preview'     => array( WooCommerceWrites::class, 'preview_field' ),
 						'state_version' => array( WooCommerceWrites::class, 'product_state' ),
 						'permission'  => array( __CLASS__, 'can_edit_product' ),
 						'risk'        => 'write',
@@ -215,6 +218,7 @@ final class WooCommerce {
 						),
 						'required'    => array( 'product_id', 'status' ),
 						'write'       => array( __CLASS__, 'plan_status' ),
+						'preview'     => array( WooCommerceWrites::class, 'preview_field' ),
 						'state_version' => array( WooCommerceWrites::class, 'product_state' ),
 						'permission'  => array( __CLASS__, 'can_edit_product' ),
 						'risk'        => 'write',
@@ -263,6 +267,7 @@ final class WooCommerce {
 						),
 						'required'    => array( 'order_id', 'note' ),
 						'write'       => array( __CLASS__, 'plan_order_note' ),
+						'state_version' => array( __CLASS__, 'note_state' ),
 						'permission'  => array( __CLASS__, 'can_use_orders' ),
 						'risk'        => 'write',
 						'object_type' => 'woo_order',
@@ -394,7 +399,8 @@ final class WooCommerce {
 
 	/**
 	 * What tells an approver which product a request is about. WooCommerce
-	 * leaves the attributes out of some variation names.
+	 * leaves the attributes out of some variation names, and a shared term can
+	 * be renamed while its slug stays.
 	 *
 	 * @return array<string,mixed>
 	 */
@@ -403,6 +409,7 @@ final class WooCommerce {
 		if ( $product->is_type( 'variation' ) ) {
 			$parent                 = self::product( (int) $product->get_parent_id( 'edit' ) );
 			$identity['attributes'] = $product->get_attributes( 'edit' );
+			$identity['options']    = wc_get_formatted_variation( $product, true );
 			$identity['parent']     = null === $parent ? '' : (string) $parent->get_name( 'edit' );
 		}
 		return $identity;
@@ -496,8 +503,7 @@ final class WooCommerce {
 	 *
 	 * @param array<string,mixed> $input
 	 */
-	private static function version_holds( int $id, array $input ): bool {
-		$expected = (string) $input['expected'];
+	private static function version_holds( int $id, array $input, string $expected ): bool {
 		if ( 1 !== preg_match( '/^[a-f0-9]{16}\.[a-f0-9]{16}$/D', $expected ) ) {
 			return false;
 		}
@@ -551,7 +557,7 @@ final class WooCommerce {
 			return false;
 		}
 		if ( null === $before ) {
-			return false !== $product->delete( false );
+			return EMPTY_TRASH_DAYS ? false !== $product->delete( false ) : Journal::refuse( Journal::ERROR_TRASH_OFF );
 		}
 		if ( ! is_array( $before ) ) {
 			return false;
@@ -683,8 +689,8 @@ final class WooCommerce {
 			'version'     => static function () use ( $id ) {
 				return self::product_version( $id );
 			},
-			'holds'       => static function () use ( $id, $input ): bool {
-				return self::version_holds( $id, $input );
+			'holds'       => static function ( string $expected ) use ( $id, $input ): bool {
+				return self::version_holds( $id, $input, $expected );
 			},
 			'current'     => static function () use ( $id ) {
 				return self::product_row( self::product( $id ), true );
@@ -864,6 +870,17 @@ final class WooCommerce {
 			},
 			self::is_live( $product ) || in_array( $status, Posts::PUBLISHING, true )
 		);
+	}
+
+	/**
+	 * What an approval of an order note is bound to: the order's status and
+	 * money, and who gets the email.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	public static function note_state( array $input ): string {
+		$order = self::order( (int) ( $input['order_id'] ?? 0 ) );
+		return null === $order ? '' : WooCommerceWrites::order_state( $input ) . '|' . $order->get_billing_email( 'edit' );
 	}
 
 	/**

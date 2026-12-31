@@ -41,6 +41,8 @@ class Test_Write_Contract extends AbilitiesTestCase {
 	}
 
 	public function test_every_write_ability_refuses_unknown_arguments_through_the_helper(): void {
+		// A tool that is off is refused before its arguments are read.
+		\RebelCode\SiteSwitchboard\Abilities\SiteGuide::save( array( 'enabled' => true ) );
 		$names = array();
 		foreach ( wp_get_abilities() as $name => $ability ) {
 			if ( 0 !== strpos( $name, 'site-switchboard/' ) || ! empty( $ability->get_meta()['annotations']['readonly'] ) ) {

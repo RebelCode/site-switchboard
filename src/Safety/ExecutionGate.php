@@ -6,6 +6,7 @@ namespace RebelCode\SiteSwitchboard\Safety;
 
 use RebelCode\SiteSwitchboard\Abilities\Catalog;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
+use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Server;
 
@@ -133,7 +134,8 @@ final class ExecutionGate {
 	 * so a write that returns an error or throws would leave no record and
 	 * keep the limit allowance it reserved. Each of this plugin's ability
 	 * callbacks is wrapped: a failure gives back what the call reserved unless
-	 * it recorded a change. Other plugins' abilities are left as registered.
+	 * it recorded a change. A result says so when a change it saved is missing
+	 * from the history. Other plugins' abilities are left as registered.
 	 *
 	 * @param mixed $args
 	 * @return mixed
@@ -142,11 +144,19 @@ final class ExecutionGate {
 		if ( ! is_array( $args ) || 0 !== strpos( (string) $name, Registry::PREFIX ) || ! isset( $args['execute_callback'] ) || ! is_callable( $args['execute_callback'] ) ) {
 			return $args;
 		}
+		if ( is_array( $args['output_schema']['properties'] ?? null ) && false === ( $args['output_schema']['additionalProperties'] ?? true ) ) {
+			// WordPress turns a result with a field the schema doesn't allow into an error.
+			$args['output_schema']['properties'] += array( Write::HISTORY_NOTE => array( 'type' => 'string' ) );
+		}
 		$callback                 = $args['execute_callback'];
 		$args['execute_callback'] = static function ( ...$call ) use ( $callback, $name ) {
 			++self::$running;
 			try {
-				$result = $callback( ...$call );
+				$result = Write::with_history_note(
+					static function () use ( $callback, $call ) {
+						return $callback( ...$call );
+					}
+				);
 			} catch ( \Throwable $e ) {
 				Guard::end_call( (string) $name );
 				throw $e;

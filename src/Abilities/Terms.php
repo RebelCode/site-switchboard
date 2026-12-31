@@ -233,13 +233,20 @@ final class Terms {
 				$args[ $key ] = 'parent' === $key ? (int) $input[ $key ] : (string) $input[ $key ];
 			}
 		}
-		$created = wp_insert_term( (string) $input['name'], $tax->name, $args );
-		if ( is_wp_error( $created ) ) {
-			return $created;
+		$made = Write::create(
+			Registry::PREFIX . 'create-term',
+			'term',
+			$tax->name,
+			array( __CLASS__, 'snapshot' ),
+			static function () use ( $input, $tax, $args ) {
+				$created = wp_insert_term( (string) $input['name'], $tax->name, $args );
+				return is_wp_error( $created ) ? $created : (int) $created['term_id'];
+			}
+		);
+		if ( is_wp_error( $made ) ) {
+			return $made;
 		}
-		$id        = (int) $created['term_id'];
-		$change_id = Write::record( Registry::PREFIX . 'create-term', 'term', (string) $id, null, self::snapshot( $id ) );
-		return array_merge( self::row( get_term( $id ), null ), array( 'change_id' => $change_id ) );
+		return array_merge( self::row( get_term( $made['id'] ), null ), array( 'change_id' => $made['change_id'] ) );
 	}
 
 	/**

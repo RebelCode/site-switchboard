@@ -26,11 +26,25 @@ final class Redact {
 
 	private const KEY_BLOCK_MAX = 65536;
 
-	private const EMAIL_TEXT = '/[A-Za-z0-9._%+\'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/';
+	/** An at sign in full width (two forms, as bytes) or as an HTML entity, and a dot as one. */
+	private const AT  = '/\xEF(?:\xBC\xA0|\xB9\xAB)|&(?:amp;)*(?:commat|#0*64|#x0*40);/i';
+	private const DOT = '/&(?:amp;)*(?:period|#0*46|#x0*2e);/i';
+
+	/** A match starts where a run of its characters does, or where the last one ended, so a long run is read once. */
+	private const EMAIL_TEXT = '/(?:\G|(?<![\p{L}\p{M}\p{N}._%+\'-]))[\p{L}\p{M}\p{N}._%+\'-]++@[\p{L}\p{M}\p{N}.-]{1,253}\.(?:[A-Za-z]{2,}|\p{L}[\p{L}\p{M}]+)/iu';
+
+	/** Each byte that is not part of valid UTF-8. */
+	private const BAD_BYTE = '/(?:[\x00-\x7F]|[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})(*SKIP)(*F)|./s';
+
+	/** A word with an at sign and a DEL, which is put in place of a bad byte. */
+	private const BROKEN_WORD = '/(?<![^\s<>"])(?=[^\s<>"\x7F]*+\x7F)(?=[^\s<>"@]*+@)[^\s<>"]++/u';
+
 	private const IPV4_TEXT  = '/(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)/';
 	private const IPV6_TEXT  = '/(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])/';
 
-	private const MASKED = '/[^\s*]\*\*\*@[^\s*]\*\*\*(?:\.[A-Za-z0-9-]+)?|(?<![\d.])\d{1,3}\.\d{1,3}\.x\.x(?!\w)|\b[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}::x\b/';
+	private const MASKED = '/[^\s*]\*\*\*@[^\s*]{1,6}\*\*\*(?:\.[A-Za-z0-9-]+)?|(?<![\d.])\d{1,3}\.\d{1,3}\.x\.x(?!\w)|\b[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}::x\b/';
+
+	private static bool $as_stored = false;
 
 	/**
 	 * Masks strings shaped like credentials, whatever they are called.
@@ -68,7 +82,6 @@ final class Redact {
 			'#(?i)((?:pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|apikey|auth(?:orization)?|access[_-]?key|private[_-]?key|client[_-]?secret|signature|salt|license[_-]?key)["\']?\s*[:=]>?\s*["\']?)[^\s"\',;&)]+#' => '$1[redacted]',
 			'#(?i)([?&](?:key|token|password|secret|api_key|apikey|access_token|auth)=)[^&\s]+#' => '$1[redacted]',
 			'#\b[A-Fa-f0-9]{32,}\b#'                                                     => '[redacted]',
-			'#\b[A-Za-z0-9+_-]{40,}={0,2}#'                                             => '[redacted]',
 		);
 		foreach ( $rules as $pattern => $replacement ) {
 			$text = preg_replace( $pattern, $replacement, $text );
@@ -77,7 +90,47 @@ final class Redact {
 				return '[redacted]';
 			}
 		}
-		return $text;
+		// Long runs are blanked last, except a slug that is a segment of an address.
+		$text = preg_replace_callback(
+			'#\b[A-Za-z0-9+_-]{40,}={0,2}#',
+			static function ( array $run ) use ( $text ): string {
+				list( $found, $at ) = $run[0];
+				$in_address = $at > 0 && '/' === $text[ $at - 1 ]
+					&& 1 === preg_match( '~\G(?:\z|[/?#.,)\]"\'<>\s])~', $text, $unused, 0, $at + strlen( $found ) );
+				return $in_address && self::is_slug( $found ) ? $found : '[redacted]';
+			},
+			$text,
+			-1,
+			$count,
+			PREG_OFFSET_CAPTURE
+		);
+		return null === $text ? '[redacted]' : $text;
+	}
+
+	/**
+	 * Lower-case words joined by single hyphens, a few of them short numbers.
+	 * Anything else that long is taken for a token.
+	 */
+	private static function is_slug( string $run ): bool {
+		// The lookahead keeps out what starts like an API key.
+		if ( 1 !== preg_match( '/\A(?!(?:sk|pk|rk)-)(?:[a-z]{1,24}|[0-9]{1,4})(?:-(?:[a-z]{1,24}|[0-9]{1,4})){3,}\z/', $run ) ) {
+			return false;
+		}
+		$parts  = explode( '-', $run );
+		$words  = preg_grep( '/[a-z]/', $parts );
+		$vowels = preg_grep( '/[aeiou]/', $words );
+		return ( count( $parts ) - count( $words ) ) * 4 <= count( $parts ) && count( $vowels ) * 2 > count( $words );
+	}
+
+	/**
+	 * Whether a text a person wrote carries something shaped like a credential.
+	 * mask() blanks whatever follows "basic", "token" or "bearer"; in prose
+	 * that is usually a plain word, which is let through here.
+	 */
+	public static function holds_secret( string $text ): bool {
+		$probe = preg_replace( '/\b((?i:basic|token|bearer))([ \t\r\n]+)(?=[A-Za-z]{1,24}(?:[\'-][A-Za-z]{1,24})*(?![A-Za-z0-9+\/=_~\'-]|\.[A-Za-z0-9]))/', '$1,$2', $text );
+		// The pattern engine gave up, so nothing is known about the text.
+		return null === $probe || self::mask( $probe ) !== $probe;
 	}
 
 	/**
@@ -139,6 +192,7 @@ final class Redact {
 			return false;
 		}
 		return false !== strpos( $term, '@' )
+			|| 1 === preg_match( self::AT, $term )
 			|| 1 === preg_match( '/\d{1,3}\.\d{1,3}/', $term )
 			|| false !== strpos( $term, '::' )
 			|| 1 === preg_match( '/[0-9a-f]{1,4}:[0-9a-f]{1,4}/i', $term );
@@ -151,14 +205,21 @@ final class Redact {
 	 * @return array<int,array{0:int,1:int}>|null
 	 */
 	public static function contact_spans( string $text ): ?array {
+		$emails = self::emails( $text );
+		if ( null === $emails ) {
+			return null;
+		}
 		$spans = array();
-		foreach ( array( array( self::EMAIL_TEXT, 0 ), array( self::IPV4_TEXT, FILTER_FLAG_IPV4 ), array( self::IPV6_TEXT, FILTER_FLAG_IPV6 ) ) as list( $pattern, $flag ) ) {
+		foreach ( $emails as list( $start, $length ) ) {
+			$spans[] = array( $start, $start + $length );
+		}
+		foreach ( array( array( self::IPV4_TEXT, FILTER_FLAG_IPV4 ), array( self::IPV6_TEXT, FILTER_FLAG_IPV6 ) ) as list( $pattern, $flag ) ) {
 			$found = preg_match_all( $pattern, $text, $matches, PREG_OFFSET_CAPTURE );
 			if ( false === $found ) {
 				return null;
 			}
 			foreach ( $found ? $matches[0] : array() as $match ) {
-				if ( 0 === $flag || false !== filter_var( $match[0], FILTER_VALIDATE_IP, $flag ) ) {
+				if ( false !== filter_var( $match[0], FILTER_VALIDATE_IP, $flag ) ) {
 					$spans[] = array( $match[1], $match[1] + strlen( $match[0] ) );
 				}
 			}
@@ -228,10 +289,49 @@ final class Redact {
 	 * @return mixed
 	 */
 	public static function personal( $data, array $name_keys = array(), bool $free_text = false, array $login_keys = array() ) {
-		if ( self::shares_contact_details() ) {
+		if ( self::$as_stored || self::shares_contact_details() ) {
 			return $data;
 		}
 		return self::walk( $data, $name_keys, $login_keys, $free_text, '' );
+	}
+
+	/**
+	 * Runs $read with personal() leaving contact details as they are stored,
+	 * for what a person reads on the Approvals screen and for comparing values.
+	 * Nothing it returns may reach an agent or an email.
+	 *
+	 * @return mixed
+	 */
+	public static function unmasked( callable $read ) {
+		$before          = self::$as_stored;
+		self::$as_stored = true;
+		try {
+			return $read();
+		} finally {
+			self::$as_stored = $before;
+		}
+	}
+
+	/**
+	 * Runs $read as for an agent, also inside unmasked().
+	 *
+	 * @return mixed
+	 */
+	public static function masked( callable $read ) {
+		$before          = self::$as_stored;
+		self::$as_stored = false;
+		try {
+			return $read();
+		} finally {
+			self::$as_stored = $before;
+		}
+	}
+
+	/**
+	 * Whether what is read now is for the site owner, as unmasked() has it.
+	 */
+	public static function is_unmasked(): bool {
+		return self::$as_stored;
 	}
 
 	/**
@@ -385,14 +485,68 @@ final class Redact {
 		return function_exists( 'mb_substr' ) ? mb_substr( $text, 0, 1 ) : substr( $text, 0, 1 );
 	}
 
-	private static function text( string $text ): string {
-		$text = (string) preg_replace_callback(
-			self::EMAIL_TEXT,
-			static function ( array $match ): string {
-				return self::email( $match[0] );
+	/**
+	 * Where each email address starts, how long it is and how it reads with a
+	 * plain at sign and dots. They are looked for in a copy of the same length,
+	 * so the positions hold. What a broken byte stood for can't be known, so a
+	 * word with one and an at sign is taken whole, and reads as nothing. Null
+	 * when the text can't be scanned.
+	 *
+	 * @return array<int,array{0:int,1:int,2:string}>|null
+	 */
+	private static function emails( string $text ): ?array {
+		if ( 1 !== preg_match( '//u', $text ) ) {
+			$text = preg_replace( self::BAD_BYTE, "\x7F", $text );
+		}
+		$copy = null === $text ? null : preg_replace_callback(
+			self::AT,
+			static function ( array $sign ): string {
+				return str_pad( '@', strlen( $sign[0] ), 'x' );
 			},
 			$text
 		);
+		$copy = null === $copy ? null : preg_replace_callback(
+			self::DOT,
+			static function ( array $sign ): string {
+				return str_repeat( '.', strlen( $sign[0] ) );
+			},
+			$copy
+		);
+		$out  = array();
+		$copy = null === $copy ? null : preg_replace_callback(
+			self::BROKEN_WORD,
+			static function ( array $word ) use ( &$out ): string {
+				$out[ $word[0][1] ] = array( $word[0][1], strlen( $word[0][0] ), '' );
+				return str_repeat( ' ', strlen( $word[0][0] ) );
+			},
+			$copy,
+			-1,
+			$count,
+			PREG_OFFSET_CAPTURE
+		);
+		if ( null === $copy || false === preg_match_all( self::EMAIL_TEXT, $copy, $found, PREG_OFFSET_CAPTURE ) ) {
+			return null;
+		}
+		foreach ( $found[0] as list( $match, $start ) ) {
+			$length        = strlen( $match );
+			$out[ $start ] = array( $start, $length, (string) preg_replace( array( self::AT, self::DOT ), array( '@', '.' ), substr( $text, $start, $length ) ) );
+		}
+		ksort( $out );
+		return array_values( $out );
+	}
+
+	private static function text( string $text ): string {
+		$emails = self::emails( $text );
+		if ( null === $emails ) {
+			return self::HIDDEN;
+		}
+		$masked = '';
+		$from   = 0;
+		foreach ( $emails as list( $start, $length, $email ) ) {
+			$masked .= substr( $text, $from, $start - $from ) . self::email( $email );
+			$from    = $start + $length;
+		}
+		$text = $masked . substr( $text, $from );
 		$text = (string) preg_replace_callback(
 			self::IPV4_TEXT,
 			static function ( array $match ): string {

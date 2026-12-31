@@ -253,12 +253,18 @@ final class Guard {
 			return;
 		}
 
+		try {
+			$state = StateVersion::of( $ability, $input );
+		} catch ( \Throwable $e ) {
+			self::refuse( $ability, GuardException::FORBIDDEN, __( 'What this call would change could not be read, so it was refused and nothing was changed. Try again, and tell the site owner if it keeps happening.', 'site-switchboard' ) );
+		}
+
 		$call  = array(
 			'user_id'    => $user_id,
 			'client_id'  => $client_id,
 			'ability'    => $ability,
 			'hash'       => hash( 'sha256', $encoded ),
-			'state'      => StateVersion::of( $ability, $input ),
+			'state'      => $state,
 			'profile_id' => Profiles::active_id(),
 			'grant_key'  => $grant_key,
 		);
@@ -352,7 +358,7 @@ final class Guard {
 		if ( $stale ) {
 			$message = __( 'The earlier approval for this call no longer applies: what it changes is different from when it was approved, or the call now carries more risk.', 'site-switchboard' ) . ' ' . $message;
 		}
-		$preview = Preview::text( $request['preview'] );
+		$preview = Preview::text( null === $request['preview'] ? null : Preview::masked( $request['preview'] ) );
 		if ( '' !== $preview ) {
 			/* translators: %s: what the change will do, several lines */
 			$message .= "\n\n" . sprintf( __( 'What it will do, to show the user:%s', 'site-switchboard' ), "\n" . $preview );

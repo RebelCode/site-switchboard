@@ -251,7 +251,7 @@ class Test_Nested_Secrets extends AbilitiesTestCase {
 		);
 		$current = Write::post_version( $id, $input );
 		$stored  = Guard::get_approval( $first )['state_version'];
-		$this->assertSame( hash( 'sha256', 'post:' . $id . ':' . $current ), $stored );
+		$this->assertSame( \RebelCode\SiteSwitchboard\Safety\StateVersion::of( 'site-switchboard/update-post', $input ), $stored );
 		$wpdb->update( Schema::table( 'approvals' ), array( 'state_version' => hash( 'sha256', 'post:' . $id . ':' . $earlier ) ), array( 'id' => $first ) );
 
 		$again = $ask();

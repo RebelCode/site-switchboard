@@ -4,9 +4,15 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Approvals;
 
+use RebelCode\SiteSwitchboard\Abilities\ChangeText;
+use RebelCode\SiteSwitchboard\Abilities\GlobalStyles;
+use RebelCode\SiteSwitchboard\Abilities\PostPreview;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
+use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Admin\Menu;
 use RebelCode\SiteSwitchboard\Admin\Screens\Screens;
+use RebelCode\SiteSwitchboard\Packs\Bundled\Forms;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsEntries;
 use RebelCode\SiteSwitchboard\Profiles\Repository;
 use RebelCode\SiteSwitchboard\Safety\Guard;
 use RebelCode\SiteSwitchboard\Safety\Preview;
@@ -181,7 +187,44 @@ final class Mailer {
 			return false;
 		}
 		$code = (string) ( $request['raw_preview']['code'] ?? '' );
-		return '' === $code || false !== strpos( self::preview_text( $row ), $code );
+		if ( '' === $code || false !== strpos( self::preview_text( $row ), $code ) ) {
+			return true;
+		}
+		// The email holds the call's input, so a WritePreview card is covered when all it changes to is in there, and not something the site looked up from an ID.
+		if ( 0 !== strpos( (string) $request['raw_preview']['kind'], 'write_' ) ) {
+			return false;
+		}
+		$sections = ChangeText::parse( $code );
+		if ( null === $sections || array() !== array_column( $sections, 'kept' ) ) {
+			return false;
+		}
+		$sent = self::sent_texts( $request['raw_input'] );
+		foreach ( $sections as $section ) {
+			if ( ! in_array( $section['after'], $sent, true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Every value in a call's input, in the forms a card can show it.
+	 *
+	 * @param mixed $value
+	 * @return array<int,string>
+	 */
+	private static function sent_texts( $value ): array {
+		if ( is_bool( $value ) ) {
+			return array( $value ? __( 'Yes', 'site-switchboard' ) : __( 'No', 'site-switchboard' ) );
+		}
+		$texts = array( (string) GlobalStyles::whole( $value ) );
+		if ( is_string( $value ) ) {
+			$texts[] = PostPreview::status_name( $value );
+		}
+		foreach ( is_array( $value ) ? $value : array() as $item ) {
+			$texts = array_merge( $texts, self::sent_texts( $item ) );
+		}
+		return $texts;
 	}
 
 	/**
@@ -222,8 +265,7 @@ final class Mailer {
 		$parts   = array();
 		$preview = Shown::request( $row )['preview'];
 		if ( null !== $preview ) {
-			$masked  = Redact::personal( $preview, array(), true );
-			$parts[] = Preview::text( is_array( $masked ) ? $masked : null, 0 );
+			$parts[] = Preview::text( Preview::masked( $preview ), 0 );
 		}
 		$input = self::input_text( $row );
 		if ( '' !== $input ) {
@@ -261,7 +303,7 @@ final class Mailer {
 		$shown = Shown::request( $row );
 		return array() !== $shown['hidden']
 			|| Redact::personal( $shown['input'], array(), true ) !== $shown['input']
-			|| ( null !== $shown['preview'] && Redact::personal( $shown['preview'], array(), true ) !== $shown['preview'] );
+			|| ( null !== $shown['preview'] && Preview::masked( $shown['preview'] ) !== $shown['preview'] );
 	}
 
 	/**
@@ -272,6 +314,20 @@ final class Mailer {
 			return '';
 		}
 		$clean = Redact::personal( Shown::request( $row )['input'], array(), true );
+		if ( FormsEntries::TOOL === ( $row['ability'] ?? '' ) && isset( $clean['note'] ) ) {
+			$clean['note'] = __( '[on the Approvals screen]', 'site-switchboard' );
+		}
+		if ( is_array( $clean ) && in_array( $row['ability'] ?? '', array( Registry::PREFIX . 'create-form', Registry::PREFIX . 'update-form' ), true ) ) {
+			array_walk_recursive(
+				$clean,
+				static function ( &$value, $key ): void {
+					if ( 'url' === $key && is_string( $value ) ) {
+						// As on the card: what an address passes on is on the Approvals screen only.
+						$value = Forms::bare_address( $value );
+					}
+				}
+			);
+		}
 		return is_string( $clean ) ? $clean : (string) wp_json_encode( $clean, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 	}
 

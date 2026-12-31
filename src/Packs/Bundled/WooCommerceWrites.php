@@ -5,11 +5,13 @@ declare( strict_types=1 );
 namespace RebelCode\SiteSwitchboard\Packs\Bundled;
 
 use RebelCode\SiteSwitchboard\Abilities\PostMeta;
+use RebelCode\SiteSwitchboard\Abilities\PostPreview;
 use RebelCode\SiteSwitchboard\Abilities\Posts;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\Seo;
 use RebelCode\SiteSwitchboard\Abilities\Support;
+use RebelCode\SiteSwitchboard\Abilities\Terms;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Safety\ApprovalMode;
 use RebelCode\SiteSwitchboard\Safety\Audit;
@@ -360,8 +362,8 @@ final class WooCommerceWrites {
 	 * product the approver was told it is, the fields the call changes and who
 	 * can see the product. Any price brings all prices and the tax settings,
 	 * any stock field brings all stock settings, and a status brings everything
-	 * it would show or hide, variations included. The modified time is left
-	 * out, because every sale moves it.
+	 * it would show or hide, variations included. The modified time of a
+	 * product shoppers can buy is left out, because every sale moves it.
 	 *
 	 * @param mixed $input
 	 */
@@ -402,22 +404,26 @@ final class WooCommerceWrites {
 
 	/**
 	 * What a change of status shows or hides of one product. While shoppers can
-	 * buy it, orders move its stock and visits can move its custom fields, so
-	 * those count only when they can't.
+	 * buy it, orders move its stock and modified time and visits can move its
+	 * custom fields, so those count only when they can't. The modified time
+	 * stands for what a page builder keeps in fields of its own.
 	 *
 	 * @return array<string,mixed>
 	 */
 	private static function shown_state( \WC_Product $product ): array {
-		$state = array(
+		$post       = get_post( $product->get_id() );
+		$taxonomies = array_filter( get_object_taxonomies( $post, 'objects' ), array( Terms::class, 'taxonomy_allowed' ) );
+		$state      = array(
 			'details' => array_diff_key( WooCommerce::product_details( $product ), array( 'price' => true ) ),
 			'stock'   => WooCommerce::product_stock( $product ),
+			'terms'   => WooCommerce::sorted_ids( wp_get_object_terms( $product->get_id(), array_keys( $taxonomies ), array( 'fields' => 'ids' ) ) ),
 		);
 		if ( WooCommerce::can_be_bought_now( $product ) ) {
 			unset( $state['stock']['stock_quantity'], $state['stock']['stock_status'] );
 			return $state;
 		}
-		$post = get_post( $product->get_id() );
-		$meta = (array) get_post_meta( $product->get_id() );
+		$state['modified'] = $post instanceof \WP_Post ? $post->post_modified_gmt : '';
+		$meta              = (array) get_post_meta( $product->get_id() );
 		unset( $meta['total_sales'] );
 		foreach ( $post instanceof \WP_Post ? $meta : array() as $key => $values ) {
 			if ( null === PostMeta::key_problem( (string) $key, $post ) ) {
@@ -900,18 +906,26 @@ final class WooCommerceWrites {
 			return $denied;
 		}
 
-		try {
-			$changes['apply']( $product );
-			$product->save();
-		} catch ( \WC_Data_Exception $e ) {
-			return Support::error( 'woo_rejected', $e->getMessage() );
+		$made = Write::create(
+			Registry::PREFIX . 'create-woo-product',
+			'woo_product',
+			'product',
+			array( WooCommerce::class, 'product_snapshot' ),
+			static function () use ( $changes, $product ) {
+				try {
+					$changes['apply']( $product );
+					$product->save();
+				} catch ( \WC_Data_Exception $e ) {
+					return Support::error( 'woo_rejected', $e->getMessage() );
+				}
+				$id = (int) $product->get_id();
+				return $id > 0 ? $id : Support::error( 'create_failed', __( 'WooCommerce did not save the product.', 'site-switchboard' ), 500 );
+			}
+		);
+		if ( is_wp_error( $made ) ) {
+			return $made;
 		}
-		$id = $product->get_id();
-		if ( $id <= 0 ) {
-			return Support::error( 'create_failed', __( 'WooCommerce did not save the product.', 'site-switchboard' ), 500 );
-		}
-		$change_id = Write::record( Registry::PREFIX . 'create-woo-product', 'woo_product', (string) $id, null, WooCommerce::product_snapshot( $id ) );
-		return array_merge( WooCommerce::product_row( WooCommerce::product( $id ), true ), array( 'change_id' => $change_id ) );
+		return array_merge( WooCommerce::product_row( WooCommerce::product( $made['id'] ), true ), array( 'change_id' => $made['change_id'] ) );
 	}
 
 	/**
@@ -1438,7 +1452,7 @@ final class WooCommerceWrites {
 	 *
 	 * @param array<string,string> $was From coupon_schedule(), to keep the date of a scheduled coupon.
 	 * @return string The status the post really has now, empty when nothing was saved.
-	 * @throws \WC_Data_Exception When WooCommerce refuses a value.
+	 * @throws \Throwable When WooCommerce refuses a value or another plugin breaks.
 	 */
 	private static function save_coupon( \WC_Coupon $coupon, array $was = array() ): string {
 		$status = (string) $coupon->get_status( 'edit' );
@@ -1464,29 +1478,32 @@ final class WooCommerceWrites {
 		add_filter( 'woocommerce_new_coupon_data', $enter, PHP_INT_MIN );
 		add_filter( 'woocommerce_new_coupon_data', $leave, PHP_INT_MAX );
 		try {
-			$coupon->save();
-		} finally {
-			remove_action( 'woocommerce_before_data_object_save', $announced, PHP_INT_MAX );
-			remove_filter( 'woocommerce_new_coupon_data', $enter, PHP_INT_MIN );
-			remove_filter( 'woocommerce_new_coupon_data', $leave, PHP_INT_MAX );
-		}
+			try {
+				$coupon->save();
+			} finally {
+				remove_action( 'woocommerce_before_data_object_save', $announced, PHP_INT_MAX );
+				remove_filter( 'woocommerce_new_coupon_data', $enter, PHP_INT_MIN );
+				remove_filter( 'woocommerce_new_coupon_data', $leave, PHP_INT_MAX );
+			}
 
-		$id = (int) $coupon->get_id();
-		if ( $id <= 0 ) {
-			return '';
-		}
-		$now = self::coupon_status_now( $id );
-		if ( $now !== $status ) {
-			wp_update_post(
-				array(
-					'ID'          => $id,
-					'post_status' => $status,
-				) + ( 'future' === $status ? $was : array() )
-			);
+			$id = (int) $coupon->get_id();
+			if ( $id <= 0 ) {
+				return '';
+			}
 			$now = self::coupon_status_now( $id );
+			if ( $now !== $status ) {
+				wp_update_post(
+					array(
+						'ID'          => $id,
+						'post_status' => $status,
+					) + ( 'future' === $status ? $was : array() )
+				);
+				$now = self::coupon_status_now( $id );
+			}
+			return $now;
+		} finally {
+			self::forget_coupon_codes();
 		}
-		self::forget_coupon_codes();
-		return $now;
 	}
 
 	/**
@@ -1520,10 +1537,14 @@ final class WooCommerceWrites {
 	private static function unpublish_coupon( string $ability, int $id, array $target ): string {
 		global $wpdb;
 		$scheduled = 'future' === $target['post_status'];
-		if ( 'trash' === $target['post_status'] ) {
-			wp_trash_post( $id );
-		} else {
-			wp_update_post( array( 'ID' => $id ) + $target );
+		try {
+			if ( 'trash' === $target['post_status'] ) {
+				wp_trash_post( $id );
+			} else {
+				wp_update_post( array( 'ID' => $id ) + $target );
+			}
+		} catch ( \Throwable $e ) { // phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch
+			// A hook that fails here must not leave the coupon live. The status read next decides.
 		}
 		$now = self::coupon_status_now( $id );
 		if ( $scheduled ? self::coupon_schedule( $id ) !== $target : in_array( $now, self::COUPON_ON_SALE, true ) ) {
@@ -1532,6 +1553,9 @@ final class WooCommerceWrites {
 			$wpdb->update( $wpdb->posts, $target, array( 'ID' => $id ), '%s', array( '%d' ) );
 			$now = self::coupon_status_now( $id );
 		}
+		// WordPress clears its counts per status in a hook, which neither an error nor the update above gets to.
+		wp_cache_delete( _count_posts_cache_key( 'shop_coupon' ), 'counts' );
+		wp_cache_delete( _count_posts_cache_key( 'shop_coupon', 'readable' ), 'counts' );
 		wp_clear_scheduled_hook( 'publish_future_post', array( $id ) );
 		if ( $scheduled && self::publish_time( $target ) > 0 ) {
 			wp_schedule_single_event( self::publish_time( $target ), 'publish_future_post', array( $id ) );
@@ -1591,6 +1615,28 @@ final class WooCommerceWrites {
 		);
 	}
 
+	/**
+	 * The status is what the coupon has after an error during its save.
+	 */
+	private static function coupon_failed_message( \Throwable $failed, string $now ): string {
+		if ( $failed instanceof \WC_Data_Exception ) {
+			/* translators: 1: error message, 2: status the coupon has */
+			return sprintf( __( 'WooCommerce reported an error after it saved the coupon: %1$s Its status is %2$s.', 'site-switchboard' ), $failed->getMessage(), self::status_name( $now ) );
+		}
+		/* translators: %s: status the coupon has */
+		return sprintf( __( 'An error came up while the coupon was saved. Its status is %s.', 'site-switchboard' ), self::status_name( $now ) );
+	}
+
+	/**
+	 * Another plugin's error is written for developers. The adapter puts the
+	 * error data in the PHP log and leaves it out of the answer to the agent.
+	 *
+	 * @return array<string,string>
+	 */
+	private static function coupon_failed_data( ?\Throwable $failed ): array {
+		return null === $failed || $failed instanceof \WC_Data_Exception ? array() : array( 'exception_message' => get_class( $failed ) . ': ' . $failed->getMessage() );
+	}
+
 	private static function coupon_status_message( string $wanted, string $now ): string {
 		/* translators: 1: status the coupon has, 2: status that was asked for */
 		return sprintf( __( 'The coupon was saved, but its status is %1$s, not %2$s. Setting it again did not help, so another plugin may be changing it. Tell the site owner.', 'site-switchboard' ), self::status_name( $now ), self::status_name( $wanted ) );
@@ -1606,6 +1652,9 @@ final class WooCommerceWrites {
 		}
 		$coupon = new \WC_Coupon( $id );
 		if ( null === $before ) {
+			if ( ! EMPTY_TRASH_DAYS ) {
+				return Journal::refuse( Journal::ERROR_TRASH_OFF );
+			}
 			$coupon->delete( false );
 			self::forget_coupon_codes();
 			return in_array( self::coupon_status_now( $id ), array( '', 'trash' ), true );
@@ -1849,18 +1898,28 @@ final class WooCommerceWrites {
 				$coupon = new \WC_Coupon( $id );
 				$was    = self::coupon_schedule( $id );
 				$wanted = $changes['status'];
+				$failed = null;
 				try {
 					$changes['apply']( $coupon );
 					$now = self::save_coupon( $coupon, $was );
-				} catch ( \WC_Data_Exception $e ) {
-					return Support::error( 'woo_rejected', $e->getMessage() );
+				} catch ( \Throwable $e ) {
+					// The error can come from a hook that runs once the coupon is saved.
+					$failed = $e;
+					$now    = self::coupon_status_now( $id );
 				}
-				$due = self::was_due( $was );
+				$data = self::coupon_failed_data( $failed );
+				$due  = self::was_due( $was );
 				if ( self::went_live_unapproved( $was['post_status'], $wanted, $now, $due ) ) {
 					// A person approved hiding it, or set its schedule.
 					$target = in_array( $wanted, self::COUPON_ON_SALE, true ) ? $was : array( 'post_status' => $wanted );
 					$after  = self::unpublish_coupon( 'update-woo-coupon', $id, $target );
-					return self::coupon_status_error( $id, $wanted, $after, self::unapproved_coupon_message( $now, $target['post_status'], $after ) );
+					return self::coupon_status_error( $id, $wanted, $after, self::unapproved_coupon_message( $now, $target['post_status'], $after ), $data );
+				}
+				if ( $failed instanceof \WC_Data_Exception ) {
+					return Support::error( 'woo_rejected', $failed->getMessage() );
+				}
+				if ( null !== $failed ) {
+					return self::coupon_status_error( $id, $wanted, $now, self::coupon_failed_message( $failed, $now ), $data );
 				}
 				if ( $now !== $wanted && ! ( $due && 'future' === $wanted && 'publish' === $now ) ) {
 					return self::coupon_status_error( $id, $wanted, $now, self::coupon_status_message( $wanted, $now ) );
@@ -1912,27 +1971,57 @@ final class WooCommerceWrites {
 			return $denied;
 		}
 
+		$made = Write::create(
+			Registry::PREFIX . 'create-woo-coupon',
+			'woo_coupon',
+			'shop_coupon',
+			static function ( int $id ) {
+				return self::coupon_snapshot( $id );
+			},
+			static function () use ( $coupon, $changes, $status ) {
+				return self::save_new_coupon( $coupon, $changes['apply'], $status );
+			}
+		);
+		if ( is_wp_error( $made ) ) {
+			return $made;
+		}
+		return array_merge( self::coupon_row( $made['id'] ), array( 'change_id' => $made['change_id'] ) );
+	}
+
+	/**
+	 * @return int|\WP_Error
+	 */
+	private static function save_new_coupon( \WC_Coupon $coupon, callable $apply, string $status ) {
+		$failed = null;
 		try {
-			$changes['apply']( $coupon );
+			$apply( $coupon );
 			$now = self::save_coupon( $coupon );
-		} catch ( \WC_Data_Exception $e ) {
-			return Support::error( 'woo_rejected', $e->getMessage() );
+		} catch ( \Throwable $e ) {
+			$failed = $e;
 		}
-		$id = (int) $coupon->get_id();
+		$data = self::coupon_failed_data( $failed );
+		$id   = (int) $coupon->get_id();
 		if ( $id <= 0 ) {
-			return Support::error( 'create_failed', __( 'WooCommerce did not save the coupon.', 'site-switchboard' ), 500 );
+			if ( $failed instanceof \WC_Data_Exception ) {
+				return Support::error( 'woo_rejected', $failed->getMessage() );
+			}
+			$message = null === $failed
+				? __( 'WooCommerce did not save the coupon.', 'site-switchboard' )
+				: __( 'An error came up while the coupon was saved. Check whether the coupon exists before you try again.', 'site-switchboard' );
+			return new \WP_Error( 'site_switchboard_create_failed', $message, array( 'status' => 500 ) + $data );
 		}
-		$message = self::coupon_status_message( $status, $now );
+		if ( null === $failed ) {
+			$message = self::coupon_status_message( $status, $now );
+		} else {
+			$now     = self::coupon_status_now( $id );
+			$message = self::coupon_failed_message( $failed, $now );
+		}
 		if ( self::went_live_unapproved( '', $status, $now, false ) ) {
 			$was     = $now;
 			$now     = self::unpublish_coupon( 'create-woo-coupon', $id, array( 'post_status' => 'trash' ) );
 			$message = self::unapproved_coupon_message( $was, 'trash', $now );
 		}
-		$change_id = Write::record( Registry::PREFIX . 'create-woo-coupon', 'woo_coupon', (string) $id, null, self::coupon_snapshot( $id ) );
-		if ( $now !== $status ) {
-			return self::coupon_status_error( $id, $status, $now, $message, array( 'change_id' => $change_id ) );
-		}
-		return array_merge( self::coupon_row( $id ), array( 'change_id' => $change_id ) );
+		return null !== $failed || $now !== $status ? self::coupon_status_error( $id, $status, $now, $message, $data ) : $id;
 	}
 
 	/**
@@ -1960,13 +2049,71 @@ final class WooCommerceWrites {
 				Support::text( (string) $after->get_name( 'edit' ) )
 			),
 			'facts' => array_merge(
-				array( array( __( 'Product', 'site-switchboard' ), self::arrow( self::item_label( $product ), self::item_label( $after ) ) ) ),
+				array(
+					array( __( 'Product', 'site-switchboard' ), self::arrow( self::item_label( $product ), self::item_label( $after ) ) ),
+					array( __( 'Visible to visitors now', 'site-switchboard' ), self::visible( $product ) ),
+				),
 				self::product_facts( $product, $after )
 			),
 			'lists' => array(
 				array( __( 'Fields changed', 'site-switchboard' ), self::fields_in( $input, array( 'product_id', 'confirm_replace' ) ) ),
 			),
 		);
+	}
+
+	/**
+	 * What a change of one product's price, stock or status will leave, from
+	 * reads only.
+	 *
+	 * @param mixed $input
+	 * @return array<string,mixed>|null
+	 */
+	public static function preview_field( $input = null ): ?array {
+		$input   = Support::arr( $input );
+		$product = WooCommerce::product( (int) ( $input['product_id'] ?? 0 ) );
+		if ( null === $product ) {
+			return null;
+		}
+		if ( array_key_exists( 'status', $input ) ) {
+			$status = (string) $input['status'];
+			$apply  = static function ( \WC_Product $product ) use ( $status ): void {
+				$product->set_status( $status );
+			};
+			/* translators: %s: product name */
+			$title = __( 'Change the status of %s', 'site-switchboard' );
+		} elseif ( array_intersect( WooCommerce::STOCK_DATA, array_keys( $input ) ) ) {
+			$apply = WooCommerce::stock_setter( $product, $input );
+			/* translators: %s: product name */
+			$title = __( 'Change the stock of %s', 'site-switchboard' );
+		} else {
+			$apply = WooCommerce::price_setter( $product, $input );
+			/* translators: %s: product name */
+			$title = __( 'Change the price of %s', 'site-switchboard' );
+		}
+		$after = is_wp_error( $apply ) ? null : self::dry_run( $product, $apply );
+		if ( ! $after instanceof \WC_Product ) {
+			return null;
+		}
+		return array(
+			'kind'  => 'woo_product',
+			'title' => sprintf( $title, self::item_label( $product ) ),
+			'facts' => array_merge(
+				array(
+					array( __( 'Product', 'site-switchboard' ), self::item_label( $product ) ),
+					array( __( 'Visible to visitors now', 'site-switchboard' ), self::visible( $product ) ),
+				),
+				self::product_facts( $product, $after )
+			),
+		);
+	}
+
+	private static function visible( \WC_Product $product ): string {
+		$post = get_post( $product->get_id() );
+		if ( $product->is_type( 'variation' ) ) {
+			// A variation has no page of its own: it shows on its product's, unless switched off.
+			$post = 'publish' === $post->post_status ? get_post( $product->get_parent_id() ) : null;
+		}
+		return PostPreview::visible( $post );
 	}
 
 	/**
@@ -1987,7 +2134,10 @@ final class WooCommerceWrites {
 			return null;
 		}
 		$parent = WooCommerce::product( (int) $variation->get_parent_id() );
-		$facts  = array( array( __( 'Variation', 'site-switchboard' ), self::item_label( $variation ) ) );
+		$facts  = array(
+			array( __( 'Variation', 'site-switchboard' ), self::item_label( $variation ) ),
+			array( __( 'Visible to visitors now', 'site-switchboard' ), self::visible( $variation ) ),
+		);
 		if ( null !== $parent ) {
 			$facts[] = array( __( 'Product', 'site-switchboard' ), self::item_label( $parent ) . ', ' . self::status_name( (string) $parent->get_status( 'edit' ) ) );
 		}
@@ -2146,7 +2296,11 @@ final class WooCommerceWrites {
 			'email_restrictions'          => __( 'Allowed emails', 'site-switchboard' ),
 		) as $key => $label ) {
 			$now     = self::restriction_items( $after, $key );
-			$changed = null !== $before && self::restriction_items( $before, $key ) !== $now;
+			$changed = null !== $before && Redact::unmasked(
+				static function () use ( $before, $after, $key ): bool {
+					return self::restriction_items( $before, $key ) !== self::restriction_items( $after, $key );
+				}
+			);
 			if ( ! $now && ! $changed ) {
 				continue;
 			}
@@ -2196,6 +2350,10 @@ final class WooCommerceWrites {
 	 * @return array<int,array{0:string,1:string}>
 	 */
 	private static function product_facts( \WC_Product $before, \WC_Product $after ): array {
+		// Saving works the stock status out from a tracked quantity; $after is a copy.
+		if ( true === $after->get_manage_stock( 'edit' ) ) {
+			$after->validate_props();
+		}
 		$facts = array(
 			array( __( 'Regular price', 'site-switchboard' ), self::arrow( self::price_text( (string) $before->get_regular_price( 'edit' ) ), self::price_text( (string) $after->get_regular_price( 'edit' ) ) ) ),
 			array( __( 'Sale price', 'site-switchboard' ), self::arrow( self::price_text( (string) $before->get_sale_price( 'edit' ) ), self::price_text( (string) $after->get_sale_price( 'edit' ) ) ) ),
@@ -2205,6 +2363,12 @@ final class WooCommerceWrites {
 			$facts[] = array( __( 'Sale dates', 'site-switchboard' ), $dates );
 		}
 		$facts[] = array( __( 'Stock', 'site-switchboard' ), self::arrow( self::stock_text( $before ), self::stock_text( $after ) ) );
+		$backorders = wc_get_product_backorder_options();
+		if ( $before->get_backorders( 'edit' ) !== $after->get_backorders( 'edit' ) ) {
+			$was     = (string) $before->get_backorders( 'edit' );
+			$now     = (string) $after->get_backorders( 'edit' );
+			$facts[] = array( __( 'Backorders', 'site-switchboard' ), self::arrow( (string) ( $backorders[ $was ] ?? $was ), (string) ( $backorders[ $now ] ?? $now ) ) );
+		}
 		$facts[] = array( __( 'Status', 'site-switchboard' ), self::arrow( self::status_name( (string) $before->get_status( 'edit' ) ), self::status_name( (string) $after->get_status( 'edit' ) ) ) );
 		return $facts;
 	}

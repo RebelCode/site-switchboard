@@ -7,6 +7,8 @@ namespace RebelCode\SiteSwitchboard\Safety;
 use RebelCode\SiteSwitchboard\Abilities\Redact;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Migration\Importer;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsEntries;
+use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerceBulk;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Schema;
 
@@ -31,13 +33,13 @@ final class Journal {
 		'post_type',
 	);
 
-	private const SKIP_META = array( '_edit_lock', '_edit_last', '_wp_old_slug', '_wp_old_date', '_encloseme', '_pingme', '_wp_trash_meta_status', '_wp_trash_meta_time', '_wp_desired_post_slug' );
+	private const SKIP_META = array( '_edit_lock', '_edit_last', '_wp_old_slug', '_wp_old_date', '_encloseme', '_pingme', '_wp_trash_meta_status', '_wp_trash_meta_time', '_wp_desired_post_slug', '_elementor_css', '_elementor_element_cache', '_elementor_page_assets', '_elementor_markdown_cache', '_elementor_oembed_cache', '_elementor_used_global_class', '_elementor_used_global_class_preview', '_elementor_global_class_usage_indexed', '_elementor_global_class_usage_indexed_preview' );
 
 	/**
 	 * Object types whose snapshots have the post shape (fields, meta, terms)
 	 * and are recorded, compared and restored one field at a time.
 	 */
-	private const POST_SHAPED = array( 'post', 'menu_item' );
+	private const POST_SHAPED = array( 'post', 'menu_item', 'elementor_page', 'elementor_kit' );
 
 	/**
 	 * Object types whose snapshots are flat maps of field => value. A change
@@ -66,7 +68,16 @@ final class Journal {
 
 	public const ERROR_CODE_IN_USE = 'code_in_use';
 
+	/** The state to restore holds scripts or other code the current user may not place. */
+	public const ERROR_CODE_NOT_ALLOWED = 'code_not_allowed';
+
 	public const ERROR_NOT_REVERSIBLE = 'not_reversible';
+
+	/** WordPress deletes for good where it would trash, so what an agent created can't be undone. */
+	public const ERROR_TRASH_OFF = 'trash_off';
+
+	/** Another call is changing the object right now. */
+	public const ERROR_BUSY = 'busy';
 
 	/**
 	 * Object type of a call to another plugin's ability. Kept as a record of
@@ -89,14 +100,20 @@ final class Journal {
 	 */
 	public const HASHED = 'site-switchboard-hashed:';
 
+	/** Types whose entry only groups the entries of the items one call changed. */
+	private const BATCHES = array( WooCommerceBulk::BATCH_TYPE, FormsEntries::BATCH_TYPE );
+
 	private static string $last_error = '';
+
+	private static int $unrecorded = 0;
 
 	/** @var array<int,array<string,mixed>> */
 	private static array $skipped = array();
 
 	/**
 	 * Meta keys WordPress itself adds, changes and removes in the background,
-	 * such as `_encloseme` after saving content with links. They are never
+	 * such as `_encloseme` after saving content with links, and the styles and
+	 * caches Elementor rebuilds when a page is viewed. They are never
 	 * recorded, compared or restored.
 	 *
 	 * @return array<int,string>
@@ -113,6 +130,7 @@ final class Journal {
 	/**
 	 * @param mixed $before Snapshot before the change, null when the object was created.
 	 * @param mixed $after  Snapshot after the change, null when the object was deleted.
+	 * @return int 0 when the database did not take the entry, for example because it is too large.
 	 */
 	public static function record( string $ability, string $object_type, string $object_id, $before, $after ): int {
 		global $wpdb;
@@ -141,8 +159,23 @@ final class Journal {
 			array( '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%d', '%s' )
 		);
 		$change_id = (int) $wpdb->insert_id;
-		if ( ! ( self::BRIDGED === $object_type && is_array( $after ) && ! empty( $after['failed'] ) ) ) {
+		$changed   = ! ( self::BRIDGED === $object_type && is_array( $after ) && ! empty( $after['failed'] ) );
+		if ( $changed ) {
 			Guard::writes_done();
+		}
+		if ( $change_id <= 0 ) {
+			// The row of a batch only groups its items, which have entries of their own.
+			self::$unrecorded += $changed && ! in_array( $object_type, self::BATCHES, true ) ? 1 : 0;
+			Audit::log(
+				'change_not_recorded',
+				array(
+					'ability'     => $ability,
+					'object_type' => $object_type,
+					'object_id'   => $object_id,
+					'reason'      => 'insert_failed',
+				)
+			);
+			return 0;
 		}
 
 		Audit::log(
@@ -156,6 +189,13 @@ final class Journal {
 		);
 
 		return $change_id;
+	}
+
+	/**
+	 * How many changes this request saved that have no entry.
+	 */
+	public static function unrecorded(): int {
+		return self::$unrecorded;
 	}
 
 	/**
@@ -299,9 +339,28 @@ final class Journal {
 	 * @param bool $force Undo even when the object changed after this change.
 	 */
 	public static function undo_change( int $change_id, bool $force = false ): bool {
-		global $wpdb;
 		self::$last_error = '';
 		$change           = self::get_change( $change_id );
+		if ( null === $change ) {
+			return false;
+		}
+		$type = (string) $change['object_type'];
+		$done = ObjectLock::hold(
+			in_array( $type, self::BATCHES, true ) ? WooCommerceBulk::batch_keys( $change ) : array( ObjectLock::key( $type, (string) $change['object_id'] ) ),
+			static function () use ( $change_id, $force ): bool {
+				return self::undo_locked( $change_id, $force );
+			}
+		);
+		if ( is_wp_error( $done ) ) {
+			return self::refuse( 'site_switchboard_busy' === $done->get_error_code() ? self::ERROR_BUSY : self::ERROR_RESTORE_FAILED );
+		}
+		return $done;
+	}
+
+	private static function undo_locked( int $change_id, bool $force ): bool {
+		global $wpdb;
+		// Read again: another undo may have finished while this one waited.
+		$change = self::get_change( $change_id );
 		if ( null === $change || null !== $change['undone_at'] || Importer::READ_ONLY === $change['object_type'] ) {
 			return false;
 		}
@@ -514,6 +573,19 @@ final class Journal {
 	}
 
 	/**
+	 * @param mixed $before
+	 * @param mixed $after
+	 */
+	public static function same( string $object_type, $before, $after ): bool {
+		if ( in_array( $object_type, self::POST_SHAPED, true ) ) {
+			$pair = self::touched( $before, $after );
+		} else {
+			$pair = self::touched_fields( $before, $after );
+		}
+		return Write::exact( $pair[0] ) === Write::exact( $pair[1] );
+	}
+
+	/**
 	 * The parts of a full post snapshot that a trimmed one holds, absent meta
 	 * keys and taxonomies as null.
 	 *
@@ -711,7 +783,7 @@ final class Journal {
 			if ( ! get_post( $post_id ) ) {
 				return true;
 			}
-			return (bool) wp_trash_post( $post_id );
+			return EMPTY_TRASH_DAYS ? (bool) wp_trash_post( $post_id ) : self::refuse( self::ERROR_TRASH_OFF );
 		}
 		if ( ! self::is_post_shaped( $before ) ) {
 			return false;

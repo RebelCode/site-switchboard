@@ -208,7 +208,7 @@ class Test_Packs extends AbilitiesTestCase {
 	public function test_the_bundled_integrations_are_packs_and_keep_their_ability_names(): void {
 		$expected = array(
 			'acf'      => array( 'list-acf-field-groups', 'get-acf-fields', 'update-acf-fields' ),
-			'yoast'    => array( 'get-post-seo', 'update-post-seo' ),
+			'yoast'    => array( 'get-post-seo', 'audit-seo', 'update-post-seo' ),
 		);
 		$active   = 0;
 		foreach ( $expected as $id => $names ) {

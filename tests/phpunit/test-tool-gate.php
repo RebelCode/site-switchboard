@@ -172,7 +172,7 @@ class Test_Tool_Gate extends TestCase {
 		$html = (string) ob_get_clean();
 
 		$this->assertStringContainsString( 'Set aside', $html );
-		$this->assertStringContainsString( 'site-switchboard/gate-ui-broken', $html );
+		$this->assertStringContainsString( 'site-switchboard/gate-ui-broken', str_replace( '<wbr>', '', $html ) );
 		$this->assertStringContainsString( 'not a valid JSON Schema type', $html );
 		$this->assertStringNotContainsString( 'value="site-switchboard/gate-ui-broken"', $html );
 	}

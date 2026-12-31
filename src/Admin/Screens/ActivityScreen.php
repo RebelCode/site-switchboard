@@ -4,7 +4,13 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Admin\Screens;
 
+use RebelCode\SiteSwitchboard\Abilities\Menus;
+use RebelCode\SiteSwitchboard\Abilities\SiteGuide;
+use RebelCode\SiteSwitchboard\Abilities\TermSeo;
 use RebelCode\SiteSwitchboard\Migration\Importer;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsEntries;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsGravityEntries;
+use RebelCode\SiteSwitchboard\Packs\Bundled\FormsWrites;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 use RebelCode\SiteSwitchboard\Safety\Journal;
 use RebelCode\SiteSwitchboard\Schema;
@@ -38,6 +44,7 @@ final class ActivityScreen {
 		}
 
 		$changes = self::changes_for( wp_list_pluck( $sessions, 'session_id' ) );
+		self::prime_posts( $changes );
 		foreach ( $sessions as $index => $session ) {
 			self::session( $session, $changes[ $session['session_id'] ] ?? array(), 0 === $index && 1 === $paged );
 		}
@@ -120,7 +127,7 @@ final class ActivityScreen {
 		$imported = Importer::is_imported_client( (string) $change['client_id'] );
 		echo '<div class="site-switchboard-change' . ( $undone ? ' is-undone' : '' ) . '">';
 		echo '<div class="site-switchboard-change-head"><span class="site-switchboard-change-title">';
-		echo '<code>' . esc_html( (string) $change['ability'] ) . '</code> ';
+		echo '<code>' . wp_kses_post( Screens::breakable( (string) $change['ability'] ) ) . '</code> ';
 		echo esc_html( self::object_label( $change ) );
 		if ( $imported ) {
 			echo ' <span class="site-switchboard-badge site-switchboard-badge-muted">' . esc_html__( 'Imported', 'site-switchboard' ) . '</span>';
@@ -192,11 +199,14 @@ final class ActivityScreen {
 			return;
 		}
 		$reasons = array(
-			Journal::ERROR_CHANGED_SINCE  => __( 'changed again after the agent\'s edit, so undoing it would overwrite the newer version. Use Force undo on the change to overwrite it anyway.', 'site-switchboard' ),
-			Journal::ERROR_RESTORE_FAILED => __( 'could not be put back.', 'site-switchboard' ),
-			Journal::ERROR_CODE_IN_USE    => __( 'could not be put back because another coupon now uses its code.', 'site-switchboard' ),
-			Journal::ERROR_NOT_REVERSIBLE => __( 'was made by another plugin\'s tool, which this plugin can record but not reverse. Undo it in that plugin if needed.', 'site-switchboard' ),
+			Journal::ERROR_CHANGED_SINCE    => __( 'changed again after the agent\'s edit, so undoing it would overwrite the newer version. Use Force undo on the change to overwrite it anyway.', 'site-switchboard' ),
+			Journal::ERROR_RESTORE_FAILED   => __( 'could not be put back.', 'site-switchboard' ),
+			Journal::ERROR_CODE_IN_USE      => __( 'could not be put back because another coupon now uses its code.', 'site-switchboard' ),
+			Journal::ERROR_CODE_NOT_ALLOWED => __( 'would put back code, such as a script, that your account may not place.', 'site-switchboard' ),
+			Journal::ERROR_NOT_REVERSIBLE   => __( 'was made by another plugin\'s tool, which this plugin can record but not reverse. Undo it in that plugin if needed.', 'site-switchboard' ),
 		);
+		$reasons[ Journal::ERROR_BUSY ]               = __( 'was being changed by an agent at that moment, so it was left in place. Try again in a few seconds.', 'site-switchboard' );
+		$reasons[ Journal::ERROR_TRASH_OFF ]          = __( 'was left in place. The Trash is turned off on this site, so undoing it would delete it for good.', 'site-switchboard' );
 		$reasons[ Journal::ERROR_COUPON_PUBLISHED ]   = __( 'could not be fully put back. The coupon is still published, so shoppers can use it.', 'site-switchboard' );
 		$reasons[ Journal::ERROR_COUPON_SCHEDULED ]   = __( 'could not be fully put back. The coupon is scheduled and goes live on its date.', 'site-switchboard' );
 		$reasons[ Journal::ERROR_COUPON_UNPUBLISHED ] = __( 'could not be fully put back. The coupon is not published, so shoppers cannot use it.', 'site-switchboard' );
@@ -210,7 +220,7 @@ final class ActivityScreen {
 			}
 			printf(
 				'<li><code>%1$s</code> %2$s (#%3$d): %4$s</li>',
-				esc_html( (string) ( $item['ability'] ?? '' ) ),
+				wp_kses_post( Screens::breakable( (string) ( $item['ability'] ?? '' ) ) ),
 				esc_html( self::object_label( array( 'object_type' => (string) ( $item['object_type'] ?? '' ), 'object_id' => (string) ( $item['object_id'] ?? '' ) ) ) ),
 				(int) ( $item['change_id'] ?? 0 ),
 				esc_html( $reason )
@@ -219,15 +229,116 @@ final class ActivityScreen {
 		echo '</ul></div>';
 	}
 
+	/** @var array<string,string> */
+	private static array $gone_names = array();
+
+	/**
+	 * @param array<string,array<int,array<string,mixed>>> $changes
+	 */
+	private static function prime_posts( array $changes ): void {
+		$ids = array();
+		foreach ( array_merge( array(), ...array_values( $changes ) ) as $change ) {
+			if ( in_array( $change['object_type'], array( 'post', 'elementor_page', 'woo_product', 'woo_coupon' ), true ) ) {
+				$ids[] = (int) $change['object_id'];
+			}
+		}
+		_prime_post_caches( $ids, false, false );
+		self::$gone_names = self::gone_names( $changes );
+	}
+
+	/**
+	 * What the journal holds of the name of each product and coupon that no
+	 * longer exists. An edit records only the fields it changed, so the name
+	 * may be in another change than the one shown.
+	 *
+	 * @param array<string,array<int,array<string,mixed>>> $changes
+	 * @return array<string,string> Name by object type and id.
+	 */
+	private static function gone_names( array $changes ): array {
+		global $wpdb;
+		$gone = array();
+		foreach ( array_merge( array(), ...array_values( $changes ) ) as $change ) {
+			if ( in_array( $change['object_type'], array( 'woo_product', 'woo_coupon' ), true ) && null === get_post( (int) $change['object_id'] ) ) {
+				$gone[] = (string) $change['object_id'];
+			}
+		}
+		if ( ! $gone ) {
+			return array();
+		}
+		$gone         = array_values( array_unique( $gone ) );
+		$placeholders = implode( ',', array_fill( 0, count( $gone ), '%s' ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the placeholder list is built from the number of ids.
+		$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT object_type, object_id, `before`, `after` FROM %i WHERE object_type IN ('woo_product','woo_coupon') AND object_id IN ({$placeholders}) ORDER BY id", Schema::table( 'changes' ), ...$gone ), ARRAY_A );
+		$names = array();
+		foreach ( (array) $rows as $row ) {
+			foreach ( array( 'before', 'after' ) as $side ) {
+				$stored = json_decode( (string) $row[ $side ], true );
+				$name   = (string) ( $stored[ 'woo_coupon' === $row['object_type'] ? 'code' : 'name' ] ?? '' );
+				if ( '' !== $name ) {
+					$names[ $row['object_type'] . ':' . $row['object_id'] ] = $name;
+				}
+			}
+		}
+		return $names;
+	}
+
 	/**
 	 * @param array<string,mixed> $change
 	 */
 	private static function object_label( array $change ): string {
 		$id = (string) $change['object_id'];
-		if ( 'post' === $change['object_type'] ) {
+		if ( 'elementor_kit' === $change['object_type'] ) {
+			return __( 'on the Elementor site style', 'site-switchboard' );
+		}
+		if ( in_array( $change['object_type'], array( 'post', 'elementor_page' ), true ) ) {
 			$title = get_the_title( (int) $id );
 			/* translators: 1: post id, 2: post title */
 			return '' !== $title ? sprintf( __( 'on post #%1$s "%2$s"', 'site-switchboard' ), $id, Screens::shorten( $title, 60 ) ) : sprintf( __( 'on post #%s', 'site-switchboard' ), $id );
+		}
+		if ( in_array( $change['object_type'], array( 'woo_product', 'woo_coupon' ), true ) ) {
+			$coupon = 'woo_coupon' === $change['object_type'];
+			$name   = get_the_title( (int) $id );
+			$name   = Screens::shorten( '' !== $name ? $name : ( self::$gone_names[ $change['object_type'] . ':' . $id ] ?? '' ), 60 );
+			if ( $coupon ) {
+				/* translators: 1: coupon id, 2: coupon code */
+				return '' !== $name ? sprintf( __( 'on coupon #%1$s "%2$s"', 'site-switchboard' ), $id, $name ) : sprintf( __( 'on coupon #%s', 'site-switchboard' ), $id );
+			}
+			/* translators: 1: product id, 2: product name */
+			return '' !== $name ? sprintf( __( 'on product #%1$s "%2$s"', 'site-switchboard' ), $id, $name ) : sprintf( __( 'on product #%s', 'site-switchboard' ), $id );
+		}
+		if ( FormsWrites::is_form_type( (string) $change['object_type'] ) ) {
+			$name = Screens::shorten( FormsWrites::title( $change['object_type'], (int) $id ), 60 );
+			/* translators: 1: form id, 2: form title */
+			return '' !== $name ? sprintf( __( 'on form #%1$s "%2$s"', 'site-switchboard' ), $id, $name ) : sprintf( __( 'on form #%s', 'site-switchboard' ), $id );
+		}
+		if ( FormsGravityEntries::TYPE === $change['object_type'] ) {
+			/* translators: %s: entry id */
+			return sprintf( __( 'on form entry #%s', 'site-switchboard' ), $id );
+		}
+		if ( FormsEntries::BATCH_TYPE === $change['object_type'] ) {
+			/* translators: %s: form id */
+			return sprintf( __( 'on entries of form #%s', 'site-switchboard' ), $id );
+		}
+		if ( SiteGuide::TYPE === $change['object_type'] ) {
+			/* translators: %s: "Site guide" or "Change notes" */
+			return sprintf( __( 'on %s', 'site-switchboard' ), SiteGuide::label( $id ) );
+		}
+		if ( 'template' === $change['object_type'] ) {
+			list( $kind, $template ) = array_pad( explode( '|', $id, 2 ), 2, '' );
+			/* translators: %s: theme and template slug, such as theme//single */
+			return sprintf( 'wp_template_part' === $kind ? __( 'on template part "%s"', 'site-switchboard' ) : __( 'on template "%s"', 'site-switchboard' ), $template );
+		}
+		if ( 'global_styles' === $change['object_type'] ) {
+			/* translators: %s: theme folder name */
+			return sprintf( __( 'on the styles of the theme "%s"', 'site-switchboard' ), $id );
+		}
+		if ( 'menu_location' === $change['object_type'] ) {
+			/* translators: %s: menu location name */
+			return sprintf( __( 'on menu location "%s"', 'site-switchboard' ), Menus::location_label( $id ) );
+		}
+		if ( 'term_seo' === $change['object_type'] ) {
+			/* translators: %s: term name */
+			return sprintf( __( 'on the SEO fields of "%s"', 'site-switchboard' ), TermSeo::term_name( $id ) );
 		}
 		if ( Journal::BRIDGED === $change['object_type'] ) {
 			/* translators: %s: slug of the plugin that registered the ability */

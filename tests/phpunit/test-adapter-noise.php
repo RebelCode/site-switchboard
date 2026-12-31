@@ -122,6 +122,9 @@ class Test_Adapter_Noise extends TestCase {
 	}
 
 	public function test_our_endpoint_woocommerce_endpoint_and_admin_screens_write_nothing(): void {
+		if ( ! class_exists( '\Automattic\WooCommerce\Internal\MCP\MCPAdapterProvider' ) ) {
+			$this->markTestSkipped( 'This WooCommerce version has no MCP server of its own yet.' );
+		}
 		global $wpdb;
 		$wpdb->insert(
 			$wpdb->prefix . 'woocommerce_api_keys',

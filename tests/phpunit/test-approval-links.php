@@ -856,7 +856,11 @@ class Test_Approval_Links extends TestCase {
 	 * @return array<string,array{0:string,1:string,2:array<string,mixed>}>
 	 */
 	public function data_changes_a_link_does_not_show(): array {
+		$new = '<!-- wp:paragraph --><p>New offer</p><!-- /wp:paragraph -->';
 		return array(
+			'draft pattern edit'       => array( 'wp_block', 'update-post', array( 'content' => $new ) ),
+			'draft pattern title'      => array( 'wp_block', 'update-post', array( 'title' => 'Deal' ) ),
+			'draft pattern find'       => array( 'wp_block', 'replace-in-post', array( 'find' => 'Old', 'replace' => 'New' ) ),
 			'draft pattern restore'    => array( 'wp_block', 'restore-revision', array() ),
 			'ordinary draft, restored' => array( 'post', 'restore-revision', array() ),
 		);

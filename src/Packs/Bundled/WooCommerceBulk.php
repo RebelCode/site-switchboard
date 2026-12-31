@@ -8,6 +8,8 @@ use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\Support;
 use RebelCode\SiteSwitchboard\Abilities\Write;
 use RebelCode\SiteSwitchboard\Safety\Journal;
+use RebelCode\SiteSwitchboard\Safety\ObjectLock;
+use RebelCode\SiteSwitchboard\Safety\Unfinished;
 use RebelCode\SiteSwitchboard\Schema;
 
 defined( 'ABSPATH' ) || exit;
@@ -423,15 +425,7 @@ final class WooCommerceBulk {
 			return $plan;
 		}
 
-		$state = $plan['state'];
-		if ( 'bulk-update-prices' === $ability ) {
-			foreach ( $state as $i => $product ) {
-				// A sale doesn't move a price; a selection it changes still shows in the list of products.
-				$state[ $i ] = array_diff_key( $product, array_flip( self::STOCK_STATE ) );
-			}
-		}
-		$changes = wp_list_pluck( $plan['items'], 'changes', 'id' );
-		$digest  = hash( 'sha256', Write::exact( array( $ability, self::canonical( $input ), $state, $changes, $plan['missing'] ) ) );
+		$digest = self::digest( $ability, $input, $plan );
 		if ( empty( $input['confirm'] ) ) {
 			return self::preview( $ability, $plan, $digest );
 		}
@@ -447,11 +441,53 @@ final class WooCommerceBulk {
 			return Support::error( 'nothing_to_change', __( 'Nothing in the selection would change.', 'site-switchboard' ) );
 		}
 
-		$denied = Write::guard( Registry::PREFIX . $ability, $input, $plan['live'], false, count( $plan['items'] ) + 1 );
-		if ( $denied ) {
-			return $denied;
+		return ObjectLock::hold(
+			self::item_keys( array_column( $plan['items'], 'id' ) ),
+			static function () use ( $ability, $input, $evaluate, $digest ) {
+				// Worked out again from what is stored now that nobody else can change it.
+				$plan = self::plan( $input, $evaluate );
+				if ( is_wp_error( $plan ) ) {
+					return $plan;
+				}
+				if ( ! hash_equals( $digest, self::digest( $ability, $input, $plan ) ) ) {
+					return self::changed_error();
+				}
+				$denied = Write::guard( Registry::PREFIX . $ability, $input, $plan['live'], false, count( $plan['items'] ) + 1 );
+				return $denied ?? self::apply( $ability, $plan );
+			}
+		);
+	}
+
+	/**
+	 * @param array<int,int|string> $product_ids
+	 * @return array<int,string>
+	 */
+	private static function item_keys( array $product_ids ): array {
+		return array_map(
+			static function ( $id ): string {
+				return ObjectLock::key( 'woo_product', (string) $id );
+			},
+			$product_ids
+		);
+	}
+
+	/**
+	 * What a preview's token stands for: the call, what it changes and the
+	 * products as they are.
+	 *
+	 * @param array<string,mixed> $input
+	 * @param array<string,mixed> $plan
+	 */
+	private static function digest( string $ability, array $input, array $plan ): string {
+		$state = $plan['state'];
+		if ( 'bulk-update-prices' === $ability ) {
+			foreach ( $state as $i => $product ) {
+				// A sale doesn't move a price; a selection it changes still shows in the list of products.
+				$state[ $i ] = array_diff_key( $product, array_flip( self::STOCK_STATE ) );
+			}
 		}
-		return self::apply( $ability, $plan );
+		$changes = wp_list_pluck( $plan['items'], 'changes', 'id' );
+		return hash( 'sha256', Write::exact( array( $ability, self::canonical( $input ), $state, $changes, $plan['missing'] ) ) );
 	}
 
 	/**
@@ -526,14 +562,18 @@ final class WooCommerceBulk {
 		return hash_hmac( 'sha256', $ability . '|' . get_current_user_id() . '|' . $expires . '|' . $digest, wp_salt( 'auth' ) );
 	}
 
+	private static function changed_error(): \WP_Error {
+		return new \WP_Error(
+			'site_switchboard_preview_changed',
+			__( 'The selection or the prices or stock in it changed since the preview, or this token belongs to another call. Nothing was changed. Run the call again without confirm for a new preview.', 'site-switchboard' ),
+			array( 'status' => 409 )
+		);
+	}
+
 	private static function check_token( string $ability, string $digest, string $token ): ?\WP_Error {
 		$parts = explode( '.', $token );
 		if ( 2 !== count( $parts ) || ! ctype_digit( $parts[0] ) || ! hash_equals( self::sign( $ability, $digest, (int) $parts[0] ), $parts[1] ) ) {
-			return new \WP_Error(
-				'site_switchboard_preview_changed',
-				__( 'The selection or the prices or stock in it changed since the preview, or this token belongs to another call. Nothing was changed. Run the call again without confirm for a new preview.', 'site-switchboard' ),
-				array( 'status' => 409 )
-			);
+			return self::changed_error();
 		}
 		if ( (int) $parts[0] < time() ) {
 			return new \WP_Error(
@@ -556,9 +596,18 @@ final class WooCommerceBulk {
 		$done   = array();
 		$failed = array();
 		$ids    = array();
+		$added  = static function ( int $change_id ) use ( &$ids ): void {
+			if ( $change_id > 0 ) {
+				$ids[] = $change_id;
+			}
+		};
+		$watch  = Unfinished::watch(
+			static function () use ( $batch, &$ids ): void {
+				self::close_batch( $batch, $ids );
+			}
+		);
 		foreach ( $plan['items'] as $item ) {
 			$id     = (int) $item['id'];
-			$before = WooCommerce::product_snapshot( $id );
 			$loaded = WooCommerce::product( $id );
 			if ( null === $loaded ) {
 				$failed[] = array(
@@ -567,26 +616,40 @@ final class WooCommerceBulk {
 				);
 				continue;
 			}
-			try {
-				$item['apply']( $loaded );
-				$loaded->save();
-			} catch ( \WC_Data_Exception $e ) {
+			$changed = Write::change(
+				$name,
+				'woo_product',
+				(string) $id,
+				static function () use ( $id ) {
+					return WooCommerce::product_snapshot( $id );
+				},
+				static function () use ( $item, $loaded ) {
+					try {
+						$item['apply']( $loaded );
+						$loaded->save();
+					} catch ( \WC_Data_Exception $e ) {
+						return Support::error( 'woo_rejected', $e->getMessage() );
+					}
+					return true;
+				},
+				$added
+			);
+			if ( is_wp_error( $changed ) ) {
 				$failed[] = array(
 					'id'    => $id,
-					'error' => $e->getMessage(),
-				);
+					'error' => $changed->get_error_message(),
+				) + array_intersect_key( (array) $changed->get_error_data(), array( 'change_id' => 1 ) );
 				continue;
 			}
-			$change_id = Write::record( $name, 'woo_product', (string) $id, $before, WooCommerce::product_snapshot( $id ) );
-			$ids[]     = $change_id;
-			$done[]    = array(
+			$done[] = array(
 				'id'        => $id,
-				'change_id' => $change_id,
+				'change_id' => $changed['change_id'],
 				'changes'   => $item['changes'],
 			);
 		}
 
 		self::close_batch( $batch, $ids );
+		Unfinished::done( $watch );
 
 		$out = array(
 			'applied'       => true,
@@ -597,7 +660,7 @@ final class WooCommerceBulk {
 			'failed'        => $failed,
 			'skipped'       => $plan['skipped'],
 		);
-		if ( $ids ) {
+		if ( $ids && $batch > 0 ) {
 			$out['batch_id'] = $batch;
 		}
 		return $out;
@@ -609,7 +672,7 @@ final class WooCommerceBulk {
 	 *
 	 * @param array<int,int> $change_ids
 	 */
-	private static function close_batch( int $batch, array $change_ids ): void {
+	public static function close_batch( int $batch, array $change_ids ): void {
 		global $wpdb;
 		$table = Schema::table( 'changes' );
 		if ( ! $change_ids ) {
@@ -633,6 +696,29 @@ final class WooCommerceBulk {
 			array( 'id' => $batch ),
 			array( '%s', '%s' ),
 			array( '%d' )
+		);
+	}
+
+	/**
+	 * What an undo of a batch locks: every item it still has to put back.
+	 *
+	 * @param array<string,mixed> $change
+	 * @return array<int,string>
+	 */
+	public static function batch_keys( array $change ): array {
+		global $wpdb;
+		$before = json_decode( (string) $change['before'], true );
+		$ids    = array_map( 'intval', (array) ( $before['changes'] ?? array() ) );
+		if ( ! $ids ) {
+			return array();
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders -- one %d per id.
+		$items = $wpdb->get_results( $wpdb->prepare( 'SELECT object_type, object_id FROM %i WHERE undone_at IS NULL AND id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', Schema::table( 'changes' ), ...$ids ) );
+		return array_map(
+			static function ( $item ): string {
+				return ObjectLock::key( $item->object_type, $item->object_id );
+			},
+			$items
 		);
 	}
 
