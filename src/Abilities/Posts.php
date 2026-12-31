@@ -331,8 +331,9 @@ final class Posts {
 	private static function public_meta( int $post_id ): array {
 		$out = array();
 		foreach ( (array) get_post_meta( $post_id ) as $key => $values ) {
-			if ( ! is_protected_meta( $key, 'post' ) ) {
-				$out[ $key ] = count( $values ) > 1 ? array_map( 'maybe_unserialize', $values ) : maybe_unserialize( $values[0] );
+			if ( ! is_protected_meta( $key, 'post' ) && ! PostMeta::looks_secret( (string) $key ) ) {
+				$value       = count( $values ) > 1 ? array_map( 'maybe_unserialize', $values ) : maybe_unserialize( $values[0] );
+				$out[ $key ] = PostMeta::withhold_secrets( $value, (string) $key );
 			}
 		}
 		return $out;
@@ -352,7 +353,8 @@ final class Posts {
 		$clauses = array();
 		foreach ( $types as $type ) {
 			$object = get_post_type_object( $type );
-			if ( ! $object instanceof \WP_Post_Type || ! current_user_can( $object->cap->edit_posts ) ) {
+			// Without map_meta_cap a type has no per-post capabilities, so nobody's right to edit one can be checked. Elementor's floating buttons are one.
+			if ( ! $object instanceof \WP_Post_Type || ! isset( $object->cap->edit_published_posts ) || ! current_user_can( $object->cap->edit_posts ) ) {
 				continue;
 			}
 			$hidden = current_user_can( $object->cap->edit_published_posts ) ? array() : array( 'publish', 'future' );
@@ -532,7 +534,19 @@ final class Posts {
 		if ( 'trash' !== $post->post_status ) {
 			return Support::error( 'not_trashed', __( 'That post is not in the trash.', 'site-switchboard' ), 409 );
 		}
-		return self::move( $post, 'restore-post', $input, false, 'wp_untrash_post', 'restore_failed', __( 'The post could not be restored.', 'site-switchboard' ) );
+		// WooCommerce, for one, gives a post the status it had before the trash, which would publish it unasked.
+		$restore = static function ( int $id ) {
+			$draft = static function ( $status, $restored ) use ( $id ) {
+				return (int) $restored === $id && 'attachment' !== get_post_type( $id ) ? 'draft' : $status;
+			};
+			add_filter( 'wp_untrash_post_status', $draft, PHP_INT_MAX, 2 );
+			try {
+				return wp_untrash_post( $id );
+			} finally {
+				remove_filter( 'wp_untrash_post_status', $draft, PHP_INT_MAX );
+			}
+		};
+		return self::move( $post, 'restore-post', $input, false, $restore, 'restore_failed', __( 'The post could not be restored.', 'site-switchboard' ) );
 	}
 
 	/**

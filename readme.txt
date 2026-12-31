@@ -4,7 +4,7 @@ Tags: mcp, ai agent, abilities api, model context protocol, content management
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.4.5
+Stable tag: 0.5.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -35,6 +35,7 @@ Every change the agent makes is recorded. You can review a session change by cha
 
 * Posts, pages and custom post types: list, read, create drafts, update, trash and restore
 * Find and replace inside one post, with a match count check and a preview
+* Find text in chosen posts, or across posts, custom fields and terms, without reading their content
 * Custom fields and the block structure of a post, read and edited block by block
 * Works with Advanced Custom Fields: read and update field values on posts and terms
 * Works with Yoast SEO: read and update a post's SEO title, description, focus keyword, canonical and robots settings
@@ -115,6 +116,31 @@ Run the connection doctor under Site Switchboard → Connect. It tests the path 
 6. The connection doctor tests the path an AI client takes to your site and explains anything that would block it.
 
 == Changelog ==
+
+= 0.5.0 =
+* New: find-in-post counts and locates text in up to 20 posts, with the block each match is in.
+* New: find-in-site finds where text appears across posts, custom fields and terms, including inside block settings.
+* Approvals cover items in the order they were given.
+* Arguments that can't be stored exactly are refused.
+* The Approvals screen says when part of a request is hidden, and can show it.
+* Elementor's raw design data stays out of the general field and REST tools.
+* Secret-named custom fields are withheld from post lists, single posts, field reads, search and REST reads, at any depth.
+* REST reads show the same internal custom fields that field reads do.
+* Version numbers are tied to the site. Read an item again before saving a change you prepared before the update; a waiting approval may be asked for again.
+* Tools from add-ons can show a preview and set their own permission for listing.
+* Coupons are saved with the status that was asked for, on older WooCommerce versions too. After updating, check the status of coupons agents made there.
+* A coupon that goes on sale without approval is taken off sale again, and the audit log says so.
+* A post or product that an agent restores from the trash always comes back as a draft, so publishing it asks for approval.
+* Approved price and status changes still go through when a sale changes the stock in the meantime.
+* An approved price or stock change is asked for again when the product is renamed or a variation gets other options first.
+* An approval to publish or hide a product covers its variations, stock settings and page content. An approval for a coupon covers everything shoppers get from it.
+* A change whose text doesn't fit in the approval email is approved on the Approvals screen.
+* Tools list correctly when another plugin loads its own copy of the MCP Adapter first, as Elementor and WooCommerce can.
+* Long tool names and addresses wrap on the Approvals, Audit log and Migrate screens.
+
+= 0.4.6 =
+* Ships MCP Adapter 0.7.4, the version WooCommerce 11.4 needs for its abilities.
+* On WordPress 6.9 and 7.0, a refused call tells the agent why: tool turned off, limit reached or agents paused.
 
 = 0.4.5 =
 * Advanced Custom Fields abilities cover posts and terms.

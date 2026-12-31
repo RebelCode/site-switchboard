@@ -21,8 +21,32 @@ class Test_Server extends TestCase {
 		$routes = $this->fresh_rest_server()->get_routes();
 
 		$this->assertArrayHasKey( '/site-switchboard/mcp', $routes );
-		$this->assertTrue( Server::we_booted_adapter() );
-		$this->assertArrayNotHasKey( '/mcp/mcp-adapter-default-server', $routes );
+		if ( 'elementor' === $this->expected_adapter() ) {
+			$this->assertFalse( Server::we_booted_adapter() );
+			$this->assertArrayHasKey( '/mcp/mcp-adapter-default-server', $routes, 'another plugin started the adapter, so its default server stays' );
+		} else {
+			$this->assertTrue( Server::we_booted_adapter() );
+			$this->assertArrayNotHasKey( '/mcp/mcp-adapter-default-server', $routes );
+		}
+	}
+
+	public function test_a_served_request_sends_the_session_header(): void {
+		add_filter( 'wp_rest_server_class', static fn() => \Spy_REST_Server::class );
+		$server   = $this->fresh_rest_server();
+		$previous = $_SERVER;
+		$_SERVER['REQUEST_METHOD']            = 'POST';
+		$_SERVER['CONTENT_TYPE']              = 'application/json';
+		$_SERVER['HTTP_MCP_PROTOCOL_VERSION'] = '2025-06-18';
+		$GLOBALS['HTTP_RAW_POST_DATA']        = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}';
+		try {
+			$server->serve_request( '/site-switchboard/mcp' );
+		} finally {
+			$_SERVER = $previous;
+			unset( $GLOBALS['HTTP_RAW_POST_DATA'] );
+		}
+
+		$this->assertStringContainsString( '"serverInfo"', $server->sent_body );
+		$this->assertNotEmpty( $server->sent_headers['Mcp-Session-Id'] ?? '', (string) wp_json_encode( $server->sent_headers ) );
 	}
 
 	public function test_transport_requires_manage_options(): void {
@@ -80,10 +104,11 @@ class Test_Server extends TestCase {
 		Context::on_rest_request( null, array(), new \WP_REST_Request( 'GET', '/wp/v2/posts' ) );
 		$this->assertNull( Context::current() );
 
-		Context::on_rest_request( null, array(), new \WP_REST_Request( 'POST', '/site-switchboard/mcp' ) );
+		$request = new \WP_REST_Request( 'POST', '/site-switchboard/mcp' );
+		Context::on_rest_request( null, array(), $request );
 		$this->assertNotNull( Context::current() );
 
-		Context::on_rest_response( null, array(), new \WP_REST_Request( 'POST', '/site-switchboard/mcp' ) );
+		Context::on_rest_response( null, array(), $request );
 		$this->assertNull( Context::current() );
 	}
 }

@@ -8,6 +8,8 @@ use RebelCode\SiteSwitchboard\Abilities\Catalog;
 use RebelCode\SiteSwitchboard\Abilities\Posts;
 use RebelCode\SiteSwitchboard\Abilities\Registry;
 use RebelCode\SiteSwitchboard\Abilities\Write;
+use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerce;
+use RebelCode\SiteSwitchboard\Packs\Bundled\WooCommerceWrites;
 use RebelCode\SiteSwitchboard\Packs\Packs;
 
 defined( 'ABSPATH' ) || exit;
@@ -59,7 +61,19 @@ final class StateVersion {
 				$fields = ! empty( $input['fields'] ) && is_array( $input['fields'] ) ? $input['fields'] : array( 'content' );
 				$input  = array_fill_keys( array_map( 'strval', $fields ), true );
 			}
-			return null === $post ? '' : 'post:' . $post->ID . ':' . Write::post_version( $post->ID, $input );
+			if ( null === $post ) {
+				return '';
+			}
+			$version = 'post:' . $post->ID . ':' . Write::post_version( $post->ID, $input );
+			if ( 'product' === $post->post_type && isset( $input['status'] ) && WooCommerce::active() ) {
+				$version .= ':' . WooCommerceWrites::product_state(
+					array(
+						'product_id' => $post->ID,
+						'status'     => $input['status'],
+					)
+				);
+			}
+			return $version;
 		}
 		return Packs::state_version( $ability, $input );
 	}

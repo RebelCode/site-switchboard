@@ -81,6 +81,15 @@ final class Actions {
 				)
 			);
 		}
+		if ( ! $ok && Journal::ERROR_COUPON_PUBLISHED === Journal::last_error() ) {
+			self::finish( 'activity', array( 'site_switchboard_notice' => 'undo_coupon_published' ) );
+		}
+		if ( ! $ok && Journal::ERROR_COUPON_SCHEDULED === Journal::last_error() ) {
+			self::finish( 'activity', array( 'site_switchboard_notice' => 'undo_coupon_scheduled' ) );
+		}
+		if ( ! $ok && Journal::ERROR_COUPON_UNPUBLISHED === Journal::last_error() ) {
+			self::finish( 'activity', array( 'site_switchboard_notice' => 'undo_coupon_unpublished' ) );
+		}
 		if ( ! $ok && Journal::ERROR_CODE_IN_USE === Journal::last_error() ) {
 			self::finish( 'activity', array( 'site_switchboard_notice' => 'undo_code_in_use' ) );
 		}

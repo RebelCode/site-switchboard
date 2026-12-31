@@ -738,6 +738,7 @@ final class Media {
 
 		$user_id      = (int) $data['user_id'];
 		$previous     = get_current_user_id();
+		$outer        = Context::current();
 		$outer_user   = RoleCeiling::active_user_id();
 		$outer_role   = RoleCeiling::active_role();
 		$ceiling_role = (string) ( $data['ceiling_role'] ?? '' );
@@ -764,7 +765,7 @@ final class Media {
 				$details
 			);
 		} finally {
-			Context::set( null );
+			Context::set( $outer );
 			if ( $outer_user > 0 ) {
 				RoleCeiling::activate( $outer_user, $outer_role );
 			} else {

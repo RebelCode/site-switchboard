@@ -15,6 +15,13 @@ final class WooCommerce {
 
 	private const PRODUCT_STATUSES = array( 'publish', 'draft', 'pending', 'private' );
 
+	public const STOCK_DATA = array( 'manage_stock', 'stock_quantity', 'stock_status', 'backorders', 'low_stock_amount' );
+
+	/**
+	 * Product data that sales, reviews and other plugins move by themselves.
+	 */
+	private const MOVING_DATA = array( 'date_modified', 'total_sales', 'rating_counts', 'average_rating', 'review_count', 'meta_data' );
+
 	private const PII = array(
 		'billing_first_name',
 		'billing_last_name',
@@ -153,7 +160,7 @@ final class WooCommerce {
 					),
 					'update-woo-product-price'  => array(
 						'label'       => __( 'Update a WooCommerce product price', 'site-switchboard' ),
-						'description' => __( 'Set the regular price and, or, the sale price of a simple product or a variation. Prices are decimal strings in the store currency; an empty sale_price ends the sale. Variable products take their prices on their variations. Changing the price of a live product waits for the site owner\'s approval. Pass expected (the version from get-woo-product) to refuse the change if the product changed since you read it. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
+						'description' => __( 'Set the regular price and, or, the sale price of a simple product or a variation. Prices are decimal strings in the store currency; an empty sale_price ends the sale. Variable products take their prices on their variations. Changing the price of a live product waits for the site owner\'s approval. Pass expected (the version from get-woo-product) to refuse the change if the product changed since you read it; stock sold in between does not count. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
 						'input'       => array(
 							'product_id'    => $product_id,
 							'regular_price' => array( 'type' => 'string' ),
@@ -198,7 +205,7 @@ final class WooCommerce {
 					),
 					'update-woo-product-status' => array(
 						'label'       => __( 'Update a WooCommerce product status', 'site-switchboard' ),
-						'description' => __( 'Publish a product, move it back to draft or pending, or make it private. Publishing or unpublishing changes what shoppers see, so it can wait for the site owner\'s approval. Pass expected (the version from get-woo-product) to refuse the change if the product changed since you read it. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
+						'description' => __( 'Publish a product, move it back to draft or pending, or make it private. Publishing or unpublishing changes what shoppers see, so it can wait for the site owner\'s approval. Pass expected (the version from get-woo-product) to refuse the change if the product changed since you read it; stock sold in between counts only if shoppers can\'t buy the product now. The change is recorded and the site owner can undo it.', 'site-switchboard' ),
 						'input'       => array(
 							'product_id' => $product_id,
 							'status'     => array(
@@ -368,10 +375,139 @@ final class WooCommerce {
 		return $ids;
 	}
 
+	/**
+	 * Everything WooCommerce keeps about the product itself, without stock.
+	 *
+	 * @return array<string,mixed>
+	 */
+	public static function product_details( \WC_Product $product ): array {
+		$data = array_diff_key( $product->get_data(), array_flip( array_merge( self::MOVING_DATA, self::STOCK_DATA ) ) );
+		return self::plain( array( 'type' => $product->get_type() ) + $data );
+	}
+
+	/**
+	 * @return array<string,mixed>
+	 */
+	public static function product_stock( \WC_Product $product ): array {
+		return array_intersect_key( $product->get_data(), array_flip( self::STOCK_DATA ) );
+	}
+
+	/**
+	 * What tells an approver which product a request is about. WooCommerce
+	 * leaves the attributes out of some variation names.
+	 *
+	 * @return array<string,mixed>
+	 */
+	public static function product_identity( \WC_Product $product ): array {
+		$identity = array( 'name' => (string) $product->get_name( 'edit' ) );
+		if ( $product->is_type( 'variation' ) ) {
+			$parent                 = self::product( (int) $product->get_parent_id( 'edit' ) );
+			$identity['attributes'] = $product->get_attributes( 'edit' );
+			$identity['parent']     = null === $parent ? '' : (string) $parent->get_name( 'edit' );
+		}
+		return $identity;
+	}
+
+	/**
+	 * A product with everything its page is made of: the variations of a
+	 * variable product, whatever their status, and the products of a group.
+	 *
+	 * @return array<int,\WC_Product> By ID.
+	 */
+	public static function product_family( \WC_Product $product ): array {
+		$family = array( $product->get_id() => $product );
+		$queue  = self::children_of( $product );
+		while ( $queue ) {
+			$id    = (int) array_shift( $queue );
+			$child = isset( $family[ $id ] ) ? null : self::product( $id );
+			if ( null !== $child ) {
+				$family[ $id ] = $child;
+				$queue         = array_merge( $queue, self::children_of( $child ) );
+			}
+		}
+		ksort( $family );
+		return $family;
+	}
+
+	/**
+	 * @return array<int,int>
+	 */
+	private static function children_of( \WC_Product $product ): array {
+		global $wpdb;
+		$ids = array();
+		if ( $product instanceof \WC_Product_Grouped ) {
+			$ids = self::sorted_ids( $product->get_children( 'edit' ) );
+		} elseif ( $product instanceof \WC_Product_Variable ) {
+			// WooCommerce's own list leaves out drafts and is cached.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$ids = self::sorted_ids( $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_parent = %d AND post_type = 'product_variation'", $product->get_id() ) ) );
+		}
+		if ( $ids ) {
+			_prime_post_caches( $ids );
+		}
+		return $ids;
+	}
+
+	/**
+	 * @param mixed $value
+	 * @return mixed
+	 */
+	public static function plain( $value ) {
+		if ( $value instanceof \WC_DateTime ) {
+			return (string) $value->getTimestamp();
+		}
+		if ( is_object( $value ) && is_callable( array( $value, 'get_data' ) ) ) {
+			$value = $value->get_data();
+		}
+		return is_array( $value ) ? array_map( array( __CLASS__, 'plain' ), $value ) : $value;
+	}
+
+	/**
+	 * Two hashes, details then stock, so a sale doesn't make a version stale
+	 * for a call that leaves stock alone.
+	 */
 	public static function product_version( int $id ): string {
-		$product  = self::product( $id );
-		$modified = $product && $product->get_date_modified( 'edit' ) ? $product->get_date_modified( 'edit' )->getTimestamp() : 0;
-		return Write::hash( array( $modified, self::product_snapshot( $id ) ) );
+		$product = self::product( $id );
+		if ( null === $product ) {
+			return '';
+		}
+		$details = self::product_details( $product );
+		if ( $product instanceof \WC_Product_Variable || $product instanceof \WC_Product_Grouped ) {
+			// WooCommerce works this price out from the products in stock below it.
+			unset( $details['price'] );
+			$details['children'] = self::sorted_ids( $product->get_children() );
+		}
+		return Write::hash( $details ) . '.' . Write::hash( self::product_stock( $product ) );
+	}
+
+	/**
+	 * Whether shoppers can buy it now, so its stock moves by itself. A
+	 * variation also needs its product to be published.
+	 */
+	public static function can_be_bought_now( \WC_Product $product ): bool {
+		$parent = $product->is_type( 'variation' ) ? self::product( (int) $product->get_parent_id( 'edit' ) ) : $product;
+		return null !== $parent && 'publish' === $product->get_status( 'edit' ) && 'publish' === $parent->get_status( 'edit' );
+	}
+
+	/**
+	 * Whether the version an agent read still holds for its call. Stock counts
+	 * for a call that changes it, and for a status change of a product that
+	 * can't be bought now.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	private static function version_holds( int $id, array $input ): bool {
+		$expected = (string) $input['expected'];
+		if ( 1 !== preg_match( '/^[a-f0-9]{16}\.[a-f0-9]{16}$/D', $expected ) ) {
+			return false;
+		}
+		$now = self::product_version( $id );
+		$product = self::product( $id );
+		$stock   = array_intersect_key( $input, array_flip( self::STOCK_DATA ) ) || ( array_key_exists( 'status', $input ) && ! ( $product && self::can_be_bought_now( $product ) ) );
+		if ( $stock ) {
+			return hash_equals( $now, $expected );
+		}
+		return hash_equals( substr( $now, 0, 16 ), substr( $expected, 0, 16 ) );
 	}
 
 	/**
@@ -546,6 +682,9 @@ final class WooCommerce {
 			},
 			'version'     => static function () use ( $id ) {
 				return self::product_version( $id );
+			},
+			'holds'       => static function () use ( $id, $input ): bool {
+				return self::version_holds( $id, $input );
 			},
 			'current'     => static function () use ( $id ) {
 				return self::product_row( self::product( $id ), true );

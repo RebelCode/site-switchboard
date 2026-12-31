@@ -59,7 +59,7 @@ class Test_Adapter_Noise extends TestCase {
 				)
 			)
 		);
-		return $server->dispatch( $request );
+		return apply_filters( 'rest_post_dispatch', $server->dispatch( $request ), $server, $request );
 	}
 
 	/**
@@ -101,30 +101,6 @@ class Test_Adapter_Noise extends TestCase {
 		}
 	}
 
-	private function with_default_abilities_registered( bool $registered ): void {
-		global $wp_current_filter;
-		$names = array( 'mcp-adapter/discover-abilities', 'mcp-adapter/get-ability-info', 'mcp-adapter/execute-ability' );
-		foreach ( $names as $name ) {
-			if ( ! $registered && wp_has_ability( $name ) ) {
-				wp_unregister_ability( $name );
-			}
-		}
-		if ( $registered && ! wp_has_ability( $names[0] ) ) {
-			$wp_current_filter[] = 'wp_abilities_api_init';
-			$wp_current_filter[] = 'wp_abilities_api_categories_init';
-			try {
-				$adapter = \WP\MCP\Core\McpAdapter::instance();
-				if ( ! wp_has_ability_category( 'mcp-adapter' ) ) {
-					$adapter->register_default_category();
-				}
-				$adapter->register_default_abilities();
-			} finally {
-				array_pop( $wp_current_filter );
-				array_pop( $wp_current_filter );
-			}
-		}
-	}
-
 	public function test_default_server_with_missing_abilities_logs_nothing(): void {
 		$this->with_default_abilities_registered( false );
 		$this->assertFalse( wp_has_ability( 'mcp-adapter/discover-abilities' ), 'control: the default abilities are missing, as when the adapter was instantiated late' );
@@ -146,9 +122,6 @@ class Test_Adapter_Noise extends TestCase {
 	}
 
 	public function test_our_endpoint_woocommerce_endpoint_and_admin_screens_write_nothing(): void {
-		if ( getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) ) {
-			$this->markTestSkipped( 'Covers the case where our adapter copy is the one in use.' );
-		}
 		global $wpdb;
 		$wpdb->insert(
 			$wpdb->prefix . 'woocommerce_api_keys',
@@ -161,9 +134,12 @@ class Test_Adapter_Noise extends TestCase {
 				'truncated_key'   => '3456789',
 			)
 		);
-		$provider = wc_get_container()->get( \Automattic\WooCommerce\Internal\MCP\MCPAdapterProvider::class );
-		if ( $provider->is_initialized() && false === has_action( 'mcp_adapter_init', array( $provider, 'initialize_mcp_server' ) ) ) {
-			add_action( 'mcp_adapter_init', array( $provider, 'initialize_mcp_server' ) );
+		$woo_has_endpoint = ! class_exists( '\Automattic\WooCommerce\Internal\MCP\McpEndpointRemoval' );
+		if ( $woo_has_endpoint ) {
+			$provider = wc_get_container()->get( \Automattic\WooCommerce\Internal\MCP\MCPAdapterProvider::class );
+			if ( $provider->is_initialized() && false === has_action( 'mcp_adapter_init', array( $provider, 'initialize_mcp_server' ) ) ) {
+				add_action( 'mcp_adapter_init', array( $provider, 'initialize_mcp_server' ) );
+			}
 		}
 		$server = $this->fresh_rest_server();
 
@@ -174,11 +150,13 @@ class Test_Adapter_Noise extends TestCase {
 		$this->assertSame( 200, $list->get_status() );
 		$this->assertNotEmpty( $this->decoded( $list )['result']['tools'] ?? array() );
 
-		$woo_headers = array( 'X-MCP-API-Key' => 'ck_noise0123456789:cs_noise0123456789' );
-		$woo_init    = $this->rpc( $server, '/woocommerce/mcp', 'initialize', array( 'protocolVersion' => '2025-06-18', 'capabilities' => new \stdClass(), 'clientInfo' => array( 'name' => 't', 'version' => '1' ) ), $woo_headers );
-		$this->assertSame( 200, $woo_init->get_status(), (string) wp_json_encode( $woo_init->get_data() ) );
-		$woo_list = $this->rpc( $server, '/woocommerce/mcp', 'tools/list', array(), $woo_headers + array( 'Mcp-Session-Id' => (string) ( $woo_init->get_headers()['Mcp-Session-Id'] ?? '' ) ) );
-		$this->assertNotEmpty( $this->decoded( $woo_list )['result']['tools'] ?? array() );
+		if ( $woo_has_endpoint ) {
+			$woo_headers = array( 'X-MCP-API-Key' => 'ck_noise0123456789:cs_noise0123456789' );
+			$woo_init    = $this->rpc( $server, '/woocommerce/mcp', 'initialize', array( 'protocolVersion' => '2025-06-18', 'capabilities' => new \stdClass(), 'clientInfo' => array( 'name' => 't', 'version' => '1' ) ), $woo_headers );
+			$this->assertSame( 200, $woo_init->get_status(), (string) wp_json_encode( $woo_init->get_data() ) );
+			$woo_list = $this->rpc( $server, '/woocommerce/mcp', 'tools/list', array(), $woo_headers + array( 'Mcp-Session-Id' => (string) ( $woo_init->get_headers()['Mcp-Session-Id'] ?? '' ) ) );
+			$this->assertNotEmpty( $this->decoded( $woo_list )['result']['tools'] ?? array() );
+		}
 
 		$easy = \defined( 'EASY_MCP_AI_VERSION' ) || class_exists( '\Easy_MCP_AI\MCP\Transport', false );
 		if ( $easy ) {

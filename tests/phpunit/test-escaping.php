@@ -63,10 +63,11 @@ class Test_Escaping extends TestCase {
 		$method->setAccessible( true );
 		$html = wp_kses( Endpoint::render( $page ), $method->invoke( null ) );
 
-		$this->assertStringContainsString( '<meta name="robots" content="noindex, nofollow">', $html );
+		// WordPress 7.2 sorts attributes by name.
+		$this->assertMatchesRegularExpression( '/<meta (?=[^>]*name="robots")(?=[^>]*content="noindex, nofollow")[^>]*>/', $html );
 		$this->assertStringContainsString( 'approval.css', $html );
-		$this->assertStringContainsString( '<form method="post"', $html );
-		$this->assertStringContainsString( 'name="_wpnonce" value="abc123"', $html );
+		$this->assertMatchesRegularExpression( '/<form [^>]*method="post"/', $html );
+		$this->assertMatchesRegularExpression( '/<input (?=[^>]*name="_wpnonce")(?=[^>]*value="abc123")[^>]*>/', $html );
 		$this->assertStringContainsString( 'Approve &lt;b&gt;this&lt;/b&gt;', $html );
 		$this->assertStringNotContainsString( '<b>', $html );
 	}

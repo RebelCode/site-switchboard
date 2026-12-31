@@ -28,6 +28,8 @@ $site_switchboard_map = array(
 	'delete_cpt_item'       => array( 'trash-post' ),
 
 	'replace_in_post'       => array( 'replace-in-post', null, true ),
+	'find_in_post'          => array( 'find-in-post' ),
+	'find_in_site'          => array( 'find-in-site' ),
 	'get_post_meta'         => array( 'get-post-meta', null, true ),
 	'update_post_meta'      => array( 'update-post-meta', null, true ),
 	'get_post_blocks'       => array( 'get-post-blocks', null, true ),

@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace RebelCode\SiteSwitchboard\Safety;
 
+use RebelCode\SiteSwitchboard\Approvals\Mailer;
 use RebelCode\SiteSwitchboard\Profiles\Profiles;
 use RebelCode\SiteSwitchboard\Schema;
 use RebelCode\SiteSwitchboard\Settings;
@@ -32,6 +33,26 @@ final class Guard {
 	private static array $reserved = array();
 
 	/**
+	 * Calls under way, one run inside another: where each one's reservations
+	 * start, and whether the call around it had been counted.
+	 *
+	 * @var array<int,array{ability:string,from:int,counted:bool}>
+	 */
+	private static array $calls = array();
+
+	/**
+	 * A call is about to be checked. end_call() with the same name ends it.
+	 */
+	public static function begin_call( string $ability, bool $nested = false ): void {
+		self::$calls[] = array(
+			'ability' => $ability,
+			'from'    => count( self::$reserved ),
+			// Only a call that is running has a count to come back to.
+			'counted' => $nested && self::$call_counted,
+		);
+	}
+
+	/**
 	 * Count one tool call of any kind toward the per-minute limit. Guard::check()
 	 * skips its own count for a call already counted here.
 	 *
@@ -51,11 +72,22 @@ final class Guard {
 
 	/**
 	 * The call is over. Allowance it reserved but never used, because it
-	 * recorded no change, goes back, so limits count changes as before.
+	 * recorded no change, goes back, so limits count changes as before. What
+	 * a call around it reserved stays. Without a name begun, everything ends.
 	 */
-	public static function end_call(): void {
-		self::$call_counted = false;
-		self::release_writes();
+	public static function end_call( string $ability = '' ): void {
+		$from    = 0;
+		$counted = false;
+		for ( $i = count( self::$calls ) - 1; $i >= 0; $i-- ) {
+			if ( self::$calls[ $i ]['ability'] === $ability ) {
+				$from        = self::$calls[ $i ]['from'];
+				$counted     = self::$calls[ $i ]['counted'];
+				self::$calls = array_slice( self::$calls, 0, $i );
+				break;
+			}
+		}
+		self::$call_counted = $counted;
+		self::release_writes( $from );
 	}
 
 	/**
@@ -155,6 +187,11 @@ final class Guard {
 			self::refuse( $ability, GuardException::RATE_LIMITED, __( 'Too many changes in the last minute. Wait a minute and try again.', 'site-switchboard' ) );
 		}
 
+		$encoded = self::encode_input( $input );
+		if ( null === $encoded ) {
+			self::refuse( $ability, GuardException::FORBIDDEN, __( 'The arguments of this call could not be read exactly, so it was refused and nothing was changed.', 'site-switchboard' ) );
+		}
+
 		$per_session = Profiles::limit( 'writes_per_session' );
 		$room        = PHP_INT_MAX;
 		$limits      = array();
@@ -187,7 +224,7 @@ final class Guard {
 			}
 		}
 		try {
-			self::approve_or_ask( $ability, $input, $destructive, $always_approve, $writes, $batch, $room, $limits );
+			self::approve_or_ask( $ability, $input, $encoded, $destructive, $always_approve, $writes, $batch, $room, $limits );
 		} catch ( GuardException $e ) {
 			self::release_writes( $from );
 			throw $e;
@@ -201,7 +238,7 @@ final class Guard {
 	 * @param array<int,array{bucket:string,cap:int,floor:int,ttl:int,used:int,refusal:string}> $limits
 	 * @throws GuardException When the call must wait for approval.
 	 */
-	private static function approve_or_ask( string $ability, array $input, bool $destructive, bool $always_approve, int $writes, bool $batch, int $room, array $limits ): void {
+	private static function approve_or_ask( string $ability, array $input, string $encoded, bool $destructive, bool $always_approve, int $writes, bool $batch, int $room, array $limits ): void {
 		$context    = Context::current();
 		$user_id    = $context ? $context->user_id() : get_current_user_id();
 		$client_id  = $context ? $context->client_id() : 'local';
@@ -216,8 +253,7 @@ final class Guard {
 			return;
 		}
 
-		$encoded = self::encode_input( $input );
-		$call    = array(
+		$call  = array(
 			'user_id'    => $user_id,
 			'client_id'  => $client_id,
 			'ability'    => $ability,
@@ -226,7 +262,7 @@ final class Guard {
 			'profile_id' => Profiles::active_id(),
 			'grant_key'  => $grant_key,
 		);
-		$stale   = false;
+		$stale = false;
 		if ( self::consume_approval( $call, $writes, $tier, $forced, $stale ) ) {
 			if ( $batch ) {
 				// A batch over the allowance runs in full once someone approved it.
@@ -267,7 +303,13 @@ final class Guard {
 		}
 		$request     = self::request_approval( $call, $session_id, $input, $encoded, $mode, $tier, $forced || $batch, $writes, $batch ? $room : null );
 		$approval_id = $request['id'];
-		$grantable   = Tier::session_grantable( $tier ) && Profiles::active_id() > 0 && '' !== $grant_key;
+		$grantable   = Tier::session_grantable( $tier ) && Profiles::active_id() > 0 && '' !== $grant_key
+			&& ! Shown::partly_hidden(
+				array(
+					'input'   => $encoded,
+					'preview' => (string) wp_json_encode( $request['preview'] ),
+				)
+			);
 		Audit::log(
 			'approval_requested',
 			array(
@@ -352,20 +394,24 @@ final class Guard {
 	 */
 	public static function decide_by_link( int $approval_id, string $status, int $user_id, string $email ): bool {
 		$row = self::get_approval( $approval_id );
-		return '' !== $email && null !== $row && self::link_decidable( $row, $user_id ) && self::settle( $approval_id, $status, $user_id, self::SCOPE_ONCE, $email );
+		return '' !== $email && null !== $row && self::link_decidable( $row, $user_id, $status ) && self::settle( $approval_id, $status, $user_id, self::SCOPE_ONCE, $email );
 	}
 
 	/**
 	 * Whether an email link may decide this request: low-risk edits, which
 	 * can be undone, for an approver outside the site. Site users decide
 	 * every request signed in on the Approvals screen, since an agent that
-	 * can read their inbox could otherwise open the link itself.
+	 * can read their inbox could otherwise open the link itself. A change
+	 * whose text the confirm page leaves out can be rejected there, not
+	 * approved.
 	 *
 	 * @param array<string,mixed> $row
 	 * @param int                 $user_id The link's site user, 0 for an approver outside the site.
+	 * @param string              $status  approved|rejected.
 	 */
-	public static function link_decidable( array $row, int $user_id ): bool {
-		return 0 === $user_id && empty( $row['forced'] ) && Tier::LOW === (string) ( $row['tier'] ?? '' );
+	public static function link_decidable( array $row, int $user_id, string $status ): bool {
+		return 0 === $user_id && empty( $row['forced'] ) && Tier::LOW === (string) ( $row['tier'] ?? '' )
+			&& ( self::STATUS_REJECTED === $status || Mailer::shows_change( $row ) );
 	}
 
 	private static function settle( int $approval_id, string $status, int $decided_by, string $scope, string $email ): bool {
@@ -422,7 +468,8 @@ final class Guard {
 	 * @param array<string,mixed> $row
 	 */
 	public static function session_grantable( array $row ): bool {
-		return empty( $row['forced'] ) && (int) ( $row['writes'] ?? 1 ) <= 1 && Tier::session_grantable( (string) ( $row['tier'] ?? '' ) ) && (int) $row['profile_id'] > 0 && '' !== (string) $row['grant_key'];
+		// Nobody approves a run of edits from a request they were shown only part of.
+		return ! Shown::partly_hidden( $row ) && empty( $row['forced'] ) && (int) ( $row['writes'] ?? 1 ) <= 1 && Tier::session_grantable( (string) ( $row['tier'] ?? '' ) ) && (int) $row['profile_id'] > 0 && '' !== (string) $row['grant_key'];
 	}
 
 	public static function expire_stale(): int {
@@ -544,26 +591,41 @@ final class Guard {
 
 	/**
 	 * Canonical JSON, so an identical repeat of the call matches its approval.
+	 * Null when JSON can't hold the input as it is, such as an infinite number.
 	 *
 	 * @param array<string,mixed> $input
 	 */
-	private static function encode_input( array $input ): string {
-		return (string) wp_json_encode( self::canonical( $input ) );
+	private static function encode_input( array $input ): ?string {
+		// Arguments are read by name, so their order is free. What they hold is kept as received: a tool that walks a map takes it in that order.
+		if ( array() === array_filter( array_keys( $input ), 'is_int' ) ) {
+			ksort( $input );
+		}
+		// wp_json_encode() rewrites invalid UTF-8, which would make different inputs equal.
+		$json = json_encode( $input ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		return false !== $json && self::reads_back( $input, json_decode( $json, true ) ) ? $json : null;
 	}
 
 	/**
-	 * @param mixed $value
-	 * @return mixed
+	 * @param mixed $sent
+	 * @param mixed $read
 	 */
-	private static function canonical( $value ) {
-		if ( ! is_array( $value ) ) {
-			return $value;
+	private static function reads_back( $sent, $read ): bool {
+		if ( is_object( $sent ) ) {
+			$sent = get_object_vars( $sent );
 		}
-		$is_list = array() === $value || array_keys( $value ) === range( 0, count( $value ) - 1 );
-		if ( ! $is_list ) {
-			ksort( $value );
+		if ( is_array( $sent ) ) {
+			if ( ! is_array( $read ) || array_keys( $sent ) !== array_keys( $read ) ) {
+				return false;
+			}
+			foreach ( $sent as $key => $value ) {
+				if ( ! self::reads_back( $value, $read[ $key ] ) ) {
+					return false;
+				}
+			}
+			return true;
 		}
-		return array_map( array( __CLASS__, 'canonical' ), $value );
+		// JSON writes 10.0 as 10.
+		return is_float( $sent ) && is_int( $read ) ? (float) $read === $sent : $sent === $read;
 	}
 
 	/**
@@ -690,7 +752,8 @@ final class Guard {
 
 	/**
 	 * Requests stored before input_hash existed get it from their stored input,
-	 * which is the exact canonical JSON the hash is taken of.
+	 * which is the exact canonical JSON the hash is taken of. One without its
+	 * input can't be matched to a call, so it expires.
 	 */
 	public static function backfill_input_hashes(): int {
 		global $wpdb;
@@ -704,6 +767,11 @@ final class Guard {
 			$more = 500 === count( $rows );
 			foreach ( $rows as $row ) {
 				$last = (int) $row['id'];
+				if ( '' === (string) $row['input'] ) {
+					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+					$wpdb->update( $table, array( 'status' => self::STATUS_EXPIRED ), array( 'id' => $last ), array( '%s' ), array( '%d' ) );
+					continue;
+				}
 				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 				$done += (int) $wpdb->update( $table, array( 'input_hash' => hash( 'sha256', (string) $row['input'] ) ), array( 'id' => $last ), array( '%s' ), array( '%d' ) );
 			}

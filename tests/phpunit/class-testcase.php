@@ -10,6 +10,18 @@ abstract class TestCase extends \WP_UnitTestCase {
 
 	protected int $admin_id = 0;
 
+	/**
+	 * WordPress deletes all posts after each class, Elementor's site style
+	 * among them, and without one its hook on the site title throws.
+	 */
+	public static function set_up_before_class(): void {
+		parent::set_up_before_class();
+		if ( class_exists( '\\Elementor\\Core\\Kits\\Manager' ) ) {
+			delete_option( \Elementor\Core\Kits\Manager::OPTION_ACTIVE );
+			\Elementor\Core\Kits\Manager::create_default_kit();
+		}
+	}
+
 	public function set_up(): void {
 		parent::set_up();
 		global $wpdb;
@@ -30,7 +42,16 @@ abstract class TestCase extends \WP_UnitTestCase {
 		}
 	}
 
+	/**
+	 * For a test of the per-minute limit, which starts again with each clock
+	 * minute, or of an expiry. tear_down() lets the clock run again.
+	 */
+	protected function hold_clock( ?int $now = null ): void {
+		Clock::$now = $now ?? \time();
+	}
+
 	public function tear_down(): void {
+		Clock::$now = null;
 		Context::set( null );
 		\RebelCode\SiteSwitchboard\Auth\AppPasswordAuth::reset();
 		\RebelCode\SiteSwitchboard\Auth\RoleCeiling::deactivate();
@@ -59,6 +80,16 @@ abstract class TestCase extends \WP_UnitTestCase {
 	protected function require_approval(): void {
 		\RebelCode\SiteSwitchboard\Safety\Grants::end_all_runs( $this->admin_id, 'test' );
 		\RebelCode\SiteSwitchboard\Profiles\Profiles::deactivate();
+	}
+
+	/**
+	 * The plugin whose adapter copy this run loads, as the bootstrap arranged.
+	 */
+	protected function expected_adapter(): string {
+		if ( getenv( 'SITE_SWITCHBOARD_ELEMENTOR_FIRST' ) ) {
+			return 'elementor';
+		}
+		return getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) && class_exists( 'WooCommerce' ) ? 'woocommerce' : 'site-switchboard';
 	}
 
 	/**
@@ -95,7 +126,34 @@ abstract class TestCase extends \WP_UnitTestCase {
 			}
 		}
 		$GLOBALS['wp_rest_server'] = null;
-		return rest_get_server();
+		$server                    = rest_get_server();
+		// The first start in a process notes that the adapter is bundled, not installed as a plugin.
+		unset( $this->caught_deprecated[ $class ] );
+		return $server;
+	}
+
+	protected function with_default_abilities_registered( bool $registered ): void {
+		global $wp_current_filter;
+		$names = array( 'mcp-adapter/discover-abilities', 'mcp-adapter/get-ability-info', 'mcp-adapter/execute-ability' );
+		foreach ( $names as $name ) {
+			if ( ! $registered && wp_has_ability( $name ) ) {
+				wp_unregister_ability( $name );
+			}
+		}
+		if ( $registered && ! wp_has_ability( $names[0] ) ) {
+			$wp_current_filter[] = 'wp_abilities_api_init';
+			$wp_current_filter[] = 'wp_abilities_api_categories_init';
+			try {
+				$adapter = \WP\MCP\Core\McpAdapter::instance();
+				if ( ! wp_has_ability_category( 'mcp-adapter' ) ) {
+					$adapter->register_default_category();
+				}
+				$adapter->register_default_abilities();
+			} finally {
+				array_pop( $wp_current_filter );
+				array_pop( $wp_current_filter );
+			}
+		}
 	}
 
 	/**

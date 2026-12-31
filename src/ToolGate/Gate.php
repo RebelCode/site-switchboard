@@ -274,14 +274,18 @@ final class Gate {
 	}
 
 	/**
-	 * @param \WP\McpSchema\Record\Tool $tool
-	 * @param array<string,mixed>       $def
-	 * @param mixed                     $schema
-	 * @return \WP\McpSchema\Record\Tool
+	 * Adapters that pass a schema to the list filter build tools through it.
+	 * Those before 0.7, such as the copy in Elementor, pass none, and their
+	 * tool class builds itself.
+	 *
+	 * @param object              $tool
+	 * @param array<string,mixed> $def
+	 * @param mixed               $schema
+	 * @return object
 	 */
 	private static function apply_schemas( $tool, array $def, $schema ) {
 		if ( ! $schema instanceof \WP\McpSchema\Schema ) {
-			return $tool;
+			return self::rebuild_tool( $tool, $def );
 		}
 		$data = json_decode( (string) wp_json_encode( $tool ), true );
 		if ( ! is_array( $data ) ) {
@@ -303,6 +307,32 @@ final class Gate {
 
 		try {
 			return $schema->fromArray( \WP\McpSchema\Record\Tool::class, $data );
+		} catch ( \Throwable $e ) {
+			return $tool;
+		}
+	}
+
+	/**
+	 * @param object              $tool
+	 * @param array<string,mixed> $def
+	 * @return object
+	 */
+	private static function rebuild_tool( $tool, array $def ) {
+		if ( ! is_callable( array( $tool, 'toArray' ) ) || ! is_callable( array( get_class( $tool ), 'fromArray' ) ) ) {
+			return $tool;
+		}
+		try {
+			$data = $tool->toArray();
+			foreach ( array( 'inputSchema' => $def['input'], 'outputSchema' => $def['output'] ) as $key => $wanted ) {
+				if ( is_array( $wanted ) && 'object' === ( $wanted['type'] ?? '' ) ) {
+					$data[ $key ] = SchemaNormalizer::to_wire( $wanted );
+				}
+				// This class takes the top-level properties as an array only, and writes an empty one as an object itself.
+				if ( isset( $data[ $key ]['properties'] ) ) {
+					$data[ $key ]['properties'] = (array) $data[ $key ]['properties'];
+				}
+			}
+			return $tool::fromArray( $data );
 		} catch ( \Throwable $e ) {
 			return $tool;
 		}

@@ -203,11 +203,13 @@ class Test_Approval_Links extends TestCase {
 	}
 
 	public function test_a_token_expires(): void {
+		$now = time();
+		$this->hold_clock( $now );
 		$approval = $this->low();
-		$this->assertSame( '', Links::create( $approval, Links::APPROVE, self::CLIENT, 0, time() - 1 ) );
-		$token = Links::create( $approval, Links::APPROVE, self::CLIENT, 0, time() + 1 );
+		$this->assertSame( '', Links::create( $approval, Links::APPROVE, self::CLIENT, 0, $now ) );
+		$token = Links::create( $approval, Links::APPROVE, self::CLIENT, 0, $now + 1 );
 		$this->assertNotNull( Links::check( $token ), 'control: valid until it expires' );
-		sleep( 2 );
+		$this->hold_clock( $now + 1 );
 		$this->assertNull( Links::check( $token ) );
 		$this->assertSame( 'invalid', $this->get( $token )['state'] );
 
@@ -819,6 +821,141 @@ class Test_Approval_Links extends TestCase {
 		$this->low_with( array( 'post_id' => 4, 'title' => 'short' ) );
 		Mailer::flush();
 		$this->assertSame( 1, substr_count( $this->mails[1]['message'], '>Approve<' ), 'control: a short request keeps its buttons' );
+	}
+
+	/**
+	 * A real tool call that waits for approval.
+	 *
+	 * @param array<string,mixed> $input
+	 */
+	private function ask( string $tool, array $input ): int {
+		wp_set_current_user( $this->admin_id );
+		Guard::end_call();
+		$ability = wp_get_ability( 'site-switchboard/' . $tool );
+		$this->assertNotNull( $ability, $tool . ' is registered' );
+		$held = $ability->execute( $input );
+		$this->assertWPError( $held );
+		$this->assertSame( 'site_switchboard_approval_required', $held->get_error_code(), $held->get_error_message() );
+		return (int) $held->get_error_data()['approval_id'];
+	}
+
+	/**
+	 * Submits a decision with a valid nonce, without opening the confirm page.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private function submit( string $token, string $decision ): array {
+		return Endpoint::process( 'POST', array( 'k' => $token, 'decision' => $decision, '_wpnonce' => wp_create_nonce( Endpoint::ACTION . '_' . explode( '.', $token )[0] ) ) );
+	}
+
+	private function draft( string $type ): int {
+		return self::factory()->post->create( array( 'post_type' => $type, 'post_status' => 'draft', 'post_title' => 'Offer', 'post_content' => '<!-- wp:paragraph --><p>Old offer</p><!-- /wp:paragraph -->' ) );
+	}
+
+	/**
+	 * @return array<string,array{0:string,1:string,2:array<string,mixed>}>
+	 */
+	public function data_changes_a_link_does_not_show(): array {
+		return array(
+			'draft pattern restore'    => array( 'wp_block', 'restore-revision', array() ),
+			'ordinary draft, restored' => array( 'post', 'restore-revision', array() ),
+		);
+	}
+
+	/**
+	 * @dataProvider data_changes_a_link_does_not_show
+	 */
+	public function test_a_link_never_approves_a_change_whose_text_it_does_not_show( string $type, string $tool, array $input ): void {
+		$id    = $this->draft( $type );
+		$input = array( 'post_id' => $id ) + $input;
+		if ( 'restore-revision' === $tool ) {
+			wp_update_post( array( 'ID' => $id, 'post_content' => '<!-- wp:paragraph --><p>Newer offer</p><!-- /wp:paragraph -->' ) );
+			$revisions = wp_get_post_revisions( $id );
+			$this->assertNotEmpty( $revisions );
+			$input['revision_id'] = (int) end( $revisions )->ID;
+		}
+		$approval = $this->ask( $tool, $input );
+		$row      = Guard::get_approval( $approval );
+		$this->assertSame( Tier::LOW, $row['tier'], 'low risk, so only the missing text blocks it' );
+
+		Mailer::flush();
+		$this->assertSame( array(), $this->tokens_in_mail( self::CLIENT ), 'no buttons' );
+		$this->assertCount( 2, $this->mails );
+		foreach ( $this->mails as $mail ) {
+			$this->assertStringContainsString( 'has to be reviewed on the Approvals screen', $mail['message'] );
+			$this->assertStringContainsString( esc_url( Mailer::screen_url( $approval ) ), $mail['message'] );
+		}
+
+		wp_set_current_user( 0 );
+		$token = $this->token( $approval, Links::APPROVE );
+		$page  = $this->get( $token );
+		$this->assertSame( 'refused', $page['state'], 'a link sent earlier follows the same rule' );
+		$this->assertSame( 403, $page['code'] );
+		$this->assertNull( $page['form'] );
+		$html = Endpoint::render( $page );
+		$this->assertStringContainsString( 'has to be reviewed on the Approvals screen', $html );
+		$this->assertStringContainsString( esc_url( Mailer::screen_url( $approval ) ), $html );
+
+		$this->assertSame( 'refused', $this->submit( $token, Links::APPROVE )['state'] );
+		$this->assertFalse( Guard::decide_by_link( $approval, Guard::STATUS_APPROVED, 0, self::CLIENT ), 'refused where the decision is recorded' );
+		$this->assertSame( Guard::STATUS_PENDING, $this->status( $approval ) );
+
+		$reject = $this->token( $approval, Links::REJECT );
+		$this->assertSame( 'invalid', $this->submit( $reject, Links::APPROVE )['state'], 'a reject link cannot be turned into an approval' );
+		$this->assertSame( Guard::STATUS_PENDING, $this->status( $approval ) );
+		$this->assertSame( 'done', $this->confirm( $reject )['state'], 'rejecting still works' );
+		$this->assertSame( Guard::STATUS_REJECTED, $this->status( $approval ) );
+
+		$screen = $this->ask( $tool, $input );
+		$this->assertTrue( Guard::decide( $screen, Guard::STATUS_APPROVED, $this->admin_id ), 'control: approved on the Approvals screen' );
+	}
+
+	public function test_a_published_pattern_stays_closed_to_links_both_ways(): void {
+		$id = $this->draft( 'wp_block' );
+		wp_publish_post( $id );
+		$approval = $this->ask( 'update-post', array( 'post_id' => $id, 'title' => 'Deal' ) );
+		wp_set_current_user( 0 );
+		foreach ( Links::ACTIONS as $action ) {
+			$token = $this->token( $approval, $action );
+			$this->assertSame( 'refused', $this->get( $token )['state'], $action );
+			$this->assertSame( 'refused', $this->submit( $token, $action )['state'], $action );
+		}
+		$this->assertSame( Guard::STATUS_PENDING, $this->status( $approval ) );
+	}
+
+	public function test_any_tool_with_a_code_block_the_page_leaves_out_is_covered(): void {
+		global $wpdb;
+		$cases = array(
+			'left out' => array( "before\nafter", array(), false ),
+			'shown'    => array( 'wide', array( array( 'Layout', 'wide' ) ), true ),
+			'none'     => array( '', array( array( 'Layout', 'wide' ) ), true ),
+		);
+		foreach ( $cases as $label => list( $code, $facts, $approves ) ) {
+			$approval = $this->low();
+			$preview  = array( 'kind' => 'something_new', 'title' => 'Change it', 'facts' => $facts, 'code' => $code );
+			$wpdb->update( Schema::table( 'approvals' ), array( 'preview' => wp_json_encode( $preview ) ), array( 'id' => $approval ) );
+			$row = Guard::get_approval( $approval );
+			$this->assertSame( $approves, Mailer::email_preview( $row )['complete'], $label );
+			$this->assertSame( $approves ? Links::ACTIONS : array( Links::REJECT ), Mailer::actions_for( $row, 0 ), $label );
+			$this->assertSame( $approves, Guard::decide_by_link( $approval, Guard::STATUS_APPROVED, 0, self::CLIENT ), $label );
+		}
+	}
+
+	public function test_an_ordinary_post_edit_is_still_approved_by_email(): void {
+		$id    = $this->draft( 'post' );
+		$input = array( 'post_id' => $id, 'title' => 'Autumn deal' );
+		$this->ask( 'update-post', $input );
+		Mailer::flush();
+		$tokens = $this->tokens_in_mail( self::CLIENT );
+		$this->assertSame( array( 'Approve', 'Reject' ), array_keys( $tokens ) );
+
+		wp_set_current_user( 0 );
+		$this->assertSame( 'done', $this->confirm( $tokens['Approve'] )['state'] );
+
+		wp_set_current_user( $this->admin_id );
+		Guard::end_call();
+		$this->assertIsArray( wp_get_ability( 'site-switchboard/update-post' )->execute( $input ) );
+		$this->assertSame( 'Autumn deal', get_post( $id )->post_title );
 	}
 
 	public function test_request_params_reads_only_the_fields_it_uses(): void {

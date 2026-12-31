@@ -14,7 +14,9 @@ defined( 'ABSPATH' ) || exit;
  * from reads only when the approval is created and stored on the approval
  * row. Packs describe their own writes through a `preview` callable; other
  * plugins' abilities, and third-party pack abilities without one, get their
- * label, description, annotations and the input with secrets scrubbed.
+ * label, description, annotations and the input with secrets scrubbed. A tool
+ * registered to run another plugin's ability can ask for that preview through
+ * `site_switchboard_preview_source`.
  *
  * Shape: kind, title, facts (label and value pairs), lists (label and items)
  * and code (preformatted text). text() turns it into the short form returned
@@ -30,6 +32,23 @@ final class Preview {
 	 */
 	public static function build( string $ability, array $input ): ?array {
 		try {
+			$source = '';
+			if ( Catalog::is_ours( $ability ) ) {
+				/**
+				 * Names the ability a tool runs on another plugin's behalf, so
+				 * its approval shows that ability's label, description, plugin
+				 * and input.
+				 *
+				 * @param string              $source  Empty unless a filter names one.
+				 * @param string              $ability The tool waiting for approval.
+				 * @param array<string,mixed> $input
+				 */
+				$source = (string) apply_filters( 'site_switchboard_preview_source', '', $ability, $input );
+			}
+			$raw = '' !== $source ? self::bridged( $source, $input ) : null;
+			if ( null !== $raw ) {
+				return self::normalize( $raw );
+			}
 			$raw = Catalog::is_ours( $ability ) ? Packs::preview( $ability, $input ) : null;
 			if ( null === $raw && ( ! Catalog::is_ours( $ability ) || Packs::is_third_party_ability( $ability ) ) ) {
 				$raw = self::bridged( $ability, $input );
@@ -65,7 +84,7 @@ final class Preview {
 			array( __( 'Plugin', 'site-switchboard' ), (string) strtok( $ability, '/' ) ),
 			array( __( 'Description', 'site-switchboard' ), (string) $object->get_description() ),
 			array( __( 'Kind', 'site-switchboard' ), Catalog::ability_is_destructive( $object ) ? __( 'Destructive, or does not say otherwise', 'site-switchboard' ) : __( 'Changes data, not marked destructive', 'site-switchboard' ) ),
-			array( __( 'Undo', 'site-switchboard' ), __( 'Another plugin makes this change, so it is outside the change history.', 'site-switchboard' ) ),
+			array( __( 'Undo', 'site-switchboard' ), __( 'Another plugin makes this change, so it can\'t be undone.', 'site-switchboard' ) ),
 		);
 		if ( $truncated ) {
 			$facts[] = array( __( 'Input', 'site-switchboard' ), __( 'Long values are shortened below.', 'site-switchboard' ) );

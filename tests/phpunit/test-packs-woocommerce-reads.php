@@ -275,6 +275,7 @@ class Test_Packs_WooCommerce_Reads extends AbilitiesTestCase {
 		$draft->set_amount( '5' );
 		$draft->set_status( 'draft' );
 		$draft->save();
+		wp_update_post( array( 'ID' => $draft->get_id(), 'post_status' => 'draft' ) ); // WooCommerce 9.0 ignores the status it is given.
 
 		$list = $this->assertOk( $this->run_ability( 'list-woo-coupons', array() ) );
 		$this->assertSame( 2, $list['total'] );

@@ -6,6 +6,7 @@ require_once dirname( __DIR__, 2 ) . '/vendor/yoast/phpunit-polyfills/phpunitpol
 define( 'WP_TESTS_PHPUNIT_POLYFILLS_PATH', dirname( __DIR__, 2 ) . '/vendor/yoast/phpunit-polyfills' );
 
 require_once $site_switchboard_tests_dir . '/includes/functions.php';
+require_once __DIR__ . '/stubs/clock.php';
 
 tests_add_filter(
 	'muplugins_loaded',
@@ -44,6 +45,10 @@ tests_add_filter(
 		if ( getenv( 'SITE_SWITCHBOARD_LEGACY_ADAPTER' ) && class_exists( 'WooCommerce', false ) ) {
 			class_exists( '\\WP\\MCP\\Core\\McpAdapter' );
 		}
+		// Elementor loads and starts its own, older adapter copy before ours, as it does on a site.
+		if ( getenv( 'SITE_SWITCHBOARD_ELEMENTOR_FIRST' ) ) {
+			require_once WP_PLUGIN_DIR . '/elementor/elementor.php';
+		}
 	}
 );
 
@@ -51,8 +56,13 @@ require $site_switchboard_tests_dir . '/includes/bootstrap.php';
 
 \RebelCode\SiteSwitchboard\Schema::install();
 
+// Only Elementor uses this deprecated hook, and only when it is active for a whole network.
+remove_all_actions( 'wpmu_new_blog' );
+
 if ( class_exists( 'WC_Install' ) ) {
 	WC_Install::install();
+	// WP_Roles::add_cap() leaves the role objects as they were, so read them again with WooCommerce's capabilities.
+	wp_roles()->for_site();
 	if ( getenv( 'SITE_SWITCHBOARD_WC_STORAGE' ) && 'posts' !== getenv( 'SITE_SWITCHBOARD_WC_STORAGE' ) && function_exists( 'wc_get_container' ) ) {
 		wc_get_container()->get( \Automattic\WooCommerce\Internal\DataStores\Orders\DataSynchronizer::class )->create_database_tables();
 	}
@@ -60,3 +70,4 @@ if ( class_exists( 'WC_Install' ) ) {
 
 require_once __DIR__ . '/class-testcase.php';
 require_once __DIR__ . '/class-abilities-testcase.php';
+require_once __DIR__ . '/class-addon-testcase.php';

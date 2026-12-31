@@ -441,6 +441,7 @@ class Test_App_Passwords extends TestCase {
 		$this->assertFalse( Server::is_server_route( '/site-switchboard/probe' ) );
 
 		$request = new \WP_REST_Request( 'POST', '/SITE-SWITCHBOARD/mcp' );
+		\RebelCode\SiteSwitchboard\Safety\Context::set( null );
 		\RebelCode\SiteSwitchboard\Safety\Context::on_rest_request( null, array(), $request );
 		$this->assertNotNull( \RebelCode\SiteSwitchboard\Safety\Context::current(), 'limits and the bridged-write gate see the call' );
 		\RebelCode\SiteSwitchboard\Safety\Context::on_rest_response( null, array(), $request );

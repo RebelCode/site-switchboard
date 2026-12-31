@@ -163,10 +163,25 @@ final class Write {
 	}
 
 	/**
+	 * A string that differs whenever the value does, for comparing and hashing.
+	 * JSON where JSON can hold the value, so existing hashes keep matching.
+	 *
+	 * @param mixed $value
+	 */
+	public static function exact( $value ): string {
+		// wp_json_encode() rewrites invalid UTF-8, which would make different strings equal.
+		$json = json_encode( $value ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
+		return false === $json ? 'serialized:' . serialize( $value ) : $json; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize
+	}
+
+	/**
+	 * A short version of a value, for agents to hold. Keyed with the site's
+	 * salt, so a withheld part of the value can't be guessed from it.
+	 *
 	 * @param mixed $value
 	 */
 	public static function hash( $value ): string {
-		return substr( hash( 'sha256', (string) wp_json_encode( $value ) ), 0, 16 );
+		return substr( hash_hmac( 'sha256', self::exact( $value ), wp_salt( 'auth' ) ), 0, 16 );
 	}
 
 	/**
@@ -213,7 +228,7 @@ final class Write {
 	/**
 	 * Guard, check the caller's version, snapshot, change, journal.
 	 *
-	 * @param array{ability:string,type:string,id:string,input:array<string,mixed>,destructive:bool,always_approve?:bool,snapshot:callable,mutate:callable,version?:callable,current?:callable} $a
+	 * @param array{ability:string,type:string,id:string,input:array<string,mixed>,destructive:bool,always_approve?:bool,snapshot:callable,mutate:callable,version?:callable,current?:callable,holds?:callable} $a
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function run( array $a ) {
@@ -221,7 +236,7 @@ final class Write {
 		$input = $a['input'];
 
 		if ( isset( $a['version'] ) ) {
-			$conflict = self::check_expected( $input, $a['version'], $a['current'] ?? null );
+			$conflict = self::check_expected( $input, $a['version'], $a['current'] ?? null, $a['holds'] ?? null );
 			if ( $conflict ) {
 				return $conflict;
 			}
@@ -235,7 +250,7 @@ final class Write {
 		$result = ( $a['mutate'] )();
 		$after  = ( $a['snapshot'] )();
 		if ( is_wp_error( $result ) ) {
-			if ( wp_json_encode( $before ) !== wp_json_encode( $after ) ) {
+			if ( self::exact( $before ) !== self::exact( $after ) ) {
 				$data = (array) $result->get_error_data();
 				$result->add_data( array_merge( $data, array( 'change_id' => self::record( $name, $a['type'], $a['id'], $before, $after ) ) ), $result->get_error_code() );
 			}
@@ -312,13 +327,14 @@ final class Write {
 	 * @param array<string,mixed>                $input
 	 * @param callable():string                  $version
 	 * @param callable():array<string,mixed>|null $current
+	 * @param callable():bool|null              $holds   Decides whether the expected version still counts, when it doesn't have to match in full.
 	 */
-	public static function check_expected( array $input, callable $version, ?callable $current = null ): ?\WP_Error {
+	public static function check_expected( array $input, callable $version, ?callable $current = null, ?callable $holds = null ): ?\WP_Error {
 		if ( ! isset( $input['expected'] ) ) {
 			return null;
 		}
 		$now = $version();
-		if ( hash_equals( $now, (string) $input['expected'] ) ) {
+		if ( $holds ? $holds() : hash_equals( $now, (string) $input['expected'] ) ) {
 			return null;
 		}
 		return new \WP_Error(
@@ -354,7 +370,7 @@ final class Write {
 			}
 			return array_values( array_unique( $out ) );
 		}
-		return wp_json_encode( $before ) === wp_json_encode( $after ) ? array() : array( $path );
+		return self::exact( $before ) === self::exact( $after ) ? array() : array( $path );
 	}
 
 	/**
@@ -365,10 +381,13 @@ final class Write {
 	}
 
 	/**
+	 * Equal for two list items that are the same. 5 and "5" are, and a string
+	 * is never the same as an array or object, whatever it spells.
+	 *
 	 * @param mixed $item
 	 */
 	public static function item_key( $item ): string {
-		return is_scalar( $item ) ? (string) $item : (string) wp_json_encode( $item );
+		return is_scalar( $item ) ? '=' . $item : '{' . self::exact( $item );
 	}
 
 	/**
@@ -465,6 +484,9 @@ final class Write {
 			if ( $error ) {
 				return $error;
 			}
+			if ( PostMeta::has_marker( $value ) || PostMeta::holds_secrets( get_post_meta( $post->ID, $key, false ), $key ) ) {
+				return PostMeta::withheld_error( $key );
+			}
 			if ( null === $value ) {
 				$plan['delete'][] = $key;
 				continue;
@@ -502,7 +524,10 @@ final class Write {
 				/* translators: %s: meta key */
 				return Support::error( 'bad_meta_type', sprintf( __( '"%s" takes a single value. Only fields registered as an array or object, or that already hold a list, take a list.', 'site-switchboard' ), $key ) );
 			}
-			$now  = get_post_meta( $post->ID, $key, true );
+			$now = get_post_meta( $post->ID, $key, true );
+			if ( PostMeta::patch_hits_withheld( $now, $spec, $key ) ) {
+				return PostMeta::withheld_error( $key );
+			}
 			$list = is_array( $now ) ? $now : ( '' === $now || null === $now ? array() : array( $now ) );
 			$new  = self::list_patch( $list, $spec, $confirm, $key );
 			if ( is_wp_error( $new ) ) {
